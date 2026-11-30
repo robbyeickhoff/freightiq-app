@@ -14,23 +14,38 @@ answer one question:
 ## Current Objective
 
 
-### November 30 — owner-only production manifest candidates authorized
+### November 30 — owner-only production manifest candidates built
 
-Owner explicitly requests real production builds and assignment to the existing owner-only groups
-on both platforms. Source implementation is committed as `2d5bbef50277a9e6fcbe9548884bd131e59ac840`.
-Standalone Release Dev apps passed disconnected launch, retained twelve-stop route, manifest entry,
-Intel/DZ/3D and navigation on both phones; iPhone checks confirmed by owner. Metro is stopped.
-These are Dev acceptance results, not new store-candidate installation results.
+Owner requests real production builds and existing owner-only group assignment. Runtime source
+`2d5bbef50277a9e6fcbe9548884bd131e59ac840`; packaging source
+`8b7550995dba8f39805bc9e767939b2d19d11dfa`, local clean-main, not pushed.
+Both signed store builds finished: iOS1.0.2(90), EAS bbe6934f-60a6-45e9-a298-9558922967fd;
+Android1.0.2(57), EAS cfa3a38d-4526-4766-bb4e-e43689723aac. Exact downloaded artifacts verify
+production identity/backend, standalone bundle, manifest entry, native3D/navigation, valid signature
+and debugging disabled. IPA has Live Activity extension, production entitlements and existing keys.
+No Mac endpoint. Archive380 tracked files match committed source; canonical shared address helper
+included; all other backend, generated native Dev projects, local env and unrelated docs excluded.
 
-Preparing production-owner-manifest-ios and production-owner-manifest-android profiles, inheriting
-existing owner production navigation/restriction flags and enabling manifest intake. Archive inspection
-verifies the canonical shared address helper is included; all other backend files, generated native
-Dev projects, local env files and unrelated docs are excluded. Both resolved profiles use production
-com.robbyeickhof.mfi, version1.0.2, store distribution and existing remote credentials. No new keys.
-TestFlight Team (Expo) currently has exactly one internal owner tester. Google owner track audience
-must be verified before assignment. Build/submission IDs and artifact receipts remain pending.
-No public/wider distribution, sequencing or learning activation. Preserve unrelated bot/training specs.
+IPA SHA256:13131567dd9a770d9277899cb973ed5232a2cebbedbf7e5fad970c0a78a9ac7c.
+AAB SHA256:c3d52a1a96787971fc7915e49980a6bcc5de2d282dd9b75bd787f2982a7530df.
+iOS standard submission2f5c7839-ef87-406c-a9d4-82e895a0a486 succeeded. Enterprise-only changelog
+option rejected the first scheduling attempt; standard exact-ID upload succeeded. Notes must be
+saved in Apple console. Team(Expo) verified one internal owner tester before upload; session then
+expired, final console audience check pending renewed sign-in. Owner confirms latest production
+build installed on iPhone and supplies route-screen screenshot as polish feedback.
+Android Owner Field Test verified one-person list selected, ten-person Internal Testers unchecked;
+exact57 AAB uploaded,56 excluded. Publishing overview confirms exactly one Owner Field Test change
+sent:57 / Changes in review; Google quick checks/review/download availability pending. No devices
+lost versus56 (12,003 phones/6,224 tablets). Only optional deobfuscation warning.
 
+Standalone Release Dev apps previously passed disconnected launch, retained twelve-stop route,
+manifest entry, Intel/DZ/3D and navigation on both phones. New production real-drive testing remains
+owner work. No public/wider distribution, sequencing or learning activation. Preserve bot/training specs.
+
+Owner requests separate route-screen polish: remove edge-to-edge import strip, integrate manifest
+as empty-route primary action and compact inset action for populated routes. Local implementation
+in todays-route.tsx and shared manifest AppIcon; TypeScript, scoped lint and diff checks pass.
+Uncommitted, not included in90/57, physical visual acceptance pending. No import/data behavior change.
 
 ### November 29 — manifest intake accepted; standalone owner field builds approved
 

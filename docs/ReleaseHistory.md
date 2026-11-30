@@ -6,6 +6,37 @@ This document preserves concise records of significant FreightIQ release candida
 operational lessons learned from them. Live EAS, TestFlight, and Google Play records remain the
 source of truth for current processing and distribution state.
 
+## 2026-11-30 — Manifest intake and delivery maps owner candidates
+
+Owner explicitly requests production builds and established owner-only group assignment.
+Implementation2d5bbef; packaging source8b7550995dba8f39805bc9e767939b2d19d11dfa, local clean-main,
+not pushed. Previously accepted standalone Dev tests on both phones cover manifest/12-stop append,
+route/map/Intel/DZ/3D, disconnected launch, persistence and navigation.63 focused checks/18 route
+checks/TypeScript passed before packaging. Archive380 tracked files match source; pure shared
+address helper included, backend/generated Dev projects/local env/unrelated docs excluded.
+
+- iOS1.0.2(90), EAS bbe6934f-60a6-45e9-a298-9558922967fd FINISHED. IPA SHA256
+  13131567dd9a770d9277899cb973ed5232a2cebbedbf7e5fad970c0a78a9ac7c.
+  Production identity/backend, standalone bundle, existing3D/Mapbox keys, Live Activity extension,
+  deep/strict signature, production entitlements and debugging disabled verified. Standard exact-ID
+  submission2f5c7839-ef87-406c-a9d4-82e895a0a486 succeeded. Changelog option was Enterprise-only,
+  rejected before scheduling; standard submission succeeded. Team(Expo) confirmed one owner tester
+  before upload; Apple session expired before final build-group audit/notes. Owner confirms latest
+  production build already installed on iPhone. Final console audit and notes need renewed sign-in.
+- Android1.0.2(57), EAS cfa3a38d-4526-4766-bb4e-e43689723aac FINISHED. AAB SHA256
+  c3d52a1a96787971fc7915e49980a6bcc5de2d282dd9b75bd787f2982a7530df.
+  Production identity/backend, standalone JS, manifest entry, native3D/navigation,2D/3D metadata,
+  debugging disabled and JAR signature verified. Owner Field Test track4697372655075776480 has
+  one-person list selected; Internal Testers(10) unchecked. Release12 includes57 only,56 excluded;
+  accurate notes saved.100% within owner track only. Publishing overview confirms exactly one
+  owner-track change sent / Changes in review. Quick checks (up to14min), review and Play download
+  availability pending. No device-support loss versus56;12,003phones/6,224tablets. Only optional
+  deobfuscation warning.
+
+No public/wider rollout, credential/backend change, sequencing or learning activation. Store-install
+and real-drive testing remain distinct. Subsequent requested Import Manifest route-screen polish is
+local/uncommitted and is NOT included in90/57. Unrelated bot/training specifications preserved.
+
 ## 2026-11-26 — Road names and repeat-search owner candidates
 
 Owner accepts both-phone repeat-search and live road-name tests; iPhone expanded-step readability
