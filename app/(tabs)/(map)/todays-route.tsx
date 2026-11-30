@@ -1,3 +1,4 @@
+import { useManifestAccess } from "@/utils/use-manifest-access";
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import type { BottomTabNavigationProp } from "expo-router/js-tabs";
@@ -213,6 +214,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     startFresh,
     userId,
   } = useTodayRoute();
+  const canImportManifest = useManifestAccess(userId);
   const { fontScale } = useWindowDimensions();
   const usesAccessibilityLayout = fontScale >= 1.5;
   const mapRef = useRef<MapView | null>(null);
@@ -825,6 +827,10 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
         ) : null}
       </View>
 
+      {canImportManifest ? <AppButton variant="secondary" onPress={() => router.push("/import-manifest")}>
+        Import Manifest
+      </AppButton> : null}
+
       <OfflineRouteDownload stops={orderedNavigationStops(route)} enabled={isReady && !isStale} />
 
       {routeReadError ? (
@@ -1276,27 +1282,27 @@ const styles = StyleSheet.create({
   mapUnavailableCopy: { ...Typography.body, textAlign: "center" },
   upcomingMarkerOuter: {
     alignItems: "center",
-    height: 50,
+    height: 58,
     justifyContent: "flex-start",
-    width: 42,
+    width: 50,
   },
   upcomingMarkerInner: {
     alignItems: "center",
-    borderRadius: 19,
-    borderWidth: 3,
-    height: 38,
+    borderRadius: 23,
+    borderWidth: 4,
+    height: 46,
     justifyContent: "center",
-    width: 38,
+    width: 46,
   },
-  upcomingMarkerText: { fontSize: 17, fontWeight: "900" },
+  upcomingMarkerText: { fontSize: 21, fontWeight: "900" },
   upcomingMarkerStem: { borderRadius: 2, height: 10, marginTop: -1, width: 4 },
   completedMarker: {
     alignItems: "center",
-    borderRadius: 18,
-    borderWidth: 3,
-    height: 36,
+    borderRadius: 22,
+    borderWidth: 4,
+    height: 44,
     justifyContent: "center",
-    width: 36,
+    width: 44,
   },
   fitRouteButton: {
     bottom: 166,

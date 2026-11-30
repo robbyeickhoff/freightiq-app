@@ -9,6 +9,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import com.google.android.gms.maps3d.model.ImageView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -146,10 +147,10 @@ class FreightIQ3DYardActivity : AppCompatActivity(), OnMap3DViewReadyCallback {
     )
 
     val stopPin = PinView(this, pinConfiguration {
-      scale = 0.72f
-      setBackgroundColor(Color.GREEN)
+      scale = 1.3f
+      setBackgroundColor(Color.rgb(21, 128, 61))
       setBorderColor(Color.WHITE)
-      setGlyph(Glyph.fromColor(Color.RED))
+      setGlyph(Glyph.fromColor(Color.WHITE))
     }).apply {
       contentDescription = "Stop"
     }
@@ -166,10 +167,12 @@ class FreightIQ3DYardActivity : AppCompatActivity(), OnMap3DViewReadyCallback {
     })
 
     val deliveryZonePin = PinView(this, pinConfiguration {
-      scale = 0.72f
-      setBackgroundColor(Color.BLUE)
+      scale = 1.3f
+      setBackgroundColor(Color.rgb(37, 99, 235))
       setBorderColor(Color.WHITE)
-      setGlyph(Glyph.fromColor(Color.WHITE))
+      setGlyph(Glyph.fromColor(Color.WHITE).apply {
+        setImage(ImageView(R.drawable.freightiq_delivery_truck))
+      })
     }).apply {
       contentDescription = "Delivery Zone"
     }

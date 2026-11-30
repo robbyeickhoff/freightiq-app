@@ -1,3 +1,4 @@
+import { STOP_MARKER_ANCHOR, StopMapMarker, DeliveryZoneMapMarker } from "@/components/freightiq-map-markers";
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
@@ -2356,19 +2357,14 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                         loadingEnabled
                       >
                         <Marker
+                          anchor={STOP_MARKER_ANCHOR}
                           coordinate={{ latitude: previewStopLat, longitude: previewStopLng }}
                         >
-                          <View style={styles.deliveryZonePreviewStopMarker}>
-                            <View style={styles.deliveryZonePreviewStopDot} />
-                          </View>
+                          <StopMapMarker />
                         </Marker>
 
-                        <Marker coordinate={{ latitude: entranceLat, longitude: entranceLng }}>
-                          <View style={styles.deliveryZonePreviewBullseyeOuter}>
-                            <View style={styles.deliveryZonePreviewBullseyeMiddle}>
-                              <View style={styles.deliveryZonePreviewBullseyeInner} />
-                            </View>
-                          </View>
+                        <Marker anchor={STOP_MARKER_ANCHOR} coordinate={{ latitude: entranceLat, longitude: entranceLng }}>
+                          <DeliveryZoneMapMarker />
                         </Marker>
                       </MapView>
                     ) : null}
@@ -3896,25 +3892,21 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                   onRegionChangeComplete={setEntranceRegion}
                 >
                   <Marker
+                          anchor={STOP_MARKER_ANCHOR}
                     coordinate={{ latitude: lat, longitude: lng }}
                     title={title}
                     description="Stop location"
                   >
-                    <View style={styles.deliveryZonePreviewStopMarker}>
-                      <View style={styles.deliveryZonePreviewStopDot} />
-                    </View>
+                    <StopMapMarker />
                   </Marker>
                   {typeof entranceLat === "number" && typeof entranceLng === "number" ? (
                     <Marker
+                          anchor={STOP_MARKER_ANCHOR}
                       coordinate={{ latitude: entranceLat, longitude: entranceLng }}
                       title="Current delivery zone"
                       description="Saved delivery zone"
                     >
-                      <View style={styles.deliveryZonePreviewBullseyeOuter}>
-                        <View style={styles.deliveryZonePreviewBullseyeMiddle}>
-                          <View style={styles.deliveryZonePreviewBullseyeInner} />
-                        </View>
-                      </View>
+                      <DeliveryZoneMapMarker />
                     </Marker>
                   ) : null}
                 </MapView>

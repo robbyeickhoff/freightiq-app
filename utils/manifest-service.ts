@@ -1,0 +1,151 @@
+import { supabase } from "./supabase";
+import { readGuardedFreightIq, type FreightIqStopReadRow } from "./freightiq-stop-reads";
+import {
+  manifestChoicesForStop,
+  manifestSavedStopQueries,
+  manifestNeedsReview,
+  manifestSameDeliveryAddress,
+  selectManifestMatch,
+  validateManifestPage,
+  validManifestCoordinate,
+  type ManifestCandidate,
+  type ManifestStop,
+} from "./manifest-intake";
+import { manifestPhotoData, type ManifestPhoto } from "./manifest-storage";
+
+export const manifestIntakeEnabled = __DEV__ || process.env.EXPO_PUBLIC_MANIFEST_INTAKE === "1";
+async function invoke(body: Record<string, unknown>, signal?: AbortSignal) {
+  const { data, error } = await supabase.functions.invoke("extract-mobile-manifest", {
+    body,
+    signal,
+  });
+  if (error || !data || typeof data !== "object") {
+    if (signal?.aborted) throw new Error("Manifest reading stopped.");
+    const status = error?.context instanceof Response ? error.context.status : undefined;
+    if (status === 429)
+      throw new Error(
+        "Today’s manifest service limit has been reached. Your draft is saved; try tomorrow.",
+      );
+    if (status === 403)
+      throw new Error("Manifest intake is available to the owner test account only.");
+    // Never surface raw provider bodies or submitted manifest contents.
+    throw new Error("Manifest service is unavailable. Your draft is saved. Try again later.");
+  }
+  return data;
+}
+export async function manifestAccess(signal?: AbortSignal): Promise<boolean> {
+  if (!manifestIntakeEnabled) return false;
+  const v = await invoke({ action: "access" }, signal);
+  return v.allowed === true;
+}
+export async function extractManifestPhoto(photo: ManifestPhoto, signal: AbortSignal) {
+  const dataUrl = await manifestPhotoData(photo.uri);
+  const value = await invoke({ action: "extract", photo: { id: photo.id, dataUrl } }, signal);
+  return validateManifestPage(value, photo.id);
+}
+export async function resolveManifestStop(
+  stop: ManifestStop,
+  signal: AbortSignal,
+): Promise<ManifestStop> {
+  if (manifestNeedsReview(stop))
+    return {
+      ...stop,
+      resolution: undefined,
+      candidates: [],
+      issue: "Check the name and address before finding this delivery.",
+    };
+  const value = await invoke(
+    {
+      action: "geocode",
+      address: {
+        street: stop.street,
+        city: stop.city,
+        state: stop.state,
+        postalCode: stop.postalCode,
+      },
+    },
+    signal,
+  );
+  const addresses = (Array.isArray(value.candidates) ? value.candidates : []).filter((c: unknown) =>
+    validManifestCoordinate(c),
+  ) as ManifestCandidate[];
+  if (
+    addresses.length > 5 ||
+    addresses.some(
+      (c) =>
+        typeof c.name !== "string" || typeof c.address !== "string" || typeof c.id !== "string",
+    )
+  )
+    throw new Error("Could not verify delivery locations.");
+  const center = addresses[0];
+  if (!center)
+    return {
+      ...stop,
+      candidates: [],
+      resolution: undefined,
+      issue: "No precise address found. Edit the address and try again.",
+    };
+  // Search around the manifest address, never the phone position. Keep guarded reads intact.
+  const found = new Map<string, ManifestCandidate>();
+  for (const query of manifestSavedStopQueries(stop)) {
+    const rows = await readGuardedFreightIq<ManifestCandidate[]>(
+      "search_stops",
+      {
+        p_search_text: query,
+        p_center_lat: center.lat,
+        p_center_lng: center.lng,
+        p_radius_meters: 5000,
+        p_result_limit: 20,
+      },
+      signal,
+    );
+    for (const c of rows)
+      if (
+        validManifestCoordinate(c) &&
+        typeof c.id === "string" &&
+        typeof c.name === "string" &&
+        typeof c.address === "string"
+      )
+        found.set(c.id, { ...c, freightIqStop: true });
+  }
+  // Search summaries omit structured locality. Fetch only these bounded candidate IDs
+  // through the existing guarded reader so older street-only addresses can match too.
+  const candidateIds = [...found.keys()];
+  for (let offset = 0; offset < candidateIds.length; offset += 50) {
+    const details = await readGuardedFreightIq<FreightIqStopReadRow[]>(
+      "route_stops",
+      { p_stop_ids: candidateIds.slice(offset, offset + 50) },
+      signal,
+    );
+    for (const detail of details) {
+      const candidate = found.get(detail.id);
+      if (candidate)
+        found.set(detail.id, {
+          ...candidate,
+          city: detail.city,
+          state_code: detail.state_code,
+          country_code: detail.country_code,
+        });
+    }
+  }
+  const saved = [...found.values()];
+  const choices = manifestChoicesForStop({ ...stop, candidates: [...saved, ...addresses] });
+  const exact = selectManifestMatch(stop, saved);
+  if (exact) return { ...stop, resolution: exact, candidates: saved, issue: undefined };
+  // Only precise, component-consistent geocoding can be automatically accepted.
+  const competing = saved.some((c) => manifestSameDeliveryAddress(stop, c));
+  const privatePoint =
+    !competing && value.precise === true
+      ? choices.find((c) => c.id === value.autoCandidateId)
+      : undefined;
+  return {
+    ...stop,
+    candidates: choices,
+    resolution: privatePoint,
+    issue: privatePoint
+      ? undefined
+      : choices.length
+        ? "Choose a delivery location."
+        : "No matching delivery address found. Check the street and ZIP code.",
+  };
+}

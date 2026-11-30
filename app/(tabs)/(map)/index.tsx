@@ -1,3 +1,5 @@
+import { supportsYardView3D } from "@/utils/yard-view-availability";
+import { STOP_MARKER_ANCHOR, StopMapMarker, DeliveryZoneMapMarker } from "@/components/freightiq-map-markers";
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import { rankLocationSearchResults } from "@/utils/location-search-ranking";
 import { isLocalAddressPrefix, isStreetAddressQuery, searchNearbyAddressSuggestions, type AddressSuggestion } from "@/utils/address-search";
@@ -275,13 +277,7 @@ const SEARCH_SCOPE_OPTIONS = [
 ] as const;
 
 const MAPBOX_TOKEN = (Constants.expoConfig?.extra?.mapboxPublicToken as string | undefined) ?? "";
-const IS_3D_YARD_VIEW_ENABLED =
-  Platform.OS === "ios"
-    ? Constants.expoConfig?.extra?.enable3DYardViewIOS === true ||
-      Constants.expoConfig?.extra?.enable3DYardView === true
-    : Platform.OS === "android"
-      ? Constants.expoConfig?.extra?.enable3DYardViewAndroid === true
-      : false;
+const IS_3D_YARD_VIEW_ENABLED = supportsYardView3D();
 
 function stopKey(stopId: string) {
   return `mfi:stop:${stopId}:v1`;
@@ -521,9 +517,7 @@ function StopMarkerVisual({ hasIntel, score }: { hasIntel: boolean | null; score
   }
 
   return (
-    <View style={styles.pinMarkerWrap}>
-      <View style={[styles.pinDot, { backgroundColor: color }]} />
-    </View>
+    <StopMapMarker color={color} />
   );
 }
 
@@ -3483,6 +3477,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
                   return (
                     <Marker
+                      anchor={STOP_MARKER_ANCHOR}
                       key={`raw-stop-${p.id}-${
                         hasIntel === null ? "checking" : hasIntel ? "intel" : "no-intel"
                       }-${score}`}
@@ -3538,6 +3533,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                     (scoreByStopId[stopId]?.up ?? 0) - (scoreByStopId[stopId]?.down ?? 0);
                   return (
                     <Marker
+                      anchor={STOP_MARKER_ANCHOR}
                       key={`stop-${stopId}-${
                         hasIntel === null ? "checking" : hasIntel ? "intel" : "no-intel"
                       }-${reportCount}-${score}`}
@@ -3572,6 +3568,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
           {showSelectedStopMarker && selectedStop ? (
             <Marker
+                      anchor={STOP_MARKER_ANCHOR}
               key={`selected-stop-${selectedStop.id}-${
                 deliveryZoneInspectionSource || selectedStopHasConfirmedDeliveryZone
                   ? "dz-inspection"
@@ -3614,6 +3611,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
           {tempSearchPin ? (
             <Marker
+                      anchor={STOP_MARKER_ANCHOR}
               key="temp-search-pin"
               coordinate={{
                 latitude: tempSearchPin.lat,
@@ -3633,24 +3631,13 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                 setPreviewVisible(true);
               }}
             >
-              <View style={styles.pinMarkerWrap}>
-                <View
-                  style={[
-                    styles.pinDot,
-                    {
-                      backgroundColor: "#2563eb",
-                      width: 22,
-                      height: 22,
-                      borderRadius: 11,
-                    },
-                  ]}
-                />
-              </View>
+              <StopMapMarker color="#2563eb" />
             </Marker>
           ) : null}
 
           {selectedStop && selectedEntrance && showSelectedEntrance ? (
             <Marker
+                      anchor={STOP_MARKER_ANCHOR}
               accessibilityLabel="Delivery Zone"
               key={`entrance-${selectedStop.id}-${entranceHighlightOn ? "highlight" : "normal"}`}
               coordinate={{
@@ -3661,13 +3648,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                 Platform.OS === "android" ? trackAndroidMarkerViewChanges : false
               }
             >
-              <View style={styles.entranceMarkerWrap}>
-                <View style={styles.deliveryZoneBullseyeOuter}>
-                  <View style={styles.deliveryZoneBullseyeMiddle}>
-                    <View style={styles.deliveryZoneBullseyeInner} />
-                  </View>
-                </View>
-              </View>
+              <DeliveryZoneMapMarker />
             </Marker>
           ) : null}
         </MapView>
@@ -4417,17 +4398,15 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         <View style={styles.deliveryZoneInspectionControls}>
           <View
             accessible
-            accessibilityLabel="Map legend. Green dot: Stop. Blue bullseye: Delivery Zone."
+            accessibilityLabel="Map legend. Green pin: Stop. Blue truck pin: Delivery Zone."
             style={styles.deliveryZoneLegend}
           >
             <View style={styles.deliveryZoneLegendItem}>
-              <View style={styles.deliveryZoneLegendStopDot} />
+              <StopMapMarker small />
               <Text style={styles.deliveryZoneLegendText}>Stop</Text>
             </View>
             <View style={styles.deliveryZoneLegendItem}>
-              <View style={styles.deliveryZoneLegendBullseyeOuter}>
-                <View style={styles.deliveryZoneLegendBullseyeInner} />
-              </View>
+              <DeliveryZoneMapMarker small />
               <Text style={styles.deliveryZoneLegendText}>Delivery Zone</Text>
             </View>
           </View>

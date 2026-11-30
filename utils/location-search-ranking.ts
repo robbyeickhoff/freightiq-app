@@ -1,3 +1,5 @@
+import { normalizeAddressText } from "./address-identity";
+
 export type LocationSearchRank = {
   source: "freightiq" | "place";
   name: string;
@@ -9,8 +11,8 @@ function words(value: string) {
   return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 export function locationTextMatch(name: string, address: string, query: string): number {
-  const q = words(query), n = words(name), a = words(address);
-  return !q ? 0 : n === q ? 4 : n.startsWith(q) ? 3 : n.includes(q) ? 2 : a.includes(q) ? 1 : 0;
+  const q = words(query), n = words(name), a = normalizeAddressText(address);
+  return !q ? 0 : n === q ? 4 : n.startsWith(q) ? 3 : n.includes(q) ? 2 : a.includes(normalizeAddressText(query)) ? 1 : 0;
 }
 function targetsLocality(query: string, locality?: string): boolean {
   const city = words(locality ?? "");

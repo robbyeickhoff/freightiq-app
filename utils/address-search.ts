@@ -1,13 +1,19 @@
 // Keep provider variations visible as candidates; never invent a destination or coordinates.
-const aliases: Record<string, string> = {
-  n: "north", s: "south", e: "east", w: "west", ne: "northeast", nw: "northwest", se: "southeast", sw: "southwest",
-  st: "street", rd: "road", dr: "drive", ave: "avenue", blvd: "boulevard", ln: "lane", ct: "court", pl: "place", pkwy: "parkway", hwy: "highway", cir: "circle", ter: "terrace",
-};
-function normalize(value: string): string {
-  return value.toLowerCase().replace(/[.,]/g, " ").split(/\s+/).filter(Boolean).map(word => aliases[word] ?? word).join(" ");
+import { ADDRESS_TERMS } from "./address-terms";
+import { normalizeAddressText } from "./address-identity";
+const expandedTerms: Record<string, string> = {};
+for (const [word, canonical] of Object.entries(ADDRESS_TERMS)) {
+  expandedTerms[canonical] ??= word;
 }
+expandedTerms.unit = "unit";
+function normalize(value: string): string {
+  return normalizeAddressText(value).split(" ").map(word => expandedTerms[word] ?? word).join(" ");
+}
+const roadTerms = Object.keys(ADDRESS_TERMS).filter(word =>
+  !["n", "s", "e", "w", "ne", "nw", "se", "sw", "unit"].includes(ADDRESS_TERMS[word]));
+const streetPattern = new RegExp(String.raw`^(\d+[a-z]?(?:-\d+)?\s+.+?\s+(?:${roadTerms.join("|")}))\.?(?=\s|,|$)(.*)$`, "i");
 function addressParts(query: string) {
-  const match = query.trim().match(/^(\d+[a-z]?(?:-\d+)?\s+.+?\s+(?:street|st|road|rd|drive|dr|avenue|ave|boulevard|blvd|lane|ln|court|ct|place|pl|parkway|pkwy|highway|hwy|circle|cir|terrace|ter)\.?)(?=\s|,|$)(.*)$/i);
+  const match = query.trim().match(streetPattern);
   if (match) return { street: match[1], locality: match[2], partial: false };
   // Autocomplete often runs before a street type has been entered. Only
   // interpret an explicit house-number + compass-direction + street fragment.

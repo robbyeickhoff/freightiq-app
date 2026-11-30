@@ -21,11 +21,20 @@ private struct YardMap: View {
   }
 
   private var camera: Camera {
+    let tilt = 35.0
+    let range = 520.0
+    let lookAheadMeters = range * sin(tilt * .pi / 180)
+    let center = LatLngAltitude(
+      latitude: deliveryZoneLatitude - lookAheadMeters / 111_000,
+      longitude: deliveryZoneLongitude,
+      altitude: 220
+    )
+
     return Camera(
-      center: deliveryZone,
+      center: center,
       heading: 0,
-      tilt: 35,
-      range: 180,
+      tilt: tilt,
+      range: range,
       fieldOfView: .degrees(45),
       altitudeMode: .relativeToMesh
     )
@@ -53,7 +62,9 @@ private struct YardMap: View {
         sizePreserved: true,
         zIndex: 1,
         label: "Stop",
-        style: .pin(.init(backgroundColor: .green, borderColor: .white, scale: 1.1))
+        style: .pin(.init(backgroundColor: Color(red: 21/255, green: 128/255, blue: 61/255), borderColor: .white, scale: 1.4) {
+          Circle().fill(.white)
+        })
       )
 
       Marker3D(
@@ -65,8 +76,8 @@ private struct YardMap: View {
         zIndex: 2,
         label: "Delivery zone",
         style: .pin(
-          .init(backgroundColor: .blue, borderColor: .white, scale: 1.25) {
-            Image(systemName: "scope")
+          .init(backgroundColor: Color(red: 37/255, green: 99/255, blue: 235/255), borderColor: .white, scale: 1.4) {
+            Image(systemName: "box.truck.fill")
               .resizable()
               .scaledToFit()
               .foregroundStyle(.white)
@@ -87,7 +98,7 @@ private struct YardMap: View {
       RotateControl()
     }
     .onAppear {
-      if !embedded { cameraTrigger += 1 }
+      cameraTrigger += 1
     }
     .onChange(of: resetToken) { _ in
       cameraTrigger += 1

@@ -1,0 +1,43 @@
+// eslint-disable-next-line import/no-unresolved -- Supabase Edge Runtime resolves pinned Deno npm imports.
+import { createClient } from "npm:@supabase/supabase-js@2.98.0";
+import { createManifestHandler } from "./handler.ts";
+
+const url = Deno.env.get("SUPABASE_URL") ?? "";
+const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? "";
+const serviceKey =
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "";
+Deno.serve(
+  createManifestHandler({
+    ownerIds: (Deno.env.get("MOBILE_MANIFEST_OWNER_IDS") ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean),
+    openAIKey:
+      Deno.env.get("MOBILE_MANIFEST_OPENAI_API_KEY") ?? Deno.env.get("OPENAI_API_KEY") ?? "",
+    model: Deno.env.get("MOBILE_MANIFEST_MODEL") ?? "gpt-5.6-terra",
+    mapboxToken: Deno.env.get("MAPBOX_GEOCODING_TOKEN") ?? "",
+    permanentGeocoding: Deno.env.get("MOBILE_MANIFEST_PERMANENT_GEOCODING") === "true",
+    identify: async (authorization) => {
+      if (!/^Bearer\s+\S+$/i.test(authorization) || !url || !anonKey) return null;
+      const client = createClient(url, anonKey, {
+        global: { headers: { Authorization: authorization } },
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data, error } = await client.auth.getUser();
+      return error ? null : (data.user?.id ?? null);
+    },
+    reserve: async (userId, kind) => {
+      if (!serviceKey || !url) return false;
+      const admin = createClient(url, serviceKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data, error } = await admin.rpc("reserve_mobile_manifest_usage", {
+        p_user_id: userId,
+        p_kind: kind,
+      });
+      if (error) throw new Error("Usage check unavailable");
+      return data === true;
+    },
+    fetch,
+  }),
+);

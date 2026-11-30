@@ -1,5 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript');
-const c={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('utils/location-search-ranking.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,c);const rank=c.exports.rankLocationSearchResults;
+const cache={};function load(file){if(cache[file])return cache[file];const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,Set,require:n=>load(require('node:path').resolve(require('node:path').dirname(file),n)+(n.endsWith('.ts')?'':'.ts'))});return cache[file]=exports;}
+const c={exports:load(process.cwd()+'/utils/location-search-ranking.ts')};const rank=c.exports.rankLocationSearchResults;
 const row=(id,source,distanceMeters,name='Acme',locality)=>({id,source,distanceMeters,name,locality});
 test('nearby first, FreightIQ preferred within nearby region, farther exact matches later',()=>{
  const data=[row('farstop','freightiq',500000),row('localplace','place',500),row('regionalplace','place',70000),row('localstop','freightiq',20000,'Acme warehouse')];

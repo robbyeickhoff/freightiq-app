@@ -1,8 +1,9 @@
-import Constants from "expo-constants";
 import { useState } from "react";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import MapView, { Marker, type LatLng } from "react-native-maps";
 import { YardView3D } from "@/app/yard-view-3d";
+import { supportsYardView3D } from "@/utils/yard-view-availability";
+import { STOP_MARKER_ANCHOR, StopMapMarker, DeliveryZoneMapMarker } from "@/components/freightiq-map-markers";
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon } from "@/components/ui/app-icon";
@@ -17,10 +18,7 @@ export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D
 }) {
   const { colors, colorScheme } = useAppTheme();
   const [mapType, setMapType] = useState<"standard" | "hybrid">("hybrid");
-  const extra = Constants.expoConfig?.extra;
-  const supports3D = Platform.OS === "ios"
-    ? extra?.enable3DYardViewIOS === true
-    : Platform.OS === "android" && extra?.enable3DYardViewAndroid === true;
+  const supports3D = supportsYardView3D();
 
   if (show3D && supports3D) {
     return <YardView3D embedded={{
@@ -45,11 +43,11 @@ export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D
         longitudeDelta: Math.max(Math.abs(stop.longitude - zone.longitude) * 2.8, 0.001),
       }}
     >
-      <Marker coordinate={stop} title="Stop" tracksViewChanges={Platform.OS === "android"}>
-        <View style={styles.stopDot} />
+      <Marker coordinate={stop} title="Stop" anchor={STOP_MARKER_ANCHOR} tracksViewChanges={Platform.OS === "android"}>
+        <StopMapMarker />
       </Marker>
-      <Marker coordinate={zone} title="Delivery Zone" tracksViewChanges={Platform.OS === "android"}>
-        <View style={styles.zoneRing}><View style={styles.zoneCenter} /></View>
+      <Marker coordinate={zone} title="Delivery Zone" anchor={STOP_MARKER_ANCHOR} tracksViewChanges={Platform.OS === "android"}>
+        <DeliveryZoneMapMarker />
       </Marker>
     </MapView>
     <View style={styles.controls}>
@@ -70,9 +68,9 @@ export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D
         </AppButton>
       </AppCard>
     </View>
-    <View accessible accessibilityLabel="Map legend. Green dot: Stop. Blue bullseye: Delivery Zone." style={styles.legend}>
-      <View style={styles.legendItem}><View style={styles.stopDot} /><Text style={styles.legendLabel}>Stop</Text></View>
-      <View style={styles.legendItem}><View style={styles.zoneRing}><View style={styles.zoneCenter} /></View><Text style={styles.legendLabel}>Delivery Zone</Text></View>
+    <View accessible accessibilityLabel="Map legend. Green pin: Stop. Blue truck pin: Delivery Zone." style={styles.legend}>
+      <View style={styles.legendItem}><StopMapMarker small /><Text style={styles.legendLabel}>Stop</Text></View>
+      <View style={styles.legendItem}><DeliveryZoneMapMarker small /><Text style={styles.legendLabel}>Delivery Zone</Text></View>
     </View>
   </View>;
 }

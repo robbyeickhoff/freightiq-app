@@ -1,5 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),ts=require('typescript'),fs=require('node:fs'),vm=require('node:vm');
-const c={exports:{},Set};vm.runInNewContext(ts.transpileModule(fs.readFileSync('utils/address-search.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,c);
+const cache={};function load(file){if(cache[file])return cache[file];const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,Set,require:n=>load(require('node:path').resolve(require('node:path').dirname(file),n)+(n.endsWith('.ts')?'':'.ts'))});return cache[file]=exports;}
+const c={exports:load(process.cwd()+'/utils/address-search.ts')};
 const {addressVariations,searchAddressVariations}=c.exports;
 const query='240 South Mahoney Drive, Telluride, Colorado 81435';
 const candidate={mapbox_id:'mahoney',name:'240 Mahoney Drive',full_address:'240 Mahoney Drive, Telluride, Colorado 81435, United States',context:{region:{region_code:'CO'}}};

@@ -1,3 +1,5 @@
+import { normalizeAddressText } from "./address-identity";
+import { manifestDeliveryKey } from "./manifest-identity";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export const TODAY_ROUTE_STORAGE_VERSION = 2;
@@ -9,6 +11,7 @@ export type TodayRouteStop = {
   address: string;
   completedAt: string | null;
   freightIqStop?: boolean;
+  manifestDeliveryKey?: string;
   id: string;
   lat: number;
   lng: number;
@@ -73,7 +76,7 @@ function restoreExecution(value: unknown, stops: TodayRouteStop[]): RouteExecuti
   };
 }
 
-export type RouteStopInput = Pick<TodayRouteStop, "address" | "id" | "lat" | "lng" | "name" | "freightIqStop">;
+export type RouteStopInput = Pick<TodayRouteStop, "address" | "id" | "lat" | "lng" | "name" | "freightIqStop" | "manifestDeliveryKey">;
 
 export type AddRouteStopResult =
   | { route: TodayRoute; status: "added" }
@@ -122,6 +125,7 @@ function sanitizeStop(value: unknown): TodayRouteStop | null {
     completedAt:
       stop.status === "completed" && typeof stop.completedAt === "string" ? stop.completedAt : null,
     ...(stop.freightIqStop === false ? { freightIqStop: false } : {}),
+    ...(typeof stop.manifestDeliveryKey === "string" ? { manifestDeliveryKey: stop.manifestDeliveryKey } : {}),
     id: stop.id,
     lat: stop.lat,
     lng: stop.lng,
@@ -407,4 +411,31 @@ export async function writeStoredTodayRoute(userId: string, route: TodayRoute): 
 
 export async function clearStoredTodayRoute(userId: string): Promise<void> {
   await AsyncStorage.removeItem(todayRouteStorageKey(userId));
+}
+
+export function appendManifestStops(route: TodayRoute, inputs: RouteStopInput[], now = new Date()) {
+  if (isRouteStale(route, now)) throw new Error("Keep or replace the earlier route first.");
+  const ids = new Set(route.stops.map((s) => s.id));
+  // Draft routes can contain keys written before the shared abbreviation vocabulary.
+  const canonicalKey = (key: string) => {
+    const separator = key.indexOf("|");
+    return separator < 0 ? key : `${key.slice(0, separator)}|${normalizeAddressText(key.slice(separator + 1))}`;
+  };
+  const keys = new Set(route.stops.map((s) => canonicalKey(s.manifestDeliveryKey ?? manifestDeliveryKey(s.name, s.address))));
+  const added: TodayRouteStop[] = [];
+  let duplicates = 0;
+  for (const input of inputs) {
+    if (!input.id.trim() || !input.name.trim() || !input.address.trim() ||
+      !Number.isFinite(input.lat) || Math.abs(input.lat) > 90 || !Number.isFinite(input.lng) || Math.abs(input.lng) > 180)
+      throw new Error("Every selected stop needs a valid delivery location.");
+    const key = canonicalKey(input.manifestDeliveryKey ?? manifestDeliveryKey(input.name, input.address));
+    if (ids.has(input.id) || keys.has(key)) { duplicates++; continue; }
+    ids.add(input.id); keys.add(key);
+    added.push({ ...input, manifestDeliveryKey: key, status: "upcoming", completedAt: null });
+  }
+  const excess = route.stops.length + added.length - TODAY_ROUTE_MAX_STOPS;
+  if (excess > 0) throw new Error(`Exclude ${excess} more stops. Today's Route can contain up to 50 stops.`);
+  return { route: added.length ? { ...route, date: route.stops.length ? route.date : localDateKey(now),
+    stops: [...route.stops, ...added], execution: route.execution.status === "finished" ? draftExecution() : route.execution,
+    updatedAt: now.toISOString() } : route, added: added.length, duplicates };
 }

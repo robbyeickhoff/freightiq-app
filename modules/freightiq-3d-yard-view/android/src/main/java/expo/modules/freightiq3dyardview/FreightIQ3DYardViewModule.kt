@@ -1,6 +1,7 @@
 package expo.modules.freightiq3dyardview
 
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.content.Intent
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
@@ -12,6 +13,15 @@ class FreightIQ3DYardViewModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("FreightIQ3DYardView")
+
+    Constant("is3DConfigured") {
+      val context = appContext.reactContext
+      if (context == null) false else {
+        @Suppress("DEPRECATION")
+        val info = context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA)
+        !info.metaData?.getString("com.google.android.geo.maps3d.API_KEY").isNullOrBlank()
+      }
+    }
 
     AsyncFunction("openAndroid3DYardView") {
         coordinates: YardCoordinates,

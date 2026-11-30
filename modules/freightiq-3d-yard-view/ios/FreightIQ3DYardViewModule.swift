@@ -12,6 +12,14 @@ public class FreightIQ3DYardViewModule: Module {
   public func definition() -> ModuleDefinition {
     Name("FreightIQ3DYardView")
 
+    Constant("is3DConfigured") {
+      #if FREIGHTIQ_3D_YARD_VIEW
+      return !(Bundle.main.object(forInfoDictionaryKey: "FreightIQGoogleMaps3DAPIKey") as? String ?? "").isEmpty
+      #else
+      return false
+      #endif
+    }
+
     View(FreightIQ3DYardView.self) {
       Events("onInitialized", "onError")
 

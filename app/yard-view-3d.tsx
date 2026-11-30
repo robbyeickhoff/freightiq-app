@@ -1,5 +1,5 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import Constants from "expo-constants";
+import { supportsYardView3D } from "@/utils/yard-view-availability";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -63,12 +63,7 @@ export function YardView3D({ embedded }: { embedded?: EmbeddedYardView }) {
       : deliveryZoneSource === "route"
         ? "Back to Route Map"
         : "Back to Intel";
-  const isEnabled =
-    Platform.OS === "ios"
-      ? Constants.expoConfig?.extra?.enable3DYardViewIOS === true
-      : Platform.OS === "android"
-        ? Constants.expoConfig?.extra?.enable3DYardViewAndroid === true
-        : false;
+  const isEnabled = supportsYardView3D();
   const hasValidCoordinates = [
     stopLatitude,
     stopLongitude,

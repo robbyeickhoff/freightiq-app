@@ -84,7 +84,7 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
         </View>
         <MapView ref={map} style={styles.map} userInterfaceStyle={colorScheme} onMapReady={fit} onLayout={fit}>
           <Polyline coordinates={plan.coordinates} strokeColor={colors.accentStrong} strokeWidth={5} />
-          {stops.map((stop, index) => <Marker key={stop.id} coordinate={{ latitude: stop.lat, longitude: stop.lng }} title={`${index + 1}. ${displayStopName(stop.name)}`} pinColor={colors.accentStrong} />)}
+          {stops.map((stop, index) => <Marker key={stop.id} coordinate={{ latitude: stop.lat, longitude: stop.lng }} title={`${index + 1}. ${displayStopName(stop.name)}`} pinColor="#15803d" />)}
         </MapView>
       </> : null}
       {loading ? <View style={styles.summary}><ActivityIndicator color={colors.textPrimary} /><Text style={{ color: colors.textPrimary }}>Calculating the full route…</Text></View> : null}

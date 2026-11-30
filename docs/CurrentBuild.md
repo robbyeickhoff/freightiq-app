@@ -13,6 +13,48 @@ answer one question:
 
 ## Current Objective
 
+
+### November 29 — manifest intake accepted; standalone owner field builds approved
+
+Owner approves final review, commit and standalone build preparation after physical acceptance
+on iPhone and Pixel. Both phones import the twelve-stop manifest, add12 stops/0 existing,
+and pass Today’s Route/list/map inspection. Saved-stop Intel, map/return flows and clearer shared
+green Stop/blue truck DZ pins are accepted. Pixel native3D imagery/returns verified; iPhone native3D
+clear imagery/correct area/pins accepted after restoring its historical520m/35-degree/altitude220,
+south-offset camera baseline. Owner explicitly defers closer iPhone zoom. Android camera unchanged.
+Do not retune accepted framing. Temporary native diagnostics and phone log removed.
+
+Intake reads up to8 photos, preserves shipment evidence, groups deliveries, matches saved stop IDs,
+locates private addresses and appends atomically to account-scoped Today’s Route. Standard road
+abbreviations, slight street-word spelling differences, omitted units and verified postal/municipal
+town differences are shared matching behavior, not manifest-specific aliases. Contradictory explicit
+addresses/units and ambiguous deliveries remain reviewable. Photos/drafts stay private; no shared
+stop is created for a residence. iOS photo paths rebase safely after app container updates.
+
+Hosted extract-mobile-manifest v4 is active with JWT verification and the existing owner/two-test
+account allowlist. Server-only provider keys and content-free quota controls stay in place.
+Previously approved deployed migrations:20261128145008 usage,20261128160357 guarded locality,
+20261128170938 canonical address search. Shared data verified577 stops/577 reports at that deployment.
+No new backend, auth, key or shared-record mutation is part of final packaging.
+
+Final local verification:63 intake/search/geocoding/storage/availability checks and18 route checks
+pass; TypeScript and diff checks pass; scoped lint has0 errors/4 pre-existing warnings. Both native
+Dev builds pass and are installed. Native3D capability now requires compiled viewer plus key;
+local iOS pods must be configured with the existing3D key before building. The four capability
+checks cover stale JS config and native-unavailable behavior.
+
+Current mobile import preserves manifest order: automatic sequencing and production use of Routing
+Lab lessons are the next separate slice. Lab approval does not currently make lessons active in
+mobile. Proposed future scope is road/truck-aware baseline order without zones plus applicable
+approved knowledge and reviewed driver corrections; no optimizer/learning implementation here.
+
+Commit only this approved intake/search/map work and related receipts. Preserve unrelated bot and
+training specification changes. Standalone local Release copies of the Dev apps are approved for
+these two phones using existing signing and real backend, with owner-only manifest flag enabled.
+They must pass server-disconnected launch and phone checks before being called field-ready.
+Commit and standalone build/install evidence is pending below; no store submission/distribution
+or public release is authorized or performed.
+
 ### November 26 — accepted fixes approved for owner production candidates
 
 Owner accepts repeat-search cleanup on both physical phones, iPhone road-name/readability fixes,
@@ -4377,7 +4419,8 @@ public release remain separately gated and are not inferred here.
 
 ## Next Safe Step
 
-Review and separately approve the complete SDK 57 maintenance diff for commit and push to
-`clean-main`. Production builds, tester or distribution changes, and release remain separately
-gated. Authenticated live moderation remains a distinct check, and broader tester expansion and
-public release require separate approval.
+Finish the approved manifest/search/map commit on clean-main, then create and install standalone
+local Release Dev builds on the owner’s connected iPhone and Pixel. Verify cold launch without
+Metro, owner manifest access, retained route, map/Intel/DZ/3D and navigation before Monday field use.
+No public or wider tester distribution. Automatic sequencing with applicable reviewed Routing Lab
+lessons is the next separately specified development slice after intake packaging.

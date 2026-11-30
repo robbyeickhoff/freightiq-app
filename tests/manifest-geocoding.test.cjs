@@ -1,0 +1,42 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),path=require('node:path');
+const cache={};function load(file){if(cache[file])return cache[file];const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,require:n=>load(path.resolve(path.dirname(file),n)+(n.endsWith('.ts')?'':'.ts')),URL,Error,Set});return cache[file]=exports;}
+const {geocodeManifestAddress}=load(process.cwd()+'/supabase/functions/extract-mobile-manifest/geocoding.ts');
+const input={street:'120 N Example St',city:'Postal Town',state:'CO',postalCode:'80000'};
+function feature(extra={}){return {properties:{mapbox_id:'a',feature_type:'address',name:'120 North Example Street',full_address:'120 North Example Street, Postal Town, Colorado 80000, United States',coordinates:{latitude:39,longitude:-108,accuracy:'rooftop'},context:{address:{name:'120 North Example Street'},place:{name:'Postal Town'},postcode:{name:'80000'},region:{region_code:'CO'},country:{country_code:'US'}},match_code:{address_number:'matched',street:'matched',place:'matched',postcode:'matched',region:'matched',country:'matched',confidence:'exact'},...extra}}}
+function area(lat=39,lng=-108){return feature({feature_type:'postcode',name:'80000',coordinates:{latitude:lat,longitude:lng},context:{postcode:{name:'80000'},region:{region_code:'CO'},country:{country_code:'US'}}})}
+async function run(a,reply,extra={}){let requests=0,reservations=0;const urls=[];const result=await geocodeManifestAddress(a,{token:'test-only',signal:new AbortController().signal,reserve:async()=>{reservations++;return true},fetch:async url=>{requests++;urls.push(url);return Response.json({features:reply(url,requests)})},...extra});return {result,requests,reservations,urls}}
+test('omitted street suffix matches one verified address without weakening house number',async()=>{
+ const c=feature();c.properties.match_code.street='unmatched';c.properties.match_code.confidence='high';
+ const r=await run({...input,street:'120 N Example'},()=>[c]);assert.equal(r.result.precise,true);assert.equal(r.requests,1);assert.equal(r.urls[0].searchParams.get('country'),'US');assert.equal(r.urls[0].searchParams.get('permanent'),'true');
+});
+test('mailing-town mismatch with matching ZIP is accepted at a parcel',async()=>{
+ const c=feature();c.properties.match_code.place='unmatched';c.properties.coordinates.accuracy='parcel';c.properties.context.place.name='Municipal Town';
+ const r=await run(input,()=>[c]);assert.equal(r.result.precise,true);assert.equal(r.result.candidates[0].localityVerified,true);
+});
+test('different mailing town and ZIP require a same-region postal area within 25 km',async()=>{
+ const c=feature();Object.assign(c.properties.match_code,{place:'unmatched',postcode:'unmatched',confidence:'medium'});c.properties.context.place.name='Neighbor';c.properties.context.postcode.name='80001';
+ const r=await run(input,url=>url.searchParams.get('types')==='postcode'?[area(39.1,-108)]:[c]);assert.equal(r.result.precise,true);assert.equal(r.requests,2);
+ const far=await run(input,url=>url.searchParams.get('types')==='postcode'?[area(40,-108)]:[c]);assert.equal(far.result.precise,false);assert.equal(far.result.candidates.length,0);
+});
+test('missing direction and unknown unit retry stays bounded to supplied postal area',async()=>{
+ const c=feature();c.properties.context.address.name='120 Example Street';
+ const r=await run({...input,street:'120 S Example St Unit 2'},url=>url.searchParams.get('types')==='postcode'?[area()]:url.searchParams.has('q')?[c]:[]);
+ assert.equal(r.result.precise,true);assert.equal(r.requests,3);assert.equal(r.reservations,3);assert.ok(r.urls[2].searchParams.get('bbox'));assert.ok(r.urls[2].searchParams.get('proximity'));assert.match(r.urls[2].searchParams.get('q'),/^120 example st,/);
+});
+test('wrong house, explicit opposite direction/type/unit, state and country never become candidates',async()=>{
+ for(const change of [c=>c.context.address.name='121 N Example St',c=>c.context.address.name='120 S Example St',c=>c.context.address.name='120 N Example Rd',c=>{c.context.secondary_address={identifier:'3'}},c=>{c.context.region.region_code='UT';c.match_code.region='unmatched'},c=>c.context.country.country_code='UY']){
+  const c=feature();change(c.properties);const a={...input,street:'120 N Example St Unit 2'};const r=await run(a,url=>url.searchParams.get('types')==='postcode'?[area()]:[c]);assert.equal(r.result.candidates.length,0);
+ }
+});
+test('multiple precise entrances are reviewable; interpolated points are not automatically selected',async()=>{
+ const a=feature(),b=feature();b.properties.mapbox_id='b';b.properties.coordinates.latitude=39.01;
+ const r=await run(input,()=>[a,b]);assert.equal(r.result.precise,false);assert.equal(r.result.candidates.length,2);
+ const c=feature();c.properties.coordinates.accuracy='interpolated';const approximate=await run(input,()=>[c]);assert.equal(approximate.result.precise,false);assert.equal(approximate.result.candidates.length,1);
+});
+test('every fallback reserves quota; exhaustion and cancellation stop provider requests',async()=>{
+ let calls=0,reserves=0;await assert.rejects(()=>geocodeManifestAddress(input,{token:'test',signal:new AbortController().signal,reserve:async()=>++reserves===1,fetch:async()=>{calls++;return Response.json({features:[]})}}),/geocode_quota/);assert.equal(calls,1);
+ const controller=new AbortController();controller.abort();await assert.rejects(()=>geocodeManifestAddress(input,{token:'test',signal:controller.signal,reserve:async()=>true,fetch:async()=>{throw Error('must not call')}}),/aborted/);
+});
+test('state codes disambiguate country even when postal code is omitted',async()=>{
+ const r=await run({...input,postalCode:''},()=>[feature()]);assert.equal(r.urls[0].searchParams.get('country'),'US');
+});
