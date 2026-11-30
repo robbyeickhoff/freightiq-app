@@ -54,6 +54,18 @@
       "android": {
         "buildType": "app-bundle"
       }
+    },
+    "production-owner-manifest-ios": {
+      "extends": "production-road-restriction-test",
+      "env": {
+        "EXPO_PUBLIC_MANIFEST_INTAKE": "1"
+      }
+    },
+    "production-owner-manifest-android": {
+      "extends": "production-android-navigation",
+      "env": {
+        "EXPO_PUBLIC_MANIFEST_INTAKE": "1"
+      }
     }
   },
   "submit": {

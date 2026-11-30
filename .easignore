@@ -59,9 +59,18 @@ app-example
 /tmp/pdfs
 
 # Backend, rehearsal fixtures, and local output are not native build inputs.
-/supabase
+/supabase/*
+!/supabase/functions
+/supabase/functions/*
+!/supabase/functions/_shared
+/supabase/functions/_shared/*
+!/supabase/functions/_shared/address-identity.ts
 /scripts/fixtures
 /tests
 /docs
 /output
 /tmp
+
+# Cloud production builds use EAS environment values, never Mac-local env files.
+/.env
+/.env.*

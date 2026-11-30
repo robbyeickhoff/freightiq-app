@@ -14,6 +14,24 @@ answer one question:
 ## Current Objective
 
 
+### November 30 — owner-only production manifest candidates authorized
+
+Owner explicitly requests real production builds and assignment to the existing owner-only groups
+on both platforms. Source implementation is committed as `2d5bbef50277a9e6fcbe9548884bd131e59ac840`.
+Standalone Release Dev apps passed disconnected launch, retained twelve-stop route, manifest entry,
+Intel/DZ/3D and navigation on both phones; iPhone checks confirmed by owner. Metro is stopped.
+These are Dev acceptance results, not new store-candidate installation results.
+
+Preparing production-owner-manifest-ios and production-owner-manifest-android profiles, inheriting
+existing owner production navigation/restriction flags and enabling manifest intake. Archive inspection
+verifies the canonical shared address helper is included; all other backend files, generated native
+Dev projects, local env files and unrelated docs are excluded. Both resolved profiles use production
+com.robbyeickhof.mfi, version1.0.2, store distribution and existing remote credentials. No new keys.
+TestFlight Team (Expo) currently has exactly one internal owner tester. Google owner track audience
+must be verified before assignment. Build/submission IDs and artifact receipts remain pending.
+No public/wider distribution, sequencing or learning activation. Preserve unrelated bot/training specs.
+
+
 ### November 29 — manifest intake accepted; standalone owner field builds approved
 
 Owner approves final review, commit and standalone build preparation after physical acceptance
