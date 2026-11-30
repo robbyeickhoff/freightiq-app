@@ -4457,3 +4457,12 @@ local Release Dev builds on the owner’s connected iPhone and Pixel. Verify col
 Metro, owner manifest access, retained route, map/Intel/DZ/3D and navigation before Monday field use.
 No public or wider tester distribution. Automatic sequencing with applicable reviewed Routing Lab
 lessons is the next separately specified development slice after intake packaging.
+
+### November 30 — final iPhone90 console verification
+
+After owner restored the signed-in browser session, verified Apple build
+3862ccb6-95be-4028-89b6-dc3aa70239a6,1.0.2(90): exactly one group, Team(Expo),
+Internal,1 tester; Individual Testers0 and no external group attached. What to Test notes saved
+and persisted after page reload, covering manifest/matching/private residences, map/Intel/DZ/3D,
+route retention and navigation; explicitly states manifest order and no automatic sequencing/learning.
+No audience changes or new binary upload. This supersedes the pending Apple audit/notes receipt above.

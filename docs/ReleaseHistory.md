@@ -784,3 +784,12 @@ application or build change was required.
 The lasting process lesson is recorded in `AppleAppStoreReleaseAudit.md`: TestFlight Beta App
 Review Information and public App Review Information are separate surfaces and must be checked
 independently before submission.
+
+### November 30 — final iPhone90 console verification
+
+After owner restored the signed-in browser session, verified Apple build
+3862ccb6-95be-4028-89b6-dc3aa70239a6,1.0.2(90): exactly one group, Team(Expo),
+Internal,1 tester; Individual Testers0 and no external group attached. What to Test notes saved
+and persisted after page reload, covering manifest/matching/private residences, map/Intel/DZ/3D,
+route retention and navigation; explicitly states manifest order and no automatic sequencing/learning.
+No audience changes or new binary upload. This supersedes the pending Apple audit/notes receipt above.
