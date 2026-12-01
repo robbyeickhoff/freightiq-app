@@ -95,7 +95,7 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
         <View style={styles.pinnedRow}>
           <View style={{ flex: 1, gap: 5 }}>
             <Text style={[styles.name, { color: colors.textPrimary }]}>1. {displayStopName(pinnedStop.name)}</Text>
-            <Text style={{ color: colors.textSecondary }}>{abbreviateAddress(pinnedStop.address).replace(/,?\s+United States\s*$/i, "").replace(/\bColorado\b/gi, "CO").trim()}</Text>
+            <Text style={{ color: colors.textSecondary }}>{abbreviateAddress(pinnedStop.address).replace(/,?\s+United States\s*$/i, "").trim()}</Text>
           </View>
           <AppButton size="icon" variant="tertiary" disabled={saving} accessibilityLabel={`Remove ${pinnedStop.name}`} onPress={() => Alert.alert("Remove stop?", `${pinnedStop.name} will be removed from today's route.`, [
             { text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => void save(() => removeStop(pinnedStop.id)) },
@@ -118,7 +118,6 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
           <Text style={[styles.name, { color: colors.textPrimary }]}>{index + 1}. {displayStopName(stop.name)}</Text>
           <Text style={{ color: colors.textSecondary }}>{abbreviateAddress(stop.address)
             .replace(/,?\s+United States\s*$/i, "")
-            .replace(/\bColorado\b/gi, "CO")
             .trim()}</Text>
           {arrivals[index] ? <RouteMetrics arrival={arrivals[index].arrival} seconds={legs[index].seconds} meters={legs[index].meters} /> : <Text style={{ color: colors.textSecondary }}>ETA unavailable</Text>}
           </Pressable>

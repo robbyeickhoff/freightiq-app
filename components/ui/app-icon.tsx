@@ -22,6 +22,7 @@ const ICONS = {
   gettingStarted: { default: "local-shipping" },
   help: { default: "help-outline", active: "help" },
   mail: { default: "mail-outline" },
+  manifest: { default: "description" },
   privacy: { default: "privacy-tip" },
   community: { default: "gpp-good" },
   blocked: { default: "block" },

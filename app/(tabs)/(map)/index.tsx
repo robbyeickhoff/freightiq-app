@@ -1,3 +1,5 @@
+import { PendingStopStatus } from "@/components/stop-sync-status";
+import { loadStopChanges, subscribeStopChanges } from "@/utils/stop-sync-queue";
 import { supportsYardView3D } from "@/utils/yard-view-availability";
 import { STOP_MARKER_ANCHOR, StopMapMarker, DeliveryZoneMapMarker } from "@/components/freightiq-map-markers";
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
@@ -71,7 +73,7 @@ import {
   saveOfflineStopSnapshots,
   type OfflineStopSnapshot,
 } from "@/utils/offline-stop-snapshots";
-import { createFreightIqStop } from "@/utils/freightiq-stop-writes";
+import { saveStopChange } from "@/utils/stop-sync";
 import { freightIqReadMessage, isFreightIqReadThrottled } from "@/utils/freightiq-read-protocol";
 import { readMapboxCoordinateLocality } from "@/utils/mapbox-stop-locality";
 import {
@@ -341,7 +343,7 @@ function omitUnitedStatesSuffix(address: string) {
 }
 
 function formatAddressForDisplay(address: string) {
-  return abbreviateAddress(omitUnitedStatesSuffix(address).replace(/\bColorado\b/g, "CO"));
+  return abbreviateAddress(omitUnitedStatesSuffix(address));
 }
 
 function formatNewStopAddress(pin: Pin | null) {
@@ -389,7 +391,11 @@ async function loadSavedPinsFromStorage() {
     const savedPins = sanitizePins(rawPins ? JSON.parse(rawPins) : []);
     const savedViewPins = sanitizePins(rawViewPins ? JSON.parse(rawViewPins) : []);
 
-    return mergePinsById(savedPins, savedViewPins);
+    const user=(await supabase.auth.getSession()).data.session?.user.id;
+    const pending=user?await loadStopChanges(user):[];
+    const localPins=pending.filter(x=>x.kind==='create').map(x=>({id:x.stopId,name:x.name,
+      address:x.payload.address??undefined,lat:x.payload.lat,lng:x.payload.lng}));
+    return mergePinsById(mergePinsById(savedPins, savedViewPins),localPins);
   } catch {
     return [];
   }
@@ -705,8 +711,9 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const [searchInputHeight, setSearchInputHeight] = useState(48);
   const [previewMapControlHeight, setPreviewMapControlHeight] = useState(64);
   const previewMapControlTop = (routeAddMode ? 8 : MAP_SEARCH_TOP) + searchInputHeight + 8;
+  const previewBottomInset = Platform.OS === "android" && routeAddMode ? 12 : 92;
   const androidPreviewMaxHeight = Math.max(0,
-    (mapLayout.height || windowHeight) - 92 - previewMapControlTop - previewMapControlHeight - 12,
+    (mapLayout.height || windowHeight) - previewBottomInset - previewMapControlTop - previewMapControlHeight - 12,
   );
   const accessibilityPreviewTop = Math.max(
     Math.max(safeAreaInsets.top, Platform.OS === "ios" ? 59 : 24) + 8,
@@ -714,9 +721,12 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       ? previewMapControlTop + previewMapControlHeight + 12
       : MAP_SEARCH_TOP + searchInputHeight + 8,
   );
-  const accessibilityPreviewScrollMaxHeight = Math.max(
-    Platform.OS === "android" ? 0 : 240,
-    (Platform.OS === "android" ? mapLayout.height || windowHeight : windowHeight) - accessibilityPreviewTop - 92 - 24,
+  const accessibilityPreviewMaxHeight = Math.max(
+    0,
+    (Platform.OS === "android" ? mapLayout.height || windowHeight : windowHeight) - accessibilityPreviewTop - previewBottomInset,
+  );
+  const iosAccessibilityPreviewScrollMaxHeight = Math.max(
+    240, windowHeight - accessibilityPreviewTop - 92 - 24,
   );
   const [freightIqResults, setFreightIqResults] = useState<Pin[]>([]);
   const [cityResults, setCityResults] = useState<CitySearchRow[]>([]);
@@ -774,6 +784,28 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
   const [offlineSaving, setOfflineSaving] = useState(false);
 
+  useEffect(() => {
+    let account: string | null | undefined;
+    let active = true;
+    void supabase.auth.getSession().then(({data}) => {
+      if (active && account === undefined) account = data.session?.user.id ?? null;
+    });
+    const {data} = supabase.auth.onAuthStateChange((_event, session) => {
+      const next = session?.user.id ?? null;
+      if (account !== undefined && account !== next) {
+        // Local pending pins are private to the account that created them.
+        setPins([]);
+        setSelectedStop(null);
+        setSelectedStopId(null);
+        setPreviewVisible(false);
+        setRecent([]);
+      }
+      account = next;
+    });
+    return () => { active = false; data.subscription.unsubscribe(); };
+  }, []);
+
+
   async function requireSignedIn() {
     const { data } = await supabase.auth.getSession();
     const userId = data.session?.user?.id ?? null;
@@ -801,6 +833,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     if (localMatch) return localMatch.pin;
 
     let data: NearbyStopMatchRow[];
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2000);
     try {
       data = await readGuardedFreightIq<NearbyStopMatchRow[]>("match_nearby", {
         p_name: name,
@@ -808,11 +842,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         p_lat: lat,
         p_lng: lng,
         p_radius_meters: DUPLICATE_DISTANCE_FEET / 3.28084,
-      });
+      }, controller.signal);
     } catch {
       // Duplicate discovery is best effort; a shared-read limit must not block creation.
       return null;
-    }
+    } finally { clearTimeout(timeout); }
 
     const row = (data as NearbyStopMatchRow[] | null)?.[0];
     if (!row) return null;
@@ -1454,6 +1488,39 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     return loadCloudReportStatsForStops([stopId]);
   }
 
+  const refreshPreviewAfterSyncRef = useRef<() => Promise<void>>(async () => {});
+  refreshPreviewAfterSyncRef.current = async () => {
+    const stop = selectedStopRef.current;
+    if (!stop || !appIsActive || !previewVisible) return;
+    const requestId = ++selectedReportStatsRequestIdRef.current;
+    const loaded = await loadCloudReportStats(stop.id);
+    if (requestId !== selectedReportStatsRequestIdRef.current || selectedStopRef.current?.id !== stop.id) return;
+    if (loaded) {
+      setSelectedReportStatsStatus("resolved");
+      await loadSelectedEntranceForStop(stop);
+    }
+  };
+  useEffect(() => {
+    let refreshing = false;
+    let pending = false;
+    let disposed = false;
+    const refresh = () => {
+      if (disposed) return;
+      if (refreshing) { pending = true; return; }
+      refreshing = true;
+      void refreshPreviewAfterSyncRef.current().catch(() => {}).finally(() => {
+        refreshing = false;
+        if (pending) { pending = false; refresh(); }
+      });
+    };
+    const unsubscribe = subscribeStopChanges(refresh);
+    // A connection may return without an app-focus change. Retry only the failed,
+    // visible preview, rather than polling all map stops.
+    const timer = selectedReportStatsStatus === "error" && appIsActive && previewVisible
+      ? setInterval(refresh, 15000) : null;
+    return () => { disposed = true; unsubscribe(); if (timer) clearInterval(timer); };
+  }, [selectedReportStatsStatus, appIsActive, previewVisible]);
+
   useEffect(() => {
     try {
       const safePins = sanitizePins(pins);
@@ -1689,7 +1756,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
       if (requestId !== stopLayerRequestIdRef.current) return;
 
-      const visiblePins: Pin[] = sanitizePins(
+      let visiblePins: Pin[] = sanitizePins(
         data.map((row) => ({
           id: String(row.id),
           name: row.name ?? "Unknown",
@@ -1699,6 +1766,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         })),
       );
 
+      const user=(await supabase.auth.getSession()).data.session?.user.id;
+      const pending=user?await loadStopChanges(user):[];
+      visiblePins=mergePinsById(visiblePins,pending.filter(x=>x.kind==='create').map(x=>({
+        id:x.stopId,name:x.name,address:x.payload.address??undefined,lat:x.payload.lat,lng:x.payload.lng,
+      })));
       await loadCloudReportStatsForStops(visiblePins.map((pin) => pin.id));
       if (requestId !== stopLayerRequestIdRef.current) return;
 
@@ -2325,34 +2397,18 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
     if (!userId) return;
 
-    const mergedPins = mergePinsById(pins, [pin]);
-    setPins(mergedPins);
-
     try {
-      await AsyncStorage.setItem(PINS_KEY, JSON.stringify(mergedPins));
-
-      const rawViewPins = await AsyncStorage.getItem(VIEW_CACHE_KEY);
-      const existingViewPins = sanitizePins(rawViewPins ? JSON.parse(rawViewPins) : []);
-      const mergedViewPins = mergePinsById(existingViewPins, [pin]);
-      await AsyncStorage.setItem(VIEW_CACHE_KEY, JSON.stringify(mergedViewPins));
-    } catch {}
-
-    try {
-      await createFreightIqStop({
-        id: pin.id,
-        name: pin.name,
-        lat: pin.lat,
-        lng: pin.lng,
-        address: pin.address ?? null,
-        city: locality?.city ?? null,
-        stateCode: locality?.stateCode ?? null,
+      // The durable account-scoped queue must succeed before the form can close.
+      await saveStopChange('create', pin.id, pin.name, {
+        name: pin.name, address: pin.address ?? null, lat: pin.lat, lng: pin.lng,
+        city: locality?.city ?? null, stateCode: locality?.stateCode ?? null,
         countryCode: locality?.countryCode ?? null,
       });
-    } catch (error: any) {
-      Alert.alert("Stop sync error", error?.message ?? "The stop could not be saved.");
-      console.log("Stop sync failed", error);
+    } catch {
+      Alert.alert("Could not save on this phone", "Your entries are still here. Free up storage and try again.");
+      return;
     }
-
+    setPins(previous => mergePinsById(previous, [pin]));
     pendingCreatedStopNavigationRef.current = pin;
     Keyboard.dismiss();
     setNewPinOpen(false);
@@ -2384,7 +2440,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     });
   }
 
+  const savingNewPinRef = useRef(false);
   async function saveNewPinAtCenter() {
+    if (savingNewPinRef.current) return;
+    savingNewPinRef.current = true;
+    try {
     const name = newPinName.trim();
     const address = cleanAddress(newPinAddress);
     const localityResult = resolveConfirmedStopLocality(
@@ -2479,7 +2539,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     }
 
     setTempSearchPin(null);
-    createStopPin(pin, localityResult.locality);
+    await createStopPin(pin, localityResult.locality);
+    } finally { savingNewPinRef.current = false; }
   }
 
   function finishNewPinLocalityEditing() {
@@ -3389,6 +3450,141 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     }),
   ).current;
 
+  const previewActionShelf = (
+            <View style={[styles.previewActionShelf, { backgroundColor: colors.surface }]}>
+              {!routeAddMode ? <AppButton
+                accessibilityLabel="Navigate to this stop"
+                loading={navigationLaunching}
+                onPress={navToStop}
+                size="compact"
+                style={styles.previewActionTile}
+                variant="tertiary"
+              >
+                <View style={styles.previewActionContent}>
+                  <View
+                    style={[
+                      styles.previewActionIcon,
+                      { backgroundColor: colors.accentMuted },
+                    ]}
+                  >
+                    <AppIcon name="navigation" color={colors.accentStrong} size={24} />
+                  </View>
+                  <Text style={[styles.previewActionLabel, { color: colors.textPrimary }]}>
+                    Navigate
+                  </Text>
+                </View>
+              </AppButton> : null}
+
+              <AppButton
+                accessibilityLabel={
+                  todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
+                    ? "Open Today's Route"
+                    : "Add this stop to Today's Route"
+                }
+                accessibilityState={{
+                  selected: todayRoute.stops.some((stop) => stop.id === selectedStop?.id),
+                }}
+                onPress={
+                  todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
+                    ? () => routeAddMode ? onRouteAddDone?.() : router.push("/(tabs)/route")
+                    : () => void addSelectedStopToRoute()
+                }
+                size="compact"
+                style={styles.previewActionTile}
+                variant="tertiary"
+              >
+                <View style={styles.previewActionContent}>
+                  <View
+                    style={[
+                      styles.previewActionIcon,
+                      { backgroundColor: colors.accentMuted },
+                    ]}
+                  >
+                    <AppIcon
+                      active={todayRoute.stops.some((stop) => stop.id === selectedStop?.id)}
+                      name={
+                        todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
+                          ? "complete"
+                          : "route"
+                      }
+                      color={colors.accentStrong}
+                      size={24}
+                    />
+                  </View>
+                  <Text style={[styles.previewActionLabel, { color: colors.textPrimary }]}>
+                    {todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
+                      ? "Added"
+                      : "Add to Route"}
+                  </Text>
+                </View>
+              </AppButton>
+
+              <AppButton
+                accessibilityLabel="Edit stop Intel"
+                onPress={() =>
+                  router.push({
+                    pathname: "/(tabs)/stop",
+                    params: {
+                      id: selectedStop?.id,
+                      lat: String(selectedStop?.lat),
+                      lng: String(selectedStop?.lng),
+                      name: selectedStop?.name,
+                      address: selectedStop?.address ?? "",
+                      openedAt: String(Date.now()),
+                      returnToPreview: "1",
+                    },
+                  })
+                }
+                size="compact"
+                style={styles.previewActionTile}
+                variant="tertiary"
+              >
+                <View style={styles.previewActionContent}>
+                  <View
+                    style={[
+                      styles.previewActionIcon,
+                      { backgroundColor: colors.accentMuted },
+                    ]}
+                  >
+                    <AppIcon
+                      name="contributingIntel"
+                      color={colors.accentStrong}
+                      size={24}
+                    />
+                  </View>
+                  <Text style={[styles.previewActionLabel, { color: colors.textPrimary }]}>
+                    Edit Intel
+                  </Text>
+                </View>
+              </AppButton>
+
+              <AppButton
+                accessibilityLabel="Save this stop for offline use"
+                loading={offlineSaving}
+                onPress={() => void saveSelectedStopOffline()}
+                size="compact"
+                style={styles.previewActionTile}
+                variant="tertiary"
+              >
+                <View style={styles.previewActionContent}>
+                  <View
+                    style={[
+                      styles.previewActionIcon,
+                      { backgroundColor: colors.accentMuted },
+                    ]}
+                  >
+                    <AppIcon name="download" color={colors.accentStrong} size={24} />
+                  </View>
+                  <Text style={[styles.previewActionLabel, { color: colors.textPrimary }]}>
+                    {offlineStops.some((snapshot) => snapshot.stopId === selectedStop?.id)
+                      ? "Refresh Offline"
+                      : "Save Offline"}
+                  </Text>
+                </View>
+              </AppButton>
+            </View>
+  );
+
   return (
     <View style={styles.container}>
       <StatusBar
@@ -3983,8 +4179,10 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
             {
               backgroundColor: colors.surfaceElevated,
               borderColor: colors.border,
-              ...(Platform.OS === "android" ? { maxHeight: androidPreviewMaxHeight } : {}),
-              bottom: usesAccessibilityLayout ? undefined : 92,
+              ...(Platform.OS === "android"
+                ? { maxHeight: usesAccessibilityLayout ? accessibilityPreviewMaxHeight : androidPreviewMaxHeight }
+                : {}),
+              bottom: usesAccessibilityLayout ? undefined : previewBottomInset,
               top: usesAccessibilityLayout ? accessibilityPreviewTop : undefined,
               transform: [{ translateY: previewTranslateY }],
             },
@@ -4023,7 +4221,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
             showsVerticalScrollIndicator={(usesAccessibilityLayout || Platform.OS === "android") && !previewCollapsed}
             style={[
               styles.previewScroll,
-              usesAccessibilityLayout ? { maxHeight: accessibilityPreviewScrollMaxHeight } : null,
+              Platform.OS === "ios" && usesAccessibilityLayout
+                ? { maxHeight: iosAccessibilityPreviewScrollMaxHeight } : null,
             ]}
           >
             <View style={styles.previewDragArea}>
@@ -4038,6 +4237,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                 >
                   {displayStopName(selectedStop?.name ?? "")}
                 </Text>
+                {selectedStop ? <PendingStopStatus stopId={selectedStop.id} /> : null}
                 <Text
                   style={[styles.previewAddress, { color: colors.textSecondary }]}
                   numberOfLines={previewCollapsed ? 1 : usesAccessibilityLayout ? undefined : 2}
@@ -4253,144 +4453,14 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                         <AppIcon name="chevronRight" color={colors.textSecondary} />
                       </Pressable>
                     </AppCard>
-
-                    <View style={[styles.previewActionShelf, { backgroundColor: colors.surface }]}>
-                      {!routeAddMode ? <AppButton
-                        accessibilityLabel="Navigate to this stop"
-                        loading={navigationLaunching}
-                        onPress={navToStop}
-                        size="compact"
-                        style={styles.previewActionTile}
-                        variant="tertiary"
-                      >
-                        <View style={styles.previewActionContent}>
-                          <View
-                            style={[
-                              styles.previewActionIcon,
-                              { backgroundColor: colors.accentMuted },
-                            ]}
-                          >
-                            <AppIcon name="navigation" color={colors.accentStrong} size={24} />
-                          </View>
-                          <Text style={[styles.previewActionLabel, { color: colors.textPrimary }]}>
-                            Navigate
-                          </Text>
-                        </View>
-                      </AppButton> : null}
-
-                      <AppButton
-                        accessibilityLabel={
-                          todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
-                            ? "Open Today's Route"
-                            : "Add this stop to Today's Route"
-                        }
-                        accessibilityState={{
-                          selected: todayRoute.stops.some((stop) => stop.id === selectedStop?.id),
-                        }}
-                        onPress={
-                          todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
-                            ? () => routeAddMode ? onRouteAddDone?.() : router.push("/(tabs)/route")
-                            : () => void addSelectedStopToRoute()
-                        }
-                        size="compact"
-                        style={styles.previewActionTile}
-                        variant="tertiary"
-                      >
-                        <View style={styles.previewActionContent}>
-                          <View
-                            style={[
-                              styles.previewActionIcon,
-                              { backgroundColor: colors.accentMuted },
-                            ]}
-                          >
-                            <AppIcon
-                              active={todayRoute.stops.some((stop) => stop.id === selectedStop?.id)}
-                              name={
-                                todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
-                                  ? "complete"
-                                  : "route"
-                              }
-                              color={colors.accentStrong}
-                              size={24}
-                            />
-                          </View>
-                          <Text style={[styles.previewActionLabel, { color: colors.textPrimary }]}>
-                            {todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
-                              ? "Added"
-                              : "Add to Route"}
-                          </Text>
-                        </View>
-                      </AppButton>
-
-                      <AppButton
-                        accessibilityLabel="Edit stop Intel"
-                        onPress={() =>
-                          router.push({
-                            pathname: "/(tabs)/stop",
-                            params: {
-                              id: selectedStop?.id,
-                              lat: String(selectedStop?.lat),
-                              lng: String(selectedStop?.lng),
-                              name: selectedStop?.name,
-                              address: selectedStop?.address ?? "",
-                              openedAt: String(Date.now()),
-                              returnToPreview: "1",
-                            },
-                          })
-                        }
-                        size="compact"
-                        style={styles.previewActionTile}
-                        variant="tertiary"
-                      >
-                        <View style={styles.previewActionContent}>
-                          <View
-                            style={[
-                              styles.previewActionIcon,
-                              { backgroundColor: colors.accentMuted },
-                            ]}
-                          >
-                            <AppIcon
-                              name="contributingIntel"
-                              color={colors.accentStrong}
-                              size={24}
-                            />
-                          </View>
-                          <Text style={[styles.previewActionLabel, { color: colors.textPrimary }]}>
-                            Edit Intel
-                          </Text>
-                        </View>
-                      </AppButton>
-
-                      <AppButton
-                        accessibilityLabel="Save this stop for offline use"
-                        loading={offlineSaving}
-                        onPress={() => void saveSelectedStopOffline()}
-                        size="compact"
-                        style={styles.previewActionTile}
-                        variant="tertiary"
-                      >
-                        <View style={styles.previewActionContent}>
-                          <View
-                            style={[
-                              styles.previewActionIcon,
-                              { backgroundColor: colors.accentMuted },
-                            ]}
-                          >
-                            <AppIcon name="download" color={colors.accentStrong} size={24} />
-                          </View>
-                          <Text style={[styles.previewActionLabel, { color: colors.textPrimary }]}>
-                            {offlineStops.some((snapshot) => snapshot.stopId === selectedStop?.id)
-                              ? "Refresh Offline"
-                              : "Save Offline"}
-                          </Text>
-                        </View>
-                      </AppButton>
-                    </View>
+                    {Platform.OS === "ios" ? previewActionShelf : null}
                   </>
                 )}
               </>
             )}
           </ScrollView>
+          {Platform.OS === "android" && !previewCollapsed && selectedStop?.id !== "temp-search-result"
+            ? previewActionShelf : null}
         </Animated.View>
       ) : null}
 
@@ -5645,6 +5715,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   previewActionShelf: {
+    ...(Platform.OS === "android" ? { flexShrink: 0 } : {}),
     borderRadius: 16,
     flexDirection: "row",
     gap: 4,
@@ -5657,7 +5728,7 @@ const styles = StyleSheet.create({
   },
   previewActionContent: {
     alignItems: "center",
-    flex: 1,
+    ...(Platform.OS === "ios" ? { flex: 1 } : {}),
     gap: 5,
     justifyContent: "center",
   },

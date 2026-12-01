@@ -45,6 +45,7 @@ function harness() {
     sessionUserId: "me",
     stopId: "stop",
     reportLoadRequestRef: { current: 0 },
+    ownReportBaseline: {current: null},
     inheritedCoreIntelRef: { current: {} },
     reportEditorInitializedRef: { current: false },
     reportEditorSnapshotRef: {

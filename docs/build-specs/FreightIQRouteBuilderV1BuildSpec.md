@@ -5,6 +5,18 @@
 > This specification is the controlling contract for a device-local, driver-controlled route
 > queue. It does not change the candidates currently in testing or add route optimization.
 
+### Approved Sequence Stops Amendment — December 1, 2026
+
+Owner approved a dedicated compact ordering mode after physical review showed only two or three
+full cards visible. Tap Sequence Stops beside Upcoming; show numbered business/street rows with
+drag handles. Hide completed/delete actions, completed-stop footer and route utility/start controls
+while arranging. Tap a row to choose Move to position from the numbered upcoming list. Save each
+move using the existing account-scoped reorder operation; Done restores the normal screen.
+Preserve completed stops and active navigation identity; keep the active stop first and immovable.
+No automatic optimization or learning. Verify drag, first/last long-distance moves, reload retention,
+Done, active-stop protection and both-phone readability. Implementation local; physical acceptance
+pending. Existing historical acceptance below applies to the prior normal route behavior.
+
 ## Document Control
 
 - **Title:** FreightIQ Route Builder V1 — Focused Build Specification

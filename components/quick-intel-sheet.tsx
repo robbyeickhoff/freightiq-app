@@ -1,6 +1,6 @@
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import { Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
@@ -177,88 +177,90 @@ export function QuickIntelSheet({
       presentationStyle="fullScreen"
       visible={visible}
     >
-      <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-        <View
-          style={[
-            styles.header,
-            usesAccessibilityLayout && styles.accessibilityHeader,
-            { borderBottomColor: colors.border },
-          ]}
-        >
-          <View style={styles.headerCopy}>
-            <Text style={[styles.title, { color: colors.textPrimary }]}>Quick Intel</Text>
-            {!usesAccessibilityLayout ? (
-              <>
-                <Text numberOfLines={1} style={[styles.stopName, { color: colors.textPrimary }]}>
-                  {displayStopName(stopName)}
-                </Text>
-                {address ? (
-                  <Text numberOfLines={2} style={[styles.address, { color: colors.textSecondary }]}>
-                    {abbreviateAddress(address)}
-                  </Text>
-                ) : null}
-              </>
-            ) : null}
-          </View>
-          <AppButton
-            accessibilityLabel="Close Quick Intel"
-            onPress={onCancel}
-            size="icon"
-            variant="secondary"
+      <SafeAreaProvider>
+        <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
+          <View
+            style={[
+              styles.header,
+              usesAccessibilityLayout && styles.accessibilityHeader,
+              { borderBottomColor: colors.border },
+            ]}
           >
-            <AppIcon color={colors.textSecondary} name="close" />
-          </AppButton>
-        </View>
-
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          {usesAccessibilityLayout ? (
-            <View style={styles.accessibilityStopContext}>
-              <Text style={[styles.stopName, { color: colors.textPrimary }]}>{displayStopName(stopName)}</Text>
-              {address ? (
-                <Text style={[styles.address, { color: colors.textSecondary }]}>{abbreviateAddress(address)}</Text>
+            <View style={styles.headerCopy}>
+              <Text style={[styles.title, { color: colors.textPrimary }]}>Quick Intel</Text>
+              {!usesAccessibilityLayout ? (
+                <>
+                  <Text numberOfLines={1} style={[styles.stopName, { color: colors.textPrimary }]}>
+                    {displayStopName(stopName)}
+                  </Text>
+                  {address ? (
+                    <Text numberOfLines={2} style={[styles.address, { color: colors.textSecondary }]}>
+                      {abbreviateAddress(address)}
+                    </Text>
+                  ) : null}
+                </>
               ) : null}
             </View>
-          ) : null}
-
-          <View style={[styles.progressRow, usesAccessibilityLayout && styles.accessibilityStack]}>
-            <View style={styles.progressCopy}>
-              <AppIcon
-                color={completedCount === 4 ? colors.success : colors.accentStrong}
-                name={completedCount === 4 ? "check" : "incomplete"}
-                size={20}
-              />
-              <Text style={[styles.progressText, { color: colors.textPrimary }]}>
-                {completedCount} of 4 core intel
-              </Text>
-            </View>
-            <Text style={[styles.progressHint, { color: colors.textSecondary }]}>
-              Partial saves are okay
-            </Text>
+            <AppButton
+              accessibilityLabel="Close Quick Intel"
+              onPress={onCancel}
+              size="icon"
+              variant="secondary"
+            >
+              <AppIcon color={colors.textSecondary} name="close" />
+            </AppButton>
           </View>
 
-          {initialOrder.map(renderSection)}
-        </ScrollView>
+          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+            {usesAccessibilityLayout ? (
+              <View style={styles.accessibilityStopContext}>
+                <Text style={[styles.stopName, { color: colors.textPrimary }]}>{displayStopName(stopName)}</Text>
+                {address ? (
+                  <Text style={[styles.address, { color: colors.textSecondary }]}>{abbreviateAddress(address)}</Text>
+                ) : null}
+              </View>
+            ) : null}
 
-        <View
-          style={[
-            styles.footer,
-            usesAccessibilityLayout && styles.accessibilityFooter,
-            { backgroundColor: colors.surface, borderTopColor: colors.border },
-          ]}
-        >
-          <AppButton disabled={saving} onPress={onCancel} variant="secondary">
-            Cancel
-          </AppButton>
-          <AppButton
-            fullWidth={usesAccessibilityLayout}
-            loading={saving}
-            onPress={onSave}
-            style={[styles.saveButton, usesAccessibilityLayout && styles.accessibilitySaveButton]}
+            <View style={[styles.progressRow, usesAccessibilityLayout && styles.accessibilityStack]}>
+              <View style={styles.progressCopy}>
+                <AppIcon
+                  color={completedCount === 4 ? colors.success : colors.accentStrong}
+                  name={completedCount === 4 ? "check" : "incomplete"}
+                  size={20}
+                />
+                <Text style={[styles.progressText, { color: colors.textPrimary }]}>
+                  {completedCount} of 4 core intel
+                </Text>
+              </View>
+              <Text style={[styles.progressHint, { color: colors.textSecondary }]}>
+                Partial saves are okay
+              </Text>
+            </View>
+
+            {initialOrder.map(renderSection)}
+          </ScrollView>
+
+          <View
+            style={[
+              styles.footer,
+              usesAccessibilityLayout && styles.accessibilityFooter,
+              { backgroundColor: colors.surface, borderTopColor: colors.border },
+            ]}
           >
-            Save Intel
-          </AppButton>
-        </View>
-      </SafeAreaView>
+            <AppButton disabled={saving} onPress={onCancel} variant="secondary">
+              Cancel
+            </AppButton>
+            <AppButton
+              fullWidth={usesAccessibilityLayout}
+              loading={saving}
+              onPress={onSave}
+              style={[styles.saveButton, usesAccessibilityLayout && styles.accessibilitySaveButton]}
+            >
+              Save Intel
+            </AppButton>
+          </View>
+        </SafeAreaView>
+      </SafeAreaProvider>
     </Modal>
   );
 }

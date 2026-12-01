@@ -4,6 +4,7 @@ import {
   Alert,
   AppState,
   Image,
+  Keyboard,
   Modal,
   Pressable,
   ScrollView,
@@ -30,13 +31,17 @@ import { abbreviateAddress } from "@/utils/address-display";
 import { manifestDeliveryKey } from "@/utils/manifest-identity";
 import {
   groupManifestPages,
+  coalesceManifestStops,
   refreshManifestSavedMatches,
   manifestChoicesForStop,
   manifestCandidateTownNote,
   manifestAddress,
+  manifestUnit,
+  selectManifestMatch,
+  manifestPossibleSavedMatch,
   manifestNeedsReview,
   manifestReviewMessage,
-  mergeManifestStops,
+  mergeSelectedManifestStops,
   splitManifestStop,
   MANIFEST_MAX_PHOTOS,
   type ManifestStop,
@@ -55,6 +60,13 @@ import {
   resolveManifestStop,
 } from "@/utils/manifest-service";
 
+function manifestStreetSummary(street: string): string {
+  const withoutLeadingUnit = street.replace(/^(?:unit|suite|ste|apt|apartment|#)\.?\s*[a-z0-9-]+\s*,?\s*(?=\d)/i, "");
+  const summary = withoutLeadingUnit.split(/\s+(?:(?:unit|suite|ste|apt|apartment)\b|#)/i)[0];
+  return abbreviateAddress(manifestUnit(street) && summary === withoutLeadingUnit
+    ? summary.replace(/\s+[a-z]$/i, "") : summary);
+}
+
 export default function ImportManifest() {
   const { colors, colorScheme } = useAppTheme();
   const { userId, isReady, isStale, carryForward, startFresh, addManifest } = useTodayRoute();
@@ -66,6 +78,13 @@ export default function ImportManifest() {
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<ManifestStop | null>(null);
   const [expandedStop, setExpandedStop] = useState<string | null>(null);
+  const [mergeSourceId, setMergeSourceId] = useState<string | null>(null);
+  const [mergeNotice, setMergeNotice] = useState("");
+  useEffect(() => {
+    if (!mergeNotice) return;
+    const timer = setTimeout(() => setMergeNotice(""), 8000);
+    return () => clearTimeout(timer);
+  }, [mergeNotice]);
   const [showPages, setShowPages] = useState(false);
   const [intelStop, setIntelStop] = useState<TodayRouteStop | null>(null);
   const [mapStop, setMapStop] = useState<ManifestStop | null>(null);
@@ -83,6 +102,7 @@ export default function ImportManifest() {
     setDraft(null);
     setAllowed(null);
     setEditing(null);
+    setMergeSourceId(null);
     setSource(null);
     setIntelStop(null);
     setMapStop(null);
@@ -134,11 +154,19 @@ export default function ImportManifest() {
   }, []);
   async function commit(next: ManifestDraft, g: number) {
     if (g !== generation.current || operation.current?.signal.aborted) return;
+    const previousStops = current.current?.stops ?? [];
+    const beforeCount = Math.max(previousStops.length, next.stops.length);
+    const previousShipments = previousStops.reduce((count, stop) => count + stop.shipments.length, 0);
+    next = { ...next, stops: coalesceManifestStops(next.stops) };
     // Save before publishing UI state. A failed write never looks like saved work.
     await saveManifestDraft(next);
     if (g === generation.current) {
       current.current = next;
       setDraft(next);
+      const shipments = next.stops.reduce((count, stop) => count + stop.shipments.length, 0);
+      if (next.stops.length < beforeCount && shipments >= previousShipments && shipments > 0) {
+        setMergeNotice("Shipments combined. All shipment details kept.");
+      }
     }
   }
   async function run(label: string, action: (g: number, signal: AbortSignal) => Promise<void>) {
@@ -291,29 +319,38 @@ export default function ImportManifest() {
       }
     });
   }
-  async function retryUnresolvedLookups() {
-    await run("Retrying unresolved lookups…", async (g, signal) => {
+  async function refreshSavedStops() {
+    await run("Rechecking stop list…", async (g, signal) => {
       let d = current.current!;
-      const pending = d.stops.filter(s => !s.excluded && !s.resolution && !manifestNeedsReview(s));
+      const pending = d.stops.filter(s => !s.excluded && !manifestNeedsReview(s));
+      let failures = 0;
       for (const [index, stop] of pending.entries()) {
         if (signal.aborted || g !== generation.current) return;
-        setBusy(`Retrying lookup ${index + 1} of ${pending.length}…`);
-        const resolved = await resolveManifestStop(stop, signal);
+        setBusy(`Checking saved stop ${index + 1} of ${pending.length}…`);
+        let resolved: ManifestStop;
+        try { resolved = await resolveManifestStop(stop, signal, true); }
+        catch {
+          if (signal.aborted || g !== generation.current) return;
+          failures++;
+          continue;
+        }
         if (signal.aborted || g !== generation.current) return;
         d = { ...d, stops: d.stops.map(s => s.id === stop.id ? resolved : s) };
         await commit(d, g);
       }
+      await commit({ ...d, stops: coalesceManifestStops(d.stops) }, g);
+      if (failures) setError(`Could not recheck ${failures} stops. Their previous selections are unchanged. Try Recheck Stop List again.`);
     });
   }
   async function updateStop(nextStop: ManifestStop, find = false) {
     await run(find ? "Finding delivery…" : "Saving stop…", async (g, signal) => {
       let d = current.current!;
+      if (!d.stops.some(s => s.id === nextStop.id))
+        throw new Error("This delivery changed. Reopen it from the stop list.");
       await commit(
         {
           ...d,
-          stops: d.stops.some((s) => s.id === nextStop.id)
-            ? d.stops.map((s) => (s.id === nextStop.id ? nextStop : s))
-            : [...d.stops, nextStop],
+          stops: d.stops.map((s) => (s.id === nextStop.id ? nextStop : s)),
         },
         g,
       );
@@ -358,7 +395,8 @@ export default function ImportManifest() {
       const ready = d.stops.filter((s) => !s.excluded);
       if (
         !ready.length ||
-        ready.some((s) => !s.resolution || manifestNeedsReview(s)) ||
+        ready.some((s) => !s.resolution || manifestNeedsReview(s) ||
+          (s.resolution.freightIqStop && selectManifestMatch(s, [...s.candidates, s.resolution])?.id !== s.resolution.id)) ||
         d.photos.some((p) => !p.result || (p.result.status !== "complete" && !p.reviewedPartial))
       )
         throw new Error("Resolve or exclude the remaining entries first.");
@@ -491,26 +529,6 @@ export default function ImportManifest() {
                       <AppButton
                         size="compact"
                         variant="tertiary"
-                        disabled={!!busy || index === 0}
-                        onPress={() =>
-                          changePages(() => {
-                            void run("Moving page…", async (g) => {
-                              const d = current.current!;
-                              const photos = [...d.photos];
-                              [photos[index - 1], photos[index]] = [
-                                photos[index],
-                                photos[index - 1],
-                              ];
-                              await commit({ ...d, photos, stops: [] }, g);
-                            });
-                          })
-                        }
-                      >
-                        Move up
-                      </AppButton>
-                      <AppButton
-                        size="compact"
-                        variant="tertiary"
                         disabled={!!busy}
                         onPress={() =>
                           changePages(() => {
@@ -580,7 +598,7 @@ export default function ImportManifest() {
                     }}
                   >
                     {busy ||
-                      (draft.stops.length ? "Retry unread pages and locations" : "Read Manifest")}
+                      (draft.stops.length ? "Read remaining pages" : "Read Manifest")}
                   </AppButton>
                 ) : null}
                 {busy ? (
@@ -592,36 +610,10 @@ export default function ImportManifest() {
             ) : null}
             {draft.stops.length ? (
               <>
+                {mergeNotice ? <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={[styles.status, { color: colors.success, backgroundColor: colors.surfaceElevated }]}>{mergeNotice}</Text> : null}
                 <Text style={[styles.title, text]}>Review stops</Text>
-                {draft.stops.some(s => !s.excluded && !s.resolution && !manifestNeedsReview(s)) ? (
-                  <AppButton variant="secondary" disabled={!!busy} onPress={() => void retryUnresolvedLookups()}>
-                    {busy || "Retry unresolved lookups"}
-                  </AppButton>
-                ) : null}
+                <Text style={muted}>Check names, addresses and matches here. After import, add extra stops and sequence your route in Today’s Route.</Text>
               </>
-            ) : null}
-            {draft.photos.some((p) => p.result) ? (
-              <AppButton
-                variant="secondary"
-                disabled={!!busy}
-                onPress={() => {
-                  const stop: ManifestStop = {
-                    id: `manifest:manual:${Crypto.randomUUID()}`,
-                    name: "",
-                    street: "",
-                    city: "",
-                    state: "",
-                    postalCode: "",
-                    shipments: [],
-                    reviewed: false,
-                    excluded: false,
-                    candidates: [],
-                  };
-                  setEditing(stop);
-                }}
-              >
-                Add missing delivery
-              </AppButton>
             ) : null}
             {draft.stops.map((s, index) => (
               <View
@@ -631,54 +623,36 @@ export default function ImportManifest() {
                   { borderColor: colors.border, opacity: s.excluded ? 0.55 : 1 },
                 ]}
               >
-                <Text style={[styles.name, text]}>
-                  {index + 1}. {s.name || s.street || "Unreadable delivery"}
-                </Text>
-                <Text style={muted}>{abbreviateAddress(manifestAddress(s))}</Text>
-                <Text
-                  style={[
-                    styles.status,
-                    { color: colors.textSecondary, backgroundColor: colors.surfaceElevated },
-                  ]}
-                >
-                  {s.excluded
-                    ? "Excluded"
-                    : s.resolution && !manifestNeedsReview(s)
-                      ? s.resolution.freightIqStop
-                        ? "Saved FreightIQ stop"
-                        : "Address located"
-                      : "Needs attention"}
-                </Text>
-                {manifestReviewMessage(s) ? (
-                  <Text style={muted}>{manifestReviewMessage(s)}</Text>
-                ) : null}
-                <AppButton
-                  size="compact"
-                  variant={
-                    !s.excluded && (!s.resolution || manifestNeedsReview(s))
-                      ? "primary"
-                      : "secondary"
-                  }
-                  style={{ alignSelf: "flex-start" }}
-                  onPress={() => setExpandedStop(expandedStop === s.id ? null : s.id)}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`${index + 1}. ${s.name || "Delivery"}, ${abbreviateAddress(s.street)}${s.excluded ? ", excluded" : !s.resolution || manifestNeedsReview(s) ? ", needs attention" : ""}`}
                   accessibilityState={{ expanded: expandedStop === s.id }}
+                  onPress={() => setExpandedStop(expandedStop === s.id ? null : s.id)}
+                  style={({ pressed }) => [styles.cardSummary, { opacity: pressed ? 0.65 : 1 }]}
                 >
-                  {expandedStop === s.id
-                    ? "Close details"
-                    : s.excluded || s.resolution
-                      ? "Details ›"
-                      : "Review location ›"}
-                </AppButton>
+                  <View style={styles.cardSummaryCopy}>
+                    <Text style={[styles.name, text]}>{index + 1}. {s.name || "Unreadable delivery"}</Text>
+                    <Text style={muted}>{manifestStreetSummary(s.street) || "Street address missing"}</Text>
+                    {s.shipments.length > 1 ? <Text style={[styles.summaryStatus, { color: colors.accentStrong }]}>{s.shipments.length} shipments combined · 1 stop</Text> : null}
+                    <Text style={[styles.summaryStatus, { color: !s.excluded && (!s.resolution || manifestNeedsReview(s)) ? colors.accentStrong : s.resolution?.freightIqStop ? colors.success : colors.textSecondary }]}>
+                      {s.excluded ? "Excluded" : manifestNeedsReview(s) ? "Check photo details" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && s.candidates.some(c => manifestPossibleSavedMatch(s, c)) ? "Possible saved stop · Confirm match" : !s.resolution ? "Needs attention · Choose location" : "Address located"}
+                    </Text>
+                  </View>
+                  <AppIcon name="chevronRight" color={colors.textSecondary} size={22}
+                    style={expandedStop === s.id ? { transform: [{ rotate: "90deg" }] } : undefined} />
+                </Pressable>
                 {expandedStop === s.id ? (
-                  <>
-                    {manifestNeedsReview(s) && !s.excluded ? (
-                      <Text style={muted}>Check the extracted name and address.</Text>
+                  <View style={[styles.cardDetails, { borderTopColor: colors.border }]}>
+                    <Text style={muted}>{abbreviateAddress(manifestAddress(s))}</Text>
+                    <Text style={[styles.status, { color: colors.textSecondary, backgroundColor: colors.surfaceElevated }]}>
+                      {s.excluded ? "Excluded" : s.resolution && !manifestNeedsReview(s)
+                        ? s.resolution.freightIqStop ? "Saved FreightIQ stop" : "Address located"
+                        : "Needs attention"}
+                    </Text>
+                    {s.resolution?.freightIqStop ? (
+                      <Text style={[muted, { fontWeight: "600" }]}>Saved stop: {s.resolution.name}</Text>
                     ) : null}
-                    {!s.resolution && !s.excluded && !manifestChoicesForStop(s).length ? (
-                      <Text style={muted}>
-                        No matching delivery address found. Check the street and ZIP code or retry.
-                      </Text>
-                    ) : null}
+                    {manifestReviewMessage(s) ? <Text style={muted}>{manifestReviewMessage(s)}</Text> : null}
                     <View style={styles.actions}>
                       <AppButton
                         size="compact"
@@ -686,7 +660,7 @@ export default function ImportManifest() {
                         disabled={!!busy}
                         onPress={() => setEditing({ ...s })}
                       >
-                        Edit
+                        {manifestNeedsReview(s) && !s.excluded ? "Review Details" : "Edit"}
                       </AppButton>
                       <AppButton
                         size="compact"
@@ -733,11 +707,11 @@ export default function ImportManifest() {
                           View Stop Intel
                         </AppButton>
                       ) : null}
-                      {!s.resolution && !s.excluded ? (
+                      {!s.resolution && !s.excluded && !manifestNeedsReview(s) ? (
                         <AppButton
                           size="compact"
                           variant="tertiary"
-                          disabled={!!busy || manifestNeedsReview(s)}
+                          disabled={!!busy}
                           onPress={() => {
                             void updateStop(s, true);
                           }}
@@ -753,13 +727,21 @@ export default function ImportManifest() {
                             variant="secondary"
                             disabled={!!busy || manifestNeedsReview(s)}
                             onPress={() => {
-                              void updateStop({ ...s, resolution: c, issue: undefined });
+                              const select = () => {
+                                if (current.current?.id !== draft.id || current.current.userId !== draft.userId) return;
+                                void updateStop({ ...s, resolution: c, issue: undefined,
+                                  confirmedSavedStop: c.freightIqStop ? { id: c.id, name: c.name, address: c.address } : undefined });
+                              };
+                              if (c.freightIqStop) Alert.alert(manifestPossibleSavedMatch(s, c) ? "Confirm this location?" : "Use this saved stop?",
+                                `Manifest: ${s.name || s.street}\n${manifestAddress(s)}\n\nSaved stop: ${c.name}\n${c.address}\n\nThis saved business name will appear in Today's Route.`,
+                                [{ text: "Cancel", style: "cancel" }, { text: "Use Saved Stop", onPress: select }]);
+                              else select();
                             }}
                             style={{ paddingVertical: 12, justifyContent: "flex-start" }}
                           >
                             <View style={{ flex: 1, gap: 4 }}>
                               <Text style={[text, { fontWeight: "600" }]}>
-                                {c.freightIqStop ? "Saved FreightIQ stop" : "Address match"}
+                                {manifestPossibleSavedMatch(s, c) ? "Possible saved stop match" : c.freightIqStop ? "Saved FreightIQ stop" : "Address match"}
                               </Text>
                               {c.freightIqStop ? <Text style={text}>{c.name}</Text> : null}
                               <Text style={muted}>{abbreviateAddress(c.address)}</Text>
@@ -774,51 +756,11 @@ export default function ImportManifest() {
                       <AppButton
                         size="compact"
                         variant="tertiary"
-                        disabled={!!busy || !index}
-                        onPress={() => {
-                          void run("Moving stop…", async (g) => {
-                            const d = current.current!;
-                            const stops = [...d.stops];
-                            [stops[index - 1], stops[index]] = [stops[index], stops[index - 1]];
-                            await commit({ ...d, stops }, g);
-                          });
-                        }}
+                        disabled={!!busy || s.excluded || !draft.stops.some(other => other.id !== s.id && !other.excluded)}
+                        onPress={() => setMergeSourceId(s.id)}
                       >
-                        Move up
+                        Merge
                       </AppButton>
-                      {index < draft.stops.length - 1 ? (
-                        <AppButton
-                          size="compact"
-                          variant="tertiary"
-                          disabled={!!busy}
-                          onPress={() =>
-                            Alert.alert(
-                              "Combine deliveries?",
-                              "Combine this delivery with the next entry. You can edit the combined address before adding it.",
-                              [
-                                { text: "Cancel", style: "cancel" },
-                                {
-                                  text: "Combine",
-                                  onPress: () => {
-                                    void run("Combining…", async (g) => {
-                                      const d = current.current!;
-                                      const stops = [...d.stops];
-                                      stops.splice(
-                                        index,
-                                        2,
-                                        mergeManifestStops(stops[index], stops[index + 1]),
-                                      );
-                                      await commit({ ...d, stops }, g);
-                                    });
-                                  },
-                                },
-                              ],
-                            )
-                          }
-                        >
-                          Combine with next
-                        </AppButton>
-                      ) : null}
                       {s.shipments.length > 1 ? (
                         <AppButton
                           size="compact"
@@ -837,10 +779,19 @@ export default function ImportManifest() {
                         </AppButton>
                       ) : null}
                     </View>
-                  </>
+                  </View>
                 ) : null}
               </View>
             ))}
+            <View style={styles.utilityActions}>
+              {draft.stops.length ? (
+                <AppButton variant="tertiary" size="compact" style={styles.utilityAction}
+                  disabled={!!busy} onPress={() => void refreshSavedStops()}>
+                  Recheck Stop List
+                </AppButton>
+              ) : null}
+            </View>
+            {busy && draft.stops.length ? <Text accessibilityLiveRegion="polite" style={muted}>{busy}</Text> : null}
             {draft.stops.length ? (
               <>
                 <Text style={muted}>
@@ -889,6 +840,50 @@ export default function ImportManifest() {
           </>
         )}
       </ScrollView>
+      <Modal visible={Boolean(mergeSourceId)} animationType="slide" presentationStyle="pageSheet"
+        onRequestClose={() => setMergeSourceId(null)}>
+        <SafeAreaProvider>
+          <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} accessibilityViewIsModal
+            onAccessibilityEscape={() => setMergeSourceId(null)}>
+            <View style={[styles.photoHeader, { borderBottomColor: colors.border }]}>
+              <Text style={[styles.title, text, { flex: 1 }]}>Merge delivery</Text>
+              <AppButton size="compact" variant="tertiary" onPress={() => setMergeSourceId(null)}>Cancel</AppButton>
+            </View>
+            <ScrollView contentContainerStyle={styles.content}>
+              <Text style={muted}>Choose another delivery to merge into {draft?.stops.find(stop => stop.id === mergeSourceId)?.name || "this delivery"}. Its name, address and position will be kept. All shipment records are preserved.</Text>
+              {draft?.stops.filter(stop => stop.id !== mergeSourceId && !stop.excluded).map(target => (
+                <AppButton key={target.id} variant="secondary" disabled={!!busy}
+                  accessibilityLabel={`Merge with ${target.name || "delivery"}, ${manifestAddress(target)}`}
+                  style={{ padding: 14, justifyContent: "flex-start" }}
+                  onPress={() => {
+                    const sourceId = mergeSourceId;
+                    const selectionDraft = current.current;
+                    const source = selectionDraft?.stops.find(stop => stop.id === sourceId);
+                    if (!source || !sourceId || !selectionDraft) { setMergeSourceId(null); return; }
+                    Alert.alert("Merge these deliveries?",
+                      `${source.name || "Delivery"}\n${manifestAddress(source)}\n\n${target.name || "Delivery"}\n${manifestAddress(target)}\n\nKeep the first delivery’s name, address and position. Review the combined delivery before adding it to your route.`,
+                      [{ text: "Cancel", style: "cancel" }, { text: "Merge", onPress: () => {
+                        setMergeSourceId(null);
+                        void run("Merging deliveries…", async g => {
+                          const d = current.current!;
+                          if (d.id !== selectionDraft.id || d.userId !== selectionDraft.userId)
+                            throw new Error("The import changed. Choose the deliveries again.");
+                          await commit({ ...d, stops: mergeSelectedManifestStops(d.stops, sourceId, target.id) }, g);
+                          setExpandedStop(sourceId);
+                        });
+                      } }]);
+                  }}>
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={[styles.name, text]}>{target.name || "Delivery"}</Text>
+                    <Text style={muted}>{abbreviateAddress(manifestAddress(target))}</Text>
+                  </View>
+                  <AppIcon name="chevronRight" color={colors.textSecondary} size={20} />
+                </AppButton>
+              ))}
+            </ScrollView>
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
       <NavigationStopIntel
         stop={intelStop}
         onClose={() => setIntelStop(null)}
@@ -998,10 +993,13 @@ export default function ImportManifest() {
           </SafeAreaView>
         </SafeAreaProvider>
       </Modal>
-      <Modal visible={!!editing} onRequestClose={() => setEditing(null)} animationType="slide">
+      <Modal visible={!!editing} onRequestClose={() => { Keyboard.dismiss(); setEditing(null); }} animationType="slide">
         <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-            <Text style={[styles.title, text]}>Check delivery</Text>
+          <View style={[styles.photoHeader, { borderBottomColor: colors.border, flexWrap: "wrap" }]}>
+            <Text style={[styles.title, text, { flex: 1, minWidth: 130 }]}>Edit delivery</Text>
+            <AppButton size="compact" variant="tertiary" onPress={() => Keyboard.dismiss()}>Hide Keyboard</AppButton>
+          </View>
+          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
             {editing
               ? (["name", "street", "city", "state", "postalCode"] as const).map((field) => (
                   <View key={field}>
@@ -1023,6 +1021,8 @@ export default function ImportManifest() {
                       style={input}
                       keyboardAppearance={colorScheme}
                       autoCorrect={false}
+                      returnKeyType="done"
+                      onSubmitEditing={() => Keyboard.dismiss()}
                     />
                   </View>
                 ))
@@ -1037,7 +1037,9 @@ export default function ImportManifest() {
                     resolution: undefined,
                     candidates: [],
                     issue: undefined,
+                    confirmedSavedStop: undefined,
                   };
+                  Keyboard.dismiss();
                   setEditing(null);
                   void updateStop(next, true);
                 }
@@ -1045,7 +1047,7 @@ export default function ImportManifest() {
             >
               Save and find location
             </AppButton>
-            <AppButton variant="tertiary" onPress={() => setEditing(null)}>
+            <AppButton variant="tertiary" onPress={() => { Keyboard.dismiss(); setEditing(null); }}>
               Cancel
             </AppButton>
           </ScrollView>
@@ -1080,8 +1082,14 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 12 },
   content: { padding: 18, gap: 14, paddingBottom: 36 },
   title: { fontSize: 22, fontWeight: "600" },
-  name: { fontSize: 18, fontWeight: "600" },
-  card: { padding: 14, borderWidth: 1, borderRadius: 14, gap: 10 },
+  name: { fontSize: 16, lineHeight: 22, fontWeight: "600" },
+  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 14, overflow: "hidden" },
+  cardSummary: { flexDirection: "row", alignItems: "center", gap: 10, padding: 14, minHeight: 72 },
+  cardSummaryCopy: { flex: 1, gap: 4 },
+  cardDetails: { borderTopWidth: StyleSheet.hairlineWidth, padding: 14, gap: 10 },
+  summaryStatus: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
+  utilityActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 4, marginTop: 4 },
+  utilityAction: { borderRadius: 22, flexShrink: 1 },
   thumb: { width: 100, height: 130, borderRadius: 8 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 18, marginTop: 6 },

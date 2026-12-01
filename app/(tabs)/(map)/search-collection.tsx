@@ -50,7 +50,6 @@ function compactAddress(address: string | null) {
   return abbreviateAddress(address)
     .replace(/,\s*United States$/i, "")
     .replace(/\s+United States$/i, "")
-    .replace(/\bColorado\b/g, "CO")
     .trim();
 }
 

@@ -15,7 +15,8 @@ import {
 import MapView, { Marker, type Region } from "react-native-maps";
 import { useAppTheme } from "@/context/theme-context";
 import { readFreightIqStop, readOwnedFreightIqStopEditor } from "@/utils/freightiq-stop-reads";
-import { canMoveFreightIqStop, moveFreightIqStop } from "@/utils/freightiq-stop-writes";
+import { saveStopChange } from "@/utils/stop-sync";
+import { canMoveFreightIqStop } from "@/utils/freightiq-stop-writes";
 import { readMapboxCoordinateLocality } from "@/utils/mapbox-stop-locality";
 import { readSearchResultLocality } from "@/utils/stop-locality";
 import { stopPosition, type StopDestination, type StopPosition } from "@/utils/stop-relocation";
@@ -217,7 +218,7 @@ export function MoveStopEditor({ stopId, name, onCancel, onBusyChange, onSaved }
     let committed = saved;
     try {
       if (!committed) {
-        await moveFreightIqStop(stopId, expected, destination);
+        await saveStopChange('move', stopId, name, destination, expected);
         committed = true;
         setSaved(true);
       }
@@ -232,7 +233,7 @@ export function MoveStopEditor({ stopId, name, onCancel, onBusyChange, onSaved }
           );
         setMessage(
           committed
-            ? "The stop was moved, but this device could not refresh. Tap Retry Refresh."
+            ? "The move is saved on this phone, but this screen could not refresh. Tap Retry Refresh."
             : safe
               ? raw
               : "Could not confirm the move. Keep this screen open and retry when connected.",

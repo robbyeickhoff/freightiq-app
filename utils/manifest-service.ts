@@ -5,6 +5,7 @@ import {
   manifestSavedStopQueries,
   manifestNeedsReview,
   manifestSameDeliveryAddress,
+  manifestPossibleSavedMatch,
   selectManifestMatch,
   validateManifestPage,
   validManifestCoordinate,
@@ -46,6 +47,7 @@ export async function extractManifestPhoto(photo: ManifestPhoto, signal: AbortSi
 export async function resolveManifestStop(
   stop: ManifestStop,
   signal: AbortSignal,
+  refreshSaved = false,
 ): Promise<ManifestStop> {
   if (manifestNeedsReview(stop))
     return {
@@ -54,7 +56,17 @@ export async function resolveManifestStop(
       candidates: [],
       issue: "Check the name and address before finding this delivery.",
     };
-  const value = await invoke(
+  const cachedAddresses = stop.candidates.filter(c => !c.freightIqStop && validManifestCoordinate(c));
+  const cachedPoint = cachedAddresses[0] ?? stop.resolution;
+  // Recheck the live saved-stop directory without spending another geocode request
+  // or replacing a driver's already selected private map point.
+  const value = refreshSaved && cachedPoint
+    ? { candidates: stop.resolution && !stop.resolution.freightIqStop
+        ? [stop.resolution, ...cachedAddresses.filter(c => c.id !== stop.resolution?.id).slice(0, 4)]
+        : cachedAddresses.length ? cachedAddresses : [{ ...cachedPoint, freightIqStop: false }],
+      precise: Boolean(stop.resolution && !stop.resolution.freightIqStop),
+      autoCandidateId: stop.resolution?.id }
+    : await invoke(
     {
       action: "geocode",
       address: {
@@ -104,9 +116,9 @@ export async function resolveManifestStop(
         validManifestCoordinate(c) &&
         typeof c.id === "string" &&
         typeof c.name === "string" &&
-        typeof c.address === "string"
+        (typeof c.address === "string" || c.address == null)
       )
-        found.set(c.id, { ...c, freightIqStop: true });
+        found.set(c.id, { ...c, address: c.address ?? "", freightIqStop: true });
   }
   // Search summaries omit structured locality. Fetch only these bounded candidate IDs
   // through the existing guarded reader so older street-only addresses can match too.
@@ -129,18 +141,20 @@ export async function resolveManifestStop(
     }
   }
   const saved = [...found.values()];
-  const choices = manifestChoicesForStop({ ...stop, candidates: [...saved, ...addresses] });
-  const exact = selectManifestMatch(stop, saved);
-  if (exact) return { ...stop, resolution: exact, candidates: saved, issue: undefined };
+  const candidates = [...saved, ...addresses];
+  const choices = manifestChoicesForStop({ ...stop, candidates });
+  const context = { ...stop, candidates };
+  const exact = selectManifestMatch(context, saved);
+  if (exact) return { ...stop, resolution: exact, candidates, issue: undefined };
   // Only precise, component-consistent geocoding can be automatically accepted.
-  const competing = saved.some((c) => manifestSameDeliveryAddress(stop, c));
+  const competing = saved.some((c) => manifestSameDeliveryAddress(stop, c) || manifestPossibleSavedMatch(context, c));
   const privatePoint =
     !competing && value.precise === true
       ? choices.find((c) => c.id === value.autoCandidateId)
       : undefined;
   return {
     ...stop,
-    candidates: choices,
+    candidates,
     resolution: privatePoint,
     issue: privatePoint
       ? undefined

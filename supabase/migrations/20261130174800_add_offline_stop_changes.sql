@@ -1,0 +1,105 @@
+-- Durable operation receipts make retried contributions exactly-once per account/change ID.
+create table private.offline_stop_change_receipts (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  change_id uuid not null,
+  stop_id text not null,
+  result jsonb not null,
+  primary key (user_id, change_id)
+);
+alter table private.offline_stop_change_receipts enable row level security;
+revoke all on private.offline_stop_change_receipts from public, anon, authenticated, service_role;
+
+create function public.apply_offline_stop_change_v1(
+  p_change_id uuid, p_user_id uuid, p_stop_id text, p_kind text, p_payload jsonb,
+  p_expected jsonb default '{}'::jsonb, p_after_id uuid default null
+) returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  u uuid := auth.uid(); s public.mfi_stops%rowtype; r public.mfi_reports%rowtype;
+  result jsonb; previous jsonb; actual jsonb; wanted jsonb := p_expected;
+  report_id uuid; ok boolean; k text;
+begin
+  if u is null or u is distinct from p_user_id or not exists(select 1 from auth.users where id=u) then raise exception using errcode='42501',message='Sign in to sync your changes.'; end if;
+  if p_change_id is null or nullif(pg_catalog.btrim(p_stop_id),'') is null
+    or p_kind not in ('create','details','report','zone','move')
+    or pg_catalog.jsonb_typeof(p_payload) <> 'object'
+    or pg_catalog.jsonb_typeof(p_expected) <> 'object'
+    or pg_catalog.octet_length(p_payload::text)>65536 then
+    raise exception using errcode='22023',message='Invalid saved change.';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(u::text||p_change_id::text,0));
+  select x.result into result from private.offline_stop_change_receipts x where x.user_id=u and x.change_id=p_change_id;
+  if found then return result; end if;
+  -- Serialize edits at this stop, including separate operation IDs from the same device.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('offline-stop:'||p_stop_id,0));
+  select * into s from public.mfi_stops where id=p_stop_id for update;
+  if p_kind='create' then
+    if s.id is not null then raise exception using errcode='23505',message='This stop ID already exists. Review before syncing.'; end if;
+    perform public.create_freightiq_stop_v1(p_stop_id,p_payload->>'name',p_payload->>'address',
+      (p_payload->>'lat')::double precision,(p_payload->>'lng')::double precision,
+      p_payload->>'city',p_payload->>'stateCode',p_payload->>'countryCode');
+  else
+    if s.id is null or s.removed_at is not null or (s.moderation_status<>'visible' and s.user_id<>u) then
+      raise exception using errcode='42501',message='This stop is no longer available.';
+    end if;
+    select * into r from public.mfi_reports where stop_id=p_stop_id and user_id=u order by updated_at desc limit 1 for update;
+    actual := case p_kind
+      when 'details' then pg_catalog.jsonb_build_object('name',s.name,'address',s.address)
+      when 'zone' then pg_catalog.jsonb_build_object('entrance_lat',s.entrance_lat,'entrance_lng',s.entrance_lng)
+      when 'move' then pg_catalog.jsonb_build_object('address',s.address,'lat',s.lat,'lng',s.lng,'entrance_lat',s.entrance_lat,'entrance_lng',s.entrance_lng)
+      when 'report' then pg_catalog.jsonb_build_object('report',private.read_owned_freightiq_report(p_stop_id))
+    end;
+    if p_after_id is not null then
+      select x.result into previous from private.offline_stop_change_receipts x where x.user_id=u and x.change_id=p_after_id and x.stop_id=p_stop_id;
+      if not found then raise exception using errcode='40001',message='An earlier change needs to sync first.'; end if;
+      -- Only a report needs ID reconciliation (the server assigns its report ID).
+      -- Never replace a name/address/DZ baseline with an unrelated operation's
+      -- newer snapshot: that would hide another driver's intervening edit.
+      if p_kind='report' then
+        while previous is not null loop
+          if previous->>'kind'='report' then
+            wanted := pg_catalog.jsonb_set(wanted,array['report'],previous->'state'->'report');
+            exit;
+          end if;
+          if previous->>'after_id' is null then exit; end if;
+          select x.result into previous from private.offline_stop_change_receipts x
+            where x.user_id=u and x.change_id=(previous->>'after_id')::uuid and x.stop_id=p_stop_id;
+        end loop;
+      end if;
+    end if;
+    if wanted='{}'::jsonb then
+      raise exception using errcode='40001',message='Reload this stop before syncing your change.',detail=actual::text;
+    end if;
+    for k in select pg_catalog.jsonb_object_keys(wanted) loop
+      if not (actual ? k) or actual->k is distinct from wanted->k then
+        raise exception using errcode='40001',message='This stop changed since you edited it. Review your saved change.',detail=actual::text;
+      end if;
+    end loop;
+    if p_kind='details' then
+      ok := public.edit_freightiq_stop_v1(p_stop_id,p_payload->>'name',p_payload->>'address');
+    elsif p_kind='zone' then
+      ok := public.set_founding_driver_delivery_zone(p_stop_id,(p_payload->>'lat')::double precision,(p_payload->>'lng')::double precision);
+      if not coalesce(ok,false) then ok := public.set_referral_delivery_zone(p_stop_id,(p_payload->>'lat')::double precision,(p_payload->>'lng')::double precision); end if;
+      if not coalesce(ok,false) then ok := public.set_owned_freightiq_delivery_zone_v1(p_stop_id,(p_payload->>'lat')::double precision,(p_payload->>'lng')::double precision); end if;
+    elsif p_kind='move' then
+      ok := public.move_freightiq_stop_v1(p_stop_id,actual,p_payload);
+    elsif p_kind='report' then
+      report_id := public.save_freightiq_report_v1(p_stop_id,r.id,
+        p_payload->>'deliver_from_type',p_payload->>'deliver_from_details',p_payload->>'approach_hint',
+        (p_payload->>'back_in_required')::boolean,p_payload->>'truck_fit',p_payload->>'contact',p_payload->>'notes',
+        p_payload->>'tractor_type',p_payload->>'delivery_type',p_payload->>'contact_name',
+        nullif(p_payload->'contact_phones','null'::jsonb),p_payload->>'check_in_notes',nullif(p_payload->'contact_people','null'::jsonb));
+      ok := report_id is not null;
+    end if;
+    if not coalesce(ok,false) then raise exception using errcode='42501',message='Your permission to save this change could not be confirmed.'; end if;
+  end if;
+  select * into s from public.mfi_stops where id=p_stop_id;
+  select * into r from public.mfi_reports where stop_id=p_stop_id and user_id=u order by updated_at desc limit 1;
+  result := pg_catalog.jsonb_build_object('saved',true,'kind',p_kind,'after_id',p_after_id,'state',pg_catalog.jsonb_build_object(
+    'name',s.name,'address',s.address,'lat',s.lat,'lng',s.lng,'entrance_lat',s.entrance_lat,'entrance_lng',s.entrance_lng,
+    'report',private.read_owned_freightiq_report(p_stop_id)));
+  insert into private.offline_stop_change_receipts(user_id,change_id,stop_id,result) values(u,p_change_id,p_stop_id,result);
+  return result;
+end;
+$$;
+revoke all on function public.apply_offline_stop_change_v1(uuid,uuid,text,text,jsonb,jsonb,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.apply_offline_stop_change_v1(uuid,uuid,text,text,jsonb,jsonb,uuid) to authenticated;

@@ -398,6 +398,10 @@ Strengthen the systems, infrastructure, and safeguards that quietly build user c
       state, prevent duplicate retries, respect Operations expiry, and handle Intel attached to a
       not-yet-uploaded stop. The existing Operations Offline Outbox draft is input, not an approved
       three-flow implementation contract; review the combined specification before implementation.
+      November30: owner separately approved the bounded new-stop/shared-Intel edit path. Local
+      queue/status/conflict handling and additive server receipt migration are prepared; server
+      deployment is approved, applied and verified; both-phone weak-signal acceptance is pending. Operations outbox,
+      media and Locked Personal Intel are outside this narrower implementation.
 
 #### Security Audit
 

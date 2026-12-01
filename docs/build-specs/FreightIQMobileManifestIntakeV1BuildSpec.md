@@ -42,7 +42,7 @@ that later work without implementing an optimizer or moving Routing Lab lessons 
 
 1. Open Today’s Route → **Import Manifest**. Keep manual Add Stop available.
 2. Choose **Take Photo** or **Choose Photos**. Show page thumbnails; allow adding, removing and
-   rearranging pages. Support up to eight pages, including iPhone HEIC inputs converted to JPEG.
+   removing pages. Support up to eight pages, including iPhone HEIC inputs converted to JPEG.
 3. Tap **Read Manifest** once. Show progress and preserve successfully read pages if another fails.
 4. Present one stop list with simple labels: **FreightIQ stop**, **Private address**, or
    **Needs attention**. Show the extracted business/consignee and address together.
@@ -81,11 +81,24 @@ Do not return excluded manifest fields in diagnostic evidence.
 - Compare normalized house number, street, locality, region and available postal/suite information.
   Treat standard street/direction abbreviations as equivalent while preserving numeric fractions,
   unit distinctions and meaningful directional differences.
-- Owner amendment November 28: auto-link one uniquely matching saved delivery address even when
-  the manifest recipient differs from its saved business name. Use names to disambiguate multiple
-  saved matches at that delivery address; never use name similarity or proximity in place of an
-  address match. Preserve suite/unit, state, available ZIP and approved mailing-town checks.
-  Source-address uncertainty and unresolved competing saved deliveries remain reviewable.
+- Owner amendment November 30 supersedes the November 28 address-first rule: prioritize a
+  strong compatible business name at the delivery address, allowing standard suffixes, slight
+  street typos and omitted units. Recognize legacy single-letter unit shorthand after a street
+  type. Explicit address/unit conflicts and competing branches remain reviewable. Never link a
+  different tenant merely because the correct tenant was filtered out by address formatting.
+- Legacy saved records without a numbered street may link by strong business name only when
+  structured town/state agree, known postal codes do not conflict, and the saved map point is
+  within500m of the manifest address point. Do not accept name-only matches across locations.
+  Different recipient/business names require explicit saved-stop confirmation even at a unique
+  complete address. Multiple eligible saved businesses also require a visible driver choice.
+- Automatically combine confirmed same saved-stop IDs with compatible manifest addresses;
+  retain first position/ID and every source shipment, preferring an explicit unit for display.
+  Keep explicit conflicting units, excluded entries and driver-requested splits separate.
+- Recheck Stop List performs new guarded directory reads for every selected reviewable entry,
+  including saved and privately located entries. Reuse existing location evidence without rereading
+  photos or geocoding already located entries; preserve edits/evidence and report per-stop failures.
+  It may upgrade a private address to a newly saved FreightIQ identity and correct a wrong tenant.
+  This does not create or edit shared stops.
 - Link saved stops by their real FreightIQ IDs and coordinates, retaining their existing Intel
   relationships. Do not modify a shared stop’s name, address, entrance or Intel during import.
 - For unmatched addresses, use address geocoding with the supplied locality. A unique sufficiently
@@ -489,3 +502,134 @@ manifest/search/map changes are included; unrelated bot/training documents remai
 Private local Release Dev builds use existing signing/backend configuration with manifest flag
 explicitly enabled. Physical server-disconnected acceptance remains required. No public release,
 store submission or Routing Lab production lesson/optimizer activation.
+
+### November 30 — business-led matching, same-stop merging and live refresh
+
+Owner approves the combined correction after field feedback. Read-only saved-record inspection
+confirms Artistic Systems has bare letter unitA, Distilling has explicit unitB, Element52 has only
+town/region/postal address, and newly created Black Dog has its complete address. Previous matcher
+reproduced the wrong tenant for Artistic's omitted-unit entry. No shared records were changed.
+
+Local implementation updates manifest-intake, manifest-service, import-manifest screen and shared
+address identity. Retains bounded guarded reads and all account/cancellation/persistence controls.
+72 focused checks and18 Today’s Route regressions pass; TypeScript/scoped lint/diff checks pass.
+New regression coverage includes both Artistic forms, wrong-tenant correction, incomplete/null
+saved addresses, nearby name matching with ambiguity/conflict rejection, newly saved Black Dog
+refresh without geocoding, failed refresh preservation, shipment merging and explicit manual splits.
+
+Changes remain uncommitted. Both-phone acceptance and new owner production packaging remain
+pending; installed90/57 do not contain this correction. Existing route-screen polish is separate.
+No backend deployment, migration, credentials, shared-stop edits or audience changes.
+
+### November 30 — compact expandable review cards
+
+Owner approves a focused layout pass on import-manifest.tsx: business name and street summary in
+a tappable compact card header; full locality/postal/unit address, status, messages and all existing
+actions inside its disclosure. Chevron/expanded accessibility state and a subtle attention indicator
+replace the separate Details action. Recheck Stop List and Add missing delivery appear below the
+list as content-sized tertiary controls. Primary Add to Route remains prominent. No detail-action
+redesign or data changes. TypeScript, scoped lint and diff checks pass; phone visual acceptance and
+updated owner build pending. Uncommitted alongside the approved matching correction.
+
+### November 30 — route-screen bottom controls and pending-import flow
+
+Owner approves combined cosmetic/flow correction and explicitly retains deletion of draft/photos
+after successful append. No archive or post-add View Manifest. Today's Route now reads the current
+account's draft on focus with blur/account guards: compact bottom Import Manifest changes to Review
+Manifest while a draft exists, with selected stop count/attention and Not added to route yet. Empty
+route copy explains unfinished review; duplicate central import CTA removed. Draft deletion behavior
+in add() unchanged; next focus returns the control to Import Manifest.
+
+OfflineRouteDownload moved to the same bottom area with compact download/update/ready controls,
+progress/cancel/removal and error visibility preserved; native download/storage mechanics unchanged.
+Old coverage on an empty route says Offline Route Saved rather than an actionable update message.
+Three summary lifecycle checks and existing draft storage tests pass; TypeScript, scoped lint and
+diff checks pass. New files utils/use-manifest-draft-summary.ts and tests/manifest-draft-summary.test.cjs;
+updated todays-route.tsx and components/offline-route-download.tsx. Local/uncommitted, pending both-phone
+visual/function acceptance and replacement owner builds. Running owner checklist updated.
+
+### November 30 — arbitrary manual merge selection
+
+Owner requests Merge plus a target selector instead of adjacent-only Combine with next. Import
+now opens a page-sheet picker listing all other included deliveries, followed by a two-address
+confirmation. Source retains its name/address/relative position/ID; every shipment is preserved and
+location reset for review before Add to Route. Source/target IDs are revalidated against current draft
+and account, self/stale/excluded choices rejected. Cancel leaves draft unchanged. Existing automatic
+merge and manual split behavior retained. Source functions in manifest-intake.ts and UI in
+import-manifest.tsx; two focused nonadjacent/invalid-selection regressions in manifest-intake.test.cjs
+pass, along with TypeScript, scoped lint and diff checks. Local/uncommitted; both-phone picker/confirm/
+cancel/split acceptance pending in next owner build. Added to running owner review checklist.
+
+### November 30 — import review is not route sequencing
+
+Owner explicitly approves removing delivery Move up and adding Review deliveries here. Arrange
+your stop order in Today’s Route. Only the delivery reorder action is removed; source-page ordering
+is retained and clarified as Move page up. Merge/split/edit/exclude remain available. Today’s Route
+reordering unchanged; import still preserves manifest order. Local/uncommitted, phone review pending.
+Running review checklist updated.
+
+### November 30 — additional stops belong in Today's Route
+
+Owner approves removing Add missing delivery and rejects a second map-search/add path inside import.
+Review helper text: Review your manifest here. Add other stops and arrange your route in Today's Route.
+Existing correction editor retained as Edit delivery, with visible header Hide Keyboard, keyboard Done
+and drag dismissal; Save/Cancel dismiss keyboard too. updateStop now edits existing IDs only and rejects
+stale selections rather than appending new entries. Merge/split/exclude remain; route search/add untouched.
+Only import-manifest.tsx and existing review/spec notes updated. TypeScript, scoped lint and diff checks
+pass. Uncommitted; both-phone keyboard/flow acceptance and next owner build pending.
+
+### November 30 — explicit saved-business confirmation
+
+Owner approved after Clark’s Market was silently associated with BCC Construction at the same
+address. Unique compatible business/address matches may auto-link. Address-only different-name
+matches and multiple eligible saved identities require selection and confirmation showing both
+names/full addresses and the resulting route business name. The expanded card identifies the saved
+business. Confirmation persists with saved ID/name/address, is checked against eligible candidates,
+and is cleared by correction, manual merge and split. Cached legacy wrong links are cleared for
+review; final route append also rejects unconfirmed saved identity. Explicit unit conflicts remain
+ineligible. This supersedes earlier automatic address-only and omitted-unit multi-business rules.
+
+78 focused checks and18 route regressions, TypeScript/scoped lint and diff checks pass. New
+coverage exercises Clark’s/BCC, multiple tenants, legacy wrong links, confirmation persistence,
+changed identity/address conflicts and live recheck. Local/uncommitted; phone acceptance pending.
+Read-only missing-record investigation and separate save-confirmation weakness are recorded in
+CurrentBuild; no shared data, create-stop behavior or backend changes were made in this amendment.
+
+### November30 — possible saved address with town/ZIP disagreement
+
+Owner approves manual confirmation for Meredith Bagby6515CountyRd60M, Placerville CO81430 versus
+saved Residential Remodel Silver Pick Rd at the same street, Telluride CO81435. Keep strict
+automatic matching. Separately offer nearby (within existing5km discovery radius), exact normalized
+number/street/state candidates despite town/ZIP disagreement, rejecting explicit unit/direction/
+road-number conflicts. Require a component-consistent manifest address point for proximity.
+
+Review copy: Possible saved stop match. Confirm location. Candidate note: Town or ZIP differs.
+Confirm this is your delivery location. Show both full addresses and use the existing explicit
+Use Saved Stop confirmation. Preserve source consignee/address and private provider alternative.
+Never auto-link this candidate, including when names agree; precise geocoding cannot bypass review.
+Existing stored confirmation ID/name/address, Recheck and append guards apply.90 focused checks
+and18 route regressions, TypeScript/scoped lint/diff checks pass; no shared-data/backend changes.
+Local/uncommitted; both-phone visual/function acceptance and new builds remain pending.
+
+### December 1 — remove source-page reordering (owner approved)
+
+Remove Move page up from photo review; retain page numbers, source photos, Remove page and
+Read Manifest. Selected-photo order remains the initial import order; sequencing stays in Today’s
+Route. Supersedes the November 30 decision to retain source-page reordering. No extraction,
+matching, merge or route behavior changes. Local implementation; physical review pending.
+
+### December 1 — explicit collapsed review states
+
+Owner field review requests visible saved-stop status and understandable attention indicators.
+Replace unlabeled dot with compact text status under street, distinguishing photo-detail review,
+possible saved match requiring confirmation, location choice, saved stop and located address.
+Clarify that extra stops and route sequencing happen in Today’s Route after import. Preserve
+existing matching and manual-confirmation guards. TypeScript/scoped lint/diff pass; phone review
+pending.
+
+### December 1 — visible shipment merge receipt
+
+Owner acceptance confirms Artistic matching/automatic merge but identifies disappearing-row confusion.
+Show N shipments combined · 1 stop on each combined card, including collapsed state, and a brief
+accessible confirmation after successfully saving a merge. Preserve source shipment records and
+existing merge/split semantics. Physical visual acceptance pending.

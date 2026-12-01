@@ -1,4 +1,5 @@
 import { useManifestAccess } from "@/utils/use-manifest-access";
+import { useManifestDraftSummary } from "@/utils/use-manifest-draft-summary";
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import type { BottomTabNavigationProp } from "expo-router/js-tabs";
@@ -6,6 +7,8 @@ import { useNavigation, type ParamListBase } from "expo-router/react-navigation"
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import {
   Alert,
+  Modal,
+  ScrollView,
   Platform,
   Pressable,
   StyleSheet,
@@ -18,7 +21,7 @@ import DraggableFlatList, {
   type RenderItemParams,
 } from "react-native-draggable-flatlist";
 import MapView, { Marker, type MapViewProps, type Region } from "react-native-maps";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { NavigationAppPicker } from "@/components/navigation-app-picker";
 import { OperationsDrivingAlertControl } from "@/components/operations-driving-alert-control";
@@ -83,7 +86,6 @@ function compactAddress(address: string) {
     abbreviateAddress(address)
       .replace(/,\s*United States$/i, "")
       .replace(/\s+United States$/i, "")
-      .replace(/\bColorado\b/g, "CO")
       .trim() || "No address saved"
   );
 }
@@ -215,6 +217,8 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     userId,
   } = useTodayRoute();
   const canImportManifest = useManifestAccess(userId);
+  const manifestDraft = useManifestDraftSummary(userId, canImportManifest && isReady);
+  const hasPendingManifest = Boolean(manifestDraft?.hasDraft);
   const { fontScale } = useWindowDimensions();
   const usesAccessibilityLayout = fontScale >= 1.5;
   const mapRef = useRef<MapView | null>(null);
@@ -222,6 +226,9 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   const [isOverviewMapReady, setIsOverviewMapReady] = useState(false);
   const [trackRouteMarkerChanges, setTrackRouteMarkerChanges] = useState(Platform.OS === "android");
   const [showRouteList, setShowRouteList] = useState(true);
+  const [sequencing, setSequencing] = useState(false);
+  const [positionStopId, setPositionStopId] = useState<string | null>(null);
+  const [sequenceSaving, setSequenceSaving] = useState(false);
   const [navigationLaunching, setNavigationLaunching] = useState(false);
   const [routePlanOpen, setRoutePlanOpen] = useState(false);
   const [routePlanMode, setRoutePlanMode] = useState<"route" | "search">("route");
@@ -613,6 +620,42 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     ]);
   }
 
+  async function saveSequence(stops: TodayRouteStop[]) {
+    setSequenceSaving(true);
+    try {
+      const current = stops.find((stop) => stop.id === route.execution.activeStopId);
+      await reorderStops(current ? [current, ...stops.filter((stop) => stop.id !== current.id)] : stops);
+    } catch {
+      showSaveError();
+    } finally {
+      setSequenceSaving(false);
+    }
+  }
+
+  function renderSequenceRow({ item, drag, getIndex, isActive }: RenderItemParams<TodayRouteStop>) {
+    const index = getIndex() ?? 0;
+    const locked = item.id === route.execution.activeStopId;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Stop ${index + 1}, ${item.name}${locked ? ", active stop, fixed position" : ", move to position"}`}
+        accessibilityHint="Tap to choose a position, or hold to drag"
+        disabled={locked || sequenceSaving}
+        onPress={() => setPositionStopId(item.id)}
+        onLongPress={drag}
+        delayLongPress={150}
+        style={[styles.sequenceRow, { backgroundColor: isActive ? colors.accentMuted : colors.surface, borderColor: colors.border }]}
+      >
+        <Text style={[styles.sequenceNumber, { color: colors.accentStrong }]}>{index + 1}</Text>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text numberOfLines={1} style={[styles.sequenceName, { color: colors.textPrimary }]}>{displayStopName(item.name)}</Text>
+          <Text numberOfLines={1} style={[styles.sequenceStreet, { color: colors.textSecondary }]}>{locked ? "Active stop · fixed position" : compactAddress(item.address).split(",")[0]}</Text>
+        </View>
+        <Text style={{ color: colors.textSecondary, fontSize: 24 }}>{locked ? "•" : "≡"}</Text>
+      </Pressable>
+    );
+  }
+
   function renderUpcoming({ item, drag, getIndex, isActive }: RenderItemParams<TodayRouteStop>) {
     const index = getIndex() ?? 0;
     const firstMovableIndex = route.execution.activeStopId ? 1 : 0;
@@ -827,12 +870,6 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
         ) : null}
       </View>
 
-      {canImportManifest ? <AppButton variant="secondary" onPress={() => router.push("/import-manifest")}>
-        Import Manifest
-      </AppButton> : null}
-
-      <OfflineRouteDownload stops={orderedNavigationStops(route)} enabled={isReady && !isStale} />
-
       {routeReadError ? (
         <View style={styles.staleBanner}>
           <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>
@@ -860,12 +897,28 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
 
       {route.stops.length === 0 ? (
         <View style={styles.emptyState}>
-          <AppIcon name="navigation" color={colors.accentStrong} size={42} />
-          <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No stops saved yet</Text>
-          <Text style={[styles.emptyCopy, { color: colors.textSecondary }]}>
-            Open a saved FreightIQ stop and tap Add to Route.
+          <View style={[styles.emptyIcon, { backgroundColor: colors.accentMuted }]}>
+            <AppIcon name={canImportManifest ? "manifest" : "navigation"} color={colors.accentStrong} size={32} />
+          </View>
+          <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+            {hasPendingManifest ? "Your manifest is waiting" : canImportManifest ? "Build today’s route" : "No stops saved yet"}
           </Text>
-          <AppButton onPress={() => router.replace("/(tabs)/(map)")}>Return to Map</AppButton>
+          <Text style={[styles.emptyCopy, { color: colors.textSecondary }]}>
+            {hasPendingManifest
+              ? "Review your manifest, then add its stops to today’s route when you’re ready."
+              : canImportManifest
+              ? "Start with your manifest, or find a stop on the map and add it to your route."
+              : "Open a saved FreightIQ stop and tap Add to Route."}
+          </Text>
+          <View style={styles.emptyActions}>
+            <AppButton
+              onPress={() => router.replace("/(tabs)/(map)")}
+              variant={canImportManifest ? "tertiary" : "primary"}
+              fullWidth
+            >
+              {canImportManifest ? "Find Stops on Map" : "Return to Map"}
+            </AppButton>
+          </View>
         </View>
       ) : isTab && !showRouteList ? (
         <View style={styles.overviewContainer}>
@@ -1116,10 +1169,13 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
             <View style={styles.listHeader}>
               {nextStop ? (
                 <>
-                  <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Upcoming</Text>
+                  <View style={styles.sequenceHeading}>
+                    <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>{sequencing ? "Sequence Stops" : "Stops Remaining"}</Text>
+                    {upcoming.length > 1 ? <AppButton size="compact" variant="tertiary" disabled={sequenceSaving} onPress={() => setSequencing((value) => !value)}>{sequencing ? "Done" : "Sequence Stops"}</AppButton> : null}
+                  </View>
                   {upcoming.length > (route.execution.activeStopId ? 2 : 1) ? (
                     <Text style={[styles.stopAddress, { color: colors.textSecondary }]}>
-                      Hold a stop number to reorder.
+                      {sequencing ? "Hold to drag, or tap a stop to choose its position." : "Tap or hold a stop number for quick changes. Use Sequence Stops to arrange the full route."}
                     </Text>
                   ) : null}
                 </>
@@ -1128,7 +1184,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
               )}
             </View>
           }
-          ListFooterComponent={
+          ListFooterComponent={sequencing ? null :
             <View style={styles.footer}>
               {completed.length > 0 ? (
                 <>
@@ -1194,15 +1250,43 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
               </AppButton>
             </View>
           }
-          onDragEnd={({ data }) => {
-            const current = data.find((stop) => stop.id === route.execution.activeStopId);
-            void reorderStops(current ? [current, ...data.filter((stop) => stop.id !== current.id)] : data).catch(showSaveError);
-          }}
-          renderItem={renderUpcoming}
+          key={sequencing ? "sequence" : "route"}
+          onDragEnd={({ data }) => { void saveSequence(data); }}
+          renderItem={sequencing ? renderSequenceRow : renderUpcoming}
         />
       )}
 
-      {upcoming.length > 0 ? <View style={[styles.executionBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
+      {!sequencing ? <View style={[styles.routeUtilities, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        {canImportManifest ? (
+          <View style={styles.manifestToolbar}>
+            {hasPendingManifest ? (
+              <View style={styles.pendingManifestCopy}>
+                <Text style={[styles.manifestSummary, { color: colors.textPrimary }]}>
+                  {manifestDraft!.stopCount
+                    ? `${manifestDraft!.stopCount} manifest ${manifestDraft!.stopCount === 1 ? "stop" : "stops"}${manifestDraft!.needsAttention ? ` · ${manifestDraft!.needsAttention} ${manifestDraft!.needsAttention === 1 ? "needs" : "need"} attention` : ""}`
+                    : "Manifest ready to review"}
+                </Text>
+                <Text style={[styles.manifestSummary, { color: colors.textSecondary }]}>Not added to route yet</Text>
+              </View>
+            ) : null}
+            <AppButton
+              accessibilityLabel={hasPendingManifest ? "Review Manifest" : "Import Manifest"}
+              onPress={() => router.push("/import-manifest")}
+              size="compact"
+              style={styles.manifestAction}
+              variant="tertiary"
+            >
+              <AppIcon name="manifest" color={colors.accentStrong} size={20} />
+              <Text style={[styles.manifestActionLabel, { color: colors.textPrimary }]}>
+                {hasPendingManifest ? "Review Manifest" : "Import Manifest"}
+              </Text>
+            </AppButton>
+          </View>
+        ) : null}
+        <OfflineRouteDownload stops={orderedNavigationStops(route)} enabled={isReady && !isStale} />
+      </View> : null}
+
+      {!sequencing && upcoming.length > 0 ? <View style={[styles.executionBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
         <OperationsDrivingAlertControl origin="route" menuOnly />
         <AppButton size="compact" disabled={navigationLaunching || !isReady} style={{ flex: 1 }} onPress={() => {
           if (route.execution.status === "active" && nextStop) {
@@ -1221,6 +1305,30 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
           if (isStale) showStaleRouteAlert(offer); else offer();
         }}>{route.execution.status === "active" ? "Resume" : "Start Route"}</AppButton>
       </View> : null}
+
+      <Modal visible={Boolean(positionStopId)} animationType="slide" onRequestClose={() => setPositionStopId(null)}>
+        <SafeAreaProvider>
+          <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+            <View style={[styles.sequenceHeading, { padding: Spacing.md }]}>
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Move to position</Text>
+              <AppButton size="compact" variant="tertiary" onPress={() => setPositionStopId(null)}>Cancel</AppButton>
+            </View>
+            <Text style={[styles.sequenceName, { color: colors.textSecondary, paddingHorizontal: Spacing.md }]}>{upcoming.find((stop) => stop.id === positionStopId)?.name}</Text>
+            <ScrollView contentContainerStyle={{ padding: Spacing.md, gap: Spacing.xs }}>
+              {upcoming.map((stop, index) => (
+                <AppButton key={stop.id} variant="secondary" disabled={sequenceSaving || Boolean(route.execution.activeStopId && index === 0)} onPress={() => {
+                  const moving = upcoming.find((entry) => entry.id === positionStopId);
+                  if (!moving || moving.id === route.execution.activeStopId) { setPositionStopId(null); return; }
+                  const reordered = upcoming.filter((entry) => entry.id !== moving.id);
+                  reordered.splice(index, 0, moving);
+                  setPositionStopId(null);
+                  void saveSequence(reordered);
+                }}>{`${index + 1} · ${displayStopName(stop.name)}`}</AppButton>
+              ))}
+            </ScrollView>
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
 
       <NavigationAppPicker
         destinationLabel={navigationPickerDestination?.label ?? ""}
@@ -1245,6 +1353,11 @@ export default function MapTodaysRouteScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  sequenceHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" },
+  sequenceRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderRadius: 12, marginBottom: 6 },
+  sequenceNumber: { ...Typography.supporting, fontWeight: "700", minWidth: 28, textAlign: "center" },
+  sequenceName: { ...Typography.supporting, fontWeight: "600" },
+  sequenceStreet: { ...Typography.supporting, fontSize: 13, lineHeight: 18 },
   executionBar: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderTopWidth: StyleSheet.hairlineWidth },
   header: {
     alignItems: "center",
@@ -1258,6 +1371,12 @@ const styles = StyleSheet.create({
   headerMapAction: {},
   headerMapActionContent: { alignItems: "center", flexDirection: "row", gap: Spacing.xxs },
   headerMapActionLabel: { ...Typography.buttonLabel },
+  routeUtilities: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", marginHorizontal: Spacing.md, marginVertical: Spacing.xs, borderWidth: 1, borderRadius: Radius.large, paddingHorizontal: Spacing.xxs },
+  manifestToolbar: { flex: 1, minWidth: 150, alignItems: "center", gap: Spacing.xxs },
+  pendingManifestCopy: { alignItems: "center", gap: 2 },
+  manifestSummary: { ...Typography.supporting, textAlign: "center" },
+  manifestAction: { gap: Spacing.xxs, flexShrink: 1, paddingHorizontal: Spacing.xs, paddingVertical: Spacing.xs },
+  manifestActionLabel: { ...Typography.supporting, fontWeight: "600", flexShrink: 1 },
   backText: { fontSize: 38, fontWeight: "400", lineHeight: 40 },
   title: { ...Typography.sectionTitle, textAlign: "center" },
   subtitle: { ...Typography.supporting, textAlign: "center" },
@@ -1447,5 +1566,7 @@ const styles = StyleSheet.create({
     padding: Spacing.xl,
   },
   emptyTitle: { ...Typography.sectionTitle, textAlign: "center" },
-  emptyCopy: { ...Typography.body, textAlign: "center" },
+  emptyIcon: { alignItems: "center", justifyContent: "center", width: 64, height: 64, borderRadius: 20 },
+  emptyCopy: { ...Typography.body, textAlign: "center", maxWidth: 340 },
+  emptyActions: { alignSelf: "center", width: "100%", maxWidth: 320, gap: Spacing.xs, marginTop: Spacing.xs },
 });

@@ -7,9 +7,11 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from "expo-router/react-naviga
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform, StyleSheet, View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
 
+import { StopSyncStatus } from "@/components/stop-sync-status";
 import { AppLockGate } from "@/components/app-lock-gate";
 import {
   NavigationPreferenceProvider,
@@ -443,6 +445,8 @@ function RootNavigator() {
 
   return (
     <ThemeProvider value={navigationTheme}>
+      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1 }}>
       <Stack
         initialRouteName={initialRouteName}
         screenOptions={{
@@ -495,6 +499,9 @@ function RootNavigator() {
       {isAppLockEnabled && isAppLocked && appLockUserId ? (
         <AppLockGate onUnlock={() => setIsAppLocked(false)} userId={appLockUserId} />
       ) : null}
+      </View>
+      {startupRouteApplied && !isAppContentCovered && !isAppLocked ? <StopSyncStatus /> : null}
+      </View>
     </ThemeProvider>
   );
 }
@@ -513,6 +520,7 @@ const styles = StyleSheet.create({
 export default function RootLayout() {
   return (
     <GestureHandlerRootView>
+      <SafeAreaProvider>
       <AppThemeProvider>
         <NavigationPreferenceProvider>
           <TodayRouteProvider>
@@ -520,6 +528,7 @@ export default function RootLayout() {
           </TodayRouteProvider>
         </NavigationPreferenceProvider>
       </AppThemeProvider>
+      </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }

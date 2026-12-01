@@ -1,3 +1,4 @@
+import { localStopRead } from "./stop-sync-local";
 import type { Region } from "react-native-maps";
 
 import { supabase } from "@/utils/supabase";
@@ -24,9 +25,10 @@ export type FreightIqOwnedStopEditor = Pick<
 >;
 
 export async function readOwnedFreightIqStopEditor(stopId: string) {
-  const epoch = getStopLocationEpoch();
-  const { data, error } = await supabase.rpc("get_owned_freightiq_stop_editor_v1", {
-    p_stop_id: stopId,
+  return localStopRead("editor", stopId, async () => {
+    const epoch = getStopLocationEpoch();
+    const { data, error } = await supabase.rpc("get_owned_freightiq_stop_editor_v1", {
+      p_stop_id: stopId,
   });
   if (error) throw error;
   if (epoch !== getStopLocationEpoch()) throw new Error("Stop locations changed. Please refresh.");
@@ -44,6 +46,7 @@ export async function readOwnedFreightIqStopEditor(stopId: string) {
     throw new Error("Could not confirm your stop's editing details.");
   }
   return data as FreightIqOwnedStopEditor;
+  });
 }
 
 export type FreightIqStopReadRow = {
@@ -146,8 +149,9 @@ export type FreightIqOwnedReport = Pick<
 // This endpoint can return only the signed-in driver's own contribution. Never
 // substitute the shared reports list on failure: missing data is not "no report".
 export async function readOwnedFreightIqReport(stopId: string) {
-  const { data, error } = await supabase.rpc("get_owned_freightiq_report_v1", {
-    p_stop_id: stopId,
+  return localStopRead("report", stopId, async () => {
+    const { data, error } = await supabase.rpc("get_owned_freightiq_report_v1", {
+      p_stop_id: stopId,
   });
   if (error) throw error;
   if (data === null) return null;
@@ -155,6 +159,7 @@ export async function readOwnedFreightIqReport(stopId: string) {
     throw new Error("Could not confirm your existing report.");
   }
   return data as FreightIqOwnedReport;
+  });
 }
 
 function chunk<T>(values: T[], size: number) {
@@ -190,11 +195,13 @@ export async function readFreightIqStopsInRegion(region: Region) {
 }
 
 export async function readFreightIqStop(stopId: string) {
-  const data = await readGuardedFreightIq<FreightIqStopReadRow[]>("stop_detail", {
-    p_stop_id: stopId,
+  return localStopRead("stop", stopId, async () => {
+    const data = await readGuardedFreightIq<FreightIqStopReadRow[]>("stop_detail", {
+      p_stop_id: stopId,
   });
   if (data.length > 1) throw new Error("Could not confirm this stop.");
   return data[0] ?? null;
+  });
 }
 
 export async function readFreightIqRouteStops(stopIds: string[]) {

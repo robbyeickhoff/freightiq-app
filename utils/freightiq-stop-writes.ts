@@ -1,3 +1,4 @@
+import { localStopRead } from "./stop-sync-local";
 import { supabase } from "@/utils/supabase";
 import {
   invalidateStopLocations,
@@ -6,8 +7,10 @@ import {
 } from "@/utils/stop-relocation";
 
 export async function canMoveFreightIqStop(stopId: string) {
-  const { data, error } = await supabase.rpc("can_move_freightiq_stop_v1", { p_stop_id: stopId });
-  return requireData(data as boolean | null, error);
+  return localStopRead("permission", stopId, async () => {
+    const { data, error } = await supabase.rpc("can_move_freightiq_stop_v1", { p_stop_id: stopId });
+    return requireData(data as boolean | null, error);
+  });
 }
 
 export async function moveFreightIqStop(

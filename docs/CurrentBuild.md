@@ -13,6 +13,165 @@ answer one question:
 
 ## Current Objective
 
+### December 1 — owner-approved commit, push and production candidates
+
+Owner approves committing/pushing this batch and starting replacement owner-only production builds
+before leaving for work. Physical acceptance: route footer/wording, quick and compact sequencing
+(order persists after Done), Meredith manual match, Artistic correct match/automatic merge,
+Clark’s name-change confirmation, Element52 Intel, Pixel preview actions, both-phone Quick Intel
+safe area, offline edit/save/reconnect sync and reopened preview values. Preview reconnect remained
+stale during test; direct phone read succeeded and Dev reload/reopen restored values. Automatic
+in-place refresh needs additional real-device retest; do not claim fully accepted. New offline stop
+creation, download/update, navigation and cold-start sequence persistence remain field checks.
+97 focused checks plus18 route regressions and isolated database checks passed; TypeScript passed.
+Existing lint warning remains. Owner scope excludes unrelated bot-protection and training specs.
+Build/distribution/install status will be recorded separately; no public or wider tester rollout.
+
+
+
+### November 30 — running owner review checklist
+
+Keep this checklist updated as today's fixes and polish are added. Check an item only after owner
+visual/function acceptance; passing automated checks does not mark a phone review complete.
+
+**Already delivered:** iPhone1.0.2(90) production build uploaded and installed by owner; Apple console
+verified Team(Expo), Internal,1 tester, zero individual/external groups; test notes saved and verified.
+Android1.0.2(57) built, verified and submitted to the one-person Owner Field Test track. Last verified
+Play state: Changes in review; download availability has not been rechecked.
+
+**Next-build improvements — implemented locally, uncommitted; Dev phone testing underway:**
+
+**December 1 owner acceptance:** compact Sequence Stops looks good on both phones; moving stops
+works and order remains after Done. Owner accepts revised route footer and Stops Remaining/helper
+wording. App-reopen persistence, active-stop protection and the remaining manifest/offline checks
+are still pending. No new production builds started.
+
+- [ ] December 1 route wording: Stops Remaining replaces Upcoming. Normal-list helper says
+  “Tap or hold a stop number for quick changes. Use Sequence Stops to arrange the full route.”
+  Both quick moves and compact sequencing remain available. Owner confirmed Sequence Stops
+  looks good on both phones, moves work and order persists after Done; reopen persistence
+  and active-navigation protection remain pending. Wording visual review pending.
+
+- [ ] December 1 Sequence Stops (approved): compact numbered business/street rows; hold to drag,
+  tap to choose any upcoming position, Done returns to normal cards. Utility/start/completed controls
+  hidden while arranging. Moves save immediately; active destination stays first/immovable.
+  TypeScript, scoped lint, 18 route checks and diff pass. Review both phones and reload retention.
+  Governing amendment: build-specs/FreightIQRouteBuilderV1BuildSpec.md.
+
+
+- [ ] December 1 route-footer revision: owner rejected stacked utility pills on physical review.
+  Import/Review Manifest and offline controls now share one compact inset surface with smaller
+  labels; Start/Resume remains separate. TypeScript/scoped lint/diff pass; phone review pending.
+
+- [ ] Quick Intel safe area: full-screen modal now owns its safe-area provider so its heading
+  and close button clear the status bar/Dynamic Island. Verify opening, closing, scrolling and
+  Save/Cancel on iPhone and Android. Physical review pending.
+
+- [ ] Possible saved-stop match: Meredith Bagby6515CountyRd60M, Placerville81430 now offers
+  the saved Residential Remodel/Telluride81435 location for manual confirmation. Expanded review
+  says Possible saved stop match. Confirm location; both addresses remain visible. Confirm/reopen/
+  Recheck/append, cancel and select located address instead. Never auto-link town/ZIP conflicts.
+
+
+- [ ] Pixel8 stop-preview actions: Add Stop uses the space reserved for the absent tab bar;
+  action shelf sits outside the scrolling details and cannot shrink. Icon/label tiles measure their
+  natural height, so labels remain visible. Verify normal map and Add Stop at default/larger text,
+  long business/address text, all action buttons, collapse/expand and return from Intel/DZ.
+
+
+- [ ] Today's Route bottom controls: compact document button says Import Manifest with no draft and
+  Review Manifest while a saved draft exists. Show selected stop count/needs-attention and Not added
+  to route yet. Review empty/populated routes and returning from import; after successful addition,
+  draft/photos are deleted and button returns to Import Manifest. No post-add archive/View Manifest.
+- [ ] Offline Route bottom control: content-sized Download/Update Offline Route or Offline Ready
+  control above primary Start/Resume navigation. Verify progress, cancellation, errors and removal;
+  an old download with an empty route says Offline Route Saved rather than Update available.
+- [ ] Business-led saved-stop matching: Artistic Systems with/without LLC and with missing unit or
+  bare A identifies Artistic UnitA, never silently Distilling UnitB. Omitted unit with multiple eligible
+  saved businesses requires driver choice. View Stop Intel must open the confirmed business.
+- [ ] Saved-business confirmation: a different name at the same address cannot auto-link. Multiple
+  eligible saved businesses require selection; confirmation shows both manifest/saved names and
+  addresses and explains the route name. Legacy wrong links require review; changed/conflicting
+  identity invalidates confirmation. Verify Clark’s Market/BCC, cancel, reopen and route addition.
+- [ ] Incomplete saved addresses: Element52 links to its existing Intel/DZ using strong name, matching
+  locality and nearby saved map location. Different branches/explicit unit conflicts remain reviewable.
+- [ ] Automatic shipment merge: both Artistic entries become one delivery with both source shipments,
+  first list position and explicit UnitA retained. Verify distinct units/exclusions/manual splits stay separate.
+- [ ] Import versus route sequencing: delivery Move up control removed. Review section says
+  Review your manifest here. Add other stops and arrange your route in Today’s Route. Source-photo Move page up
+  also removed December 1 with owner approval. Page numbers/removal remain; route reordering unchanged.
+- [ ] Manual Merge picker: Merge replaces Combine with next. Select any other included delivery
+  above or below the starting stop, review both full addresses, then confirm. Starting stop keeps
+  name/address/relative position and all shipments; combined location requires review again.
+  Verify cancel, last-row merge, nonadjacent merge, excluded choices and Separate shipments.
+- [ ] **Recheck Stop List**: renamed from Refresh saved stops; progress and retry messages agree.
+  Rechecks all selected reviewable entries, including located/saved entries; newly created Black Dog
+  is found, wrong links flagged for confirmation and confirmed same-delivery shipments combined. No photo reread, route append,
+  route reordering or shared-stop creation. Verify edits/photos and private locations survive refresh/failure.
+- [ ] Bottom utility control: compact Recheck Stop List below the cards. Add missing delivery removed;
+  add pickups/other stops through Today's Route. Verify no manual-new-entry path remains in import.
+- [ ] Correction editor keyboard: Edit delivery retains correction fields and Save/Cancel. Header Hide
+  Keyboard stays visible; keyboard Done and dragging also dismiss it. Verify on both phone keyboards.
+- [ ] Compact manifest cards: collapsed card shows business and street only, with disclosure chevron
+  and subtle attention indicator. Tap row to reveal full address/unit/town/ZIP, match status and existing
+  actions. Separate Details button removed. Review long names, expand/collapse, Map/Intel returns,
+  editing/exclusion and adding the reviewed stops to the route.
+
+**Validation recorded:**78 focused matching/intake/search/storage/service/draft-summary checks plus18 route checks,
+TypeScript/scoped lint/diff checks pass. Layout changes pass TypeScript/lint. Phone visual/function
+acceptance, final reviewed commit and replacement owner-only builds are pending. Unrelated bot/training
+specifications are outside this batch and must stay untouched.
+
+**November30 flow decision — approved and implemented locally:** Keep automatic draft/photo deletion
+only after successful route append. No manifest archive or post-add View Manifest. Focus-aware,
+account-scoped draft summary controls Import/Review label and pending message. Manifest/offline
+utilities moved below route content, above primary navigation and tab bar. Three new summary tests
+cover pending counts, return-after-clear, unread photos and stale account responses; existing storage
+cleanup tests pass. TypeScript/scoped lint/diff checks pass. Phone visual acceptance pending.
+
+**Missing-stop flow — final owner decision, implemented locally:** Remove Add missing delivery instead
+of adding another map/search path inside import. Import reviews extracted deliveries only; Today's
+Route already provides search/add for pickups and other additional stops. Helper text directs drivers
+there for extra stops and sequencing. Correction editor retained only for existing extracted entries;
+header Hide Keyboard, keyboard Done and drag dismissal added. Missing/stale edit IDs cannot append a
+new entry. Supersedes the earlier map-picker proposal; no import-search mode built. TypeScript, scoped
+lint and diff checks pass. Uncommitted, phone visual/function acceptance pending.
+
+**Clark’s Market/BCC — implemented locally:** explicit saved-business confirmation now replaces
+the earlier unique-address/different-name fallback. See the owner checklist above. No live records
+or installed-route entries were changed. Phone acceptance remains pending.
+
+**Agreed next development direction, not implemented in this batch:** geography/road-based sequencing
+with right-side delivery/right-turn preference, sensible outward/return flow and zones as optional local
+knowledge. Driver reviews proposed order; reviewed learning is a later connection. Current imports
+retain manifest order. Further cleanup of expanded card actions is deferred beyond this first layout pass.
+
+
+### November 30 — compact manifest review polish approved
+
+Owner requests compact expandable cards showing business and street only, with full address/status/
+actions inside. Import review now uses a whole-row disclosure with chevron, expanded accessibility
+state and a small unresolved indicator; prior Details button and collapsed status/message blocks
+removed. Existing detail actions preserved. Recheck Stop List and Add missing delivery moved below
+all cards as compact tertiary controls that wrap to fit available width. Full-width Add to Route
+confirmation stays distinct. No matching/data behavior changes in this polish. TypeScript/scoped
+lint/diff checks pass. Local/uncommitted; physical visual acceptance and new owner builds pending.
+
+### November 30 — approved business-led manifest matching correction
+
+Owner approves combined fix for wrong/missed saved matches, duplicate shipments and live refresh.
+Local implementation prioritizes compatible business names; recognizes legacy bare single-letter
+unit suffixes; supports incomplete saved street addresses with town/state, known ZIP and500m map
+confirmation; blocks conflicting explicit addresses/units and ambiguous branches. Same confirmed
+saved identity merges shipments in first position with explicit-unit display; exclusions and manual
+splits remain separate. Recheck Stop List performs fresh guarded reads for located/saved entries,
+reuses location evidence, preserves edits/photos/evidence and reports individual network failures.
+
+72 focused regressions plus18 route checks, TypeScript, scoped lint and diff checks pass. All code
+changes uncommitted; both-phone acceptance and replacement owner builds pending. Installed90/57
+retain old behavior. Preserve prior route-screen polish and unrelated bot/training specifications.
+No database/shared-stop/credential/audience change or deployment. See manifest build spec receipt.
+
 
 ### November 30 — owner-only production manifest candidates built
 
@@ -4466,3 +4625,227 @@ Internal,1 tester; Individual Testers0 and no external group attached. What to T
 and persisted after page reload, covering manifest/matching/private residences, map/Intel/DZ/3D,
 route retention and navigation; explicitly states manifest order and no automatic sequencing/learning.
 No audience changes or new binary upload. This supersedes the pending Apple audit/notes receipt above.
+
+**November30 — missing Clark’s Market investigation (read-only):** current saved records show
+BCC Construction at700WColorado, Telluride and Clark’s Market in Norwood, but no Telluride Clark’s
+record in name/address/nearby searches, including removed records. Available lifecycle history has
+no corresponding creation/deletion/merge event; earliest events are October10, so this cannot
+prove whether an older record existed. No records changed. Separate follow-up for owner review:
+map creation caches/displays the pin before server confirmation and still opens it after a sync
+error; this can make a local-only pin appear saved. Cause of the reported Clark’s case is unproven.
+
+**November30 — save-reliability investigation (behavior at investigation time):** current map
+creation writes the pin to state and both local caches before awaiting server creation. Server errors
+show Stop sync error, but execution still closes the form and opens the stop. There is no pending
+creation queue or retry of these cached pins in the inspected creation/load paths. Show Stops
+replaces visible pins with cloud results, so a local-only pin can disappear from that view while
+remaining in local cache. The September24 revision ee85b5e already had this sequence; thrown
+network errors there were only logged, while returned server errors showed an alert. This is a
+confirmed pre-October10 failure path, not proof of Clark’s particular history.
+The initial keep-form-open suggestion was rejected by the owner. The approved approach below
+supersedes it: durable local capture, close normally, visible pending status and automatic retry.
+Recovery of any pre-existing local-only pin requires inspecting that phone’s retained cache; current
+cloud results cannot recover data never received. No device cache was read or modified in this check.
+
+### November30 — offline creation and shared-stop edits (approved; implemented locally)
+
+Owner approves durable local capture and automatic upload for new stops and edits. New creation,
+business name/address, own Driver Intel/core Intel, Delivery Zone set/clear and Move Stop now save
+an account-scoped queued operation before closing. Storage failure retains the form/details and
+never claims success. Source files: map/index, stop screen, MoveStopEditor; stop-sync queue/local/
+adapter utilities; stop-sync-status component and root layout; owned/stop read caching and move
+permission cache. Legacy failed local pins are not automatically uploaded or guessed to be saved.
+
+- [ ] Verify airplane-mode creation and edits on both phones: form closes; stop-level Waiting to sync
+  and global saved-changes status remain visible; use the rest of the app normally. Previously read
+  stop/own-report/editor values are cached per account; pending edits overlay stale server reads.
+- [ ] Restore signal with app open: queued work retries every15seconds and requests time out after
+ 12seconds. Stop/Changes synced to FreightIQ appears only after server acknowledgement. Closing
+  the app retains work; foreground/relaunch resumes. No background/terminated upload promise.
+- [ ] Force-close/reopen during an ambiguous save; verify one shared stop/report, ordered edits and
+  no duplicate replay. Switching accounts must not expose or submit the previous account's changes.
+- [ ] Change a shared value on another device before offline edits upload. Conflict remains local
+  Needs review; review shows server/local values and Apply My Change is an explicit choice. Permission
+  failures stay pending for review. Unrelated queued operations cannot erase conflict baselines.
+- [ ] Shared stop deletion/report deletion is held while its changes are queued. Locked Personal
+  Intel, votes, deletion/restore and media upload are not queued by this feature. Offline editing
+  requires previously loaded data; map/address search still requires its normal connectivity.
+
+**Server requirement — deployed November30 after owner approval:** migration20261130174800_add_offline_stop_changes.sql
+adds one private account/change-ID receipt table and authenticated apply_offline_stop_change_v1.
+Existing contribution/ownership/relocation functions still authorize/validate each write. Atomic
+receipts prevent duplicate creation and reports after dropped responses; row locks and expected
+values reject intervening changes. Account ID is checked against the authenticated user. Neither
+existing data nor existing RPC signatures are changed. The receipt table and sync function are now
+live and verified; tightened response/permission migration20261130175050 is applied as well.
+App packaging still requires the separate review/build gates and physical acceptance.
+
+**Checks:**88 focused intake/search/storage/queue/local-save checks,7 owned-report-load checks and
+18 route checks pass. Isolated PostgreSQL/PGlite migration test passes for operation replay, create/
+report duplicates, conflict rejection (including cross-kind predecessor), permission/account checks
+and rollback. It uses test fixtures for existing write APIs, so it does not replace a local full-schema
+or live authorization verification. TypeScript passes; scoped lint has zero errors and three existing
+map/Intel warnings. Reviewed diff; uncommitted; both-phone visual/weak-signal acceptance pending.
+
+**Approval procedure for server work:** before any live mutation, verify current deployed function
+signatures and schema read-only against this migration; inspect the new SQL/privileges, apply only
+this additive migration after owner approval, then verify grants/RLS and owner-only test writes
+including replay/conflict behavior. Preserve all existing stops/reports/Intel and tester audiences.
+Commit/build/distribution remain separate gates. If deployed signatures differ, stop and re-verify.
+
+**Read-only deployment preflight November30:** all eight delegated create/edit/report/move/DZ/own-
+report function signatures match the prepared calls. The new apply function is not deployed. Vendor
+procedure checked against Supabase database-functions and database-migrations documentation.
+No live mutation performed. Migration file and local app changes are ready for owner review;
+repository AGENTS requires explicit approval before database changes.
+
+Files changed for this offline-save request: app/(tabs)/(map)/index.tsx; app/(tabs)/stop.tsx;
+app/_layout.tsx; components/move-stop-editor.tsx; components/stop-sync-status.tsx;
+utils/freightiq-stop-reads.ts; utils/freightiq-stop-writes.ts; utils/stop-sync-queue.ts;
+utils/stop-sync-local.ts; utils/stop-sync.ts;
+supabase/migrations/20261130174800_add_offline_stop_changes.sql;
+tests/stop-sync-queue.test.cjs; tests/stop-sync-local.test.cjs; tests/stop-sync-database.test.cjs;
+tests/owned-report-load.test.ts; docs/CurrentBuild.md; docs/MasterTODO.md. Earlier manifest work
+and unrelated bot/training specifications are preserved; nothing staged, committed or deployed.
+
+### November30 — approved offline-save server deployment completed
+
+Owner approved applying the prepared server update. Live history records
+20261130174800_add_offline_stop_changes and20261130175050_limit_offline_stop_sync_responses.
+Local migration filenames were aligned to these server-recorded versions after CLI generation;
+final deployed function body MD5 matches local exactly: a4f43090905f5d6bd5939dc0cf04b6ee.
+
+The deployment review found excess shared-stop fields in contribution results. The narrow follow-up
+checks details/move authorization before returning conflicts, rejects another owner's existing-DZ
+overwrite before disclosure, and returns report-only/DZ-only receipt state for those contributions.
+No existing RPC, stop, report, Intel or tester audience was changed by the additive migrations.
+
+**Live rollback-only verification passed:** authenticated owner creation and same-ID replay;
+report creation/replay and a second queued report edit; name-change stale-value conflict; DZ save
+and cross-kind stale conflict; move through the real relocation function; mismatched-account
+rejection; an ordinary other account's details/DZ denial without conflict contents; anonymous
+execution denial and direct receipt-table read denial. No test data remains. Counts before/after:
+592 stops,590 reports; zero receipts and zero offline-sync-verification stops after rollback.
+The isolated PostgreSQL test was rerun against both migrations and passes.
+
+**Permissions:** authenticated execute is granted; anonymous execute is denied. Private receipt
+table has RLS and no authenticated/anonymous table access. Security advisor comparison adds two
+expected notices: [private RLS table with no policies](https://supabase.com/docs/guides/database/database-linter?lint=0008_rls_enabled_no_policy)
+(the table is deliberately inaccessible directly), and an [authenticated SECURITY DEFINER save endpoint](https://supabase.com/docs/guides/database/database-linter?lint=0029_authenticated_security_definer_function_executable)
+(necessary for private atomic receipts, restricted by auth/account checks and delegated write rules).
+These are reviewed design notices, not a claim of zero advisor findings. Prior unrelated notices
+remain outside this task. Vendor migration/function guidance was rechecked before execution.
+
+**Next gate:** app changes are still uncommitted and absent from the installed phones. Perform
+both-phone airplane-mode/foreground-return/relaunch/conflict acceptance on a new Dev build before
+owner production packaging. No commit, push, mobile build or distribution performed in this approval.
+
+### November30 — Mapbox speed-limit report while offline (investigated; pending device proof)
+
+Owner saw Feedback submitted with no apparent signal. Current iOS code awaits the Mapbox feedback
+API and shows success for a non-nil result; Android shows success when postUserFeedback returns
+without throwing. Neither path writes a FreightIQ durable outbox nor confirms provider-side delivery
+with a separate receipt/status. The pinned iOS SDK delegates to native telemetry; its header describes
+the callback as occurring when feedback is sent to the server, but inspected public documentation
+does not establish offline persistence/retry guarantees. Do not label the observed report lost,
+confirmed delivered or durably queued without a controlled airplane-mode/restore/relaunch test.
+This Mapbox path is separate from the new shared-stop sync queue. Code unchanged in this check;
+add both-phone truthful status/offline feedback acceptance to owner review before any UI fix.
+Vendor reference: https://docs.mapbox.com/ios/navigation/guides/advanced/feedback/
+
+### November30 — Pixel8 preview action labels clipped (local fix, phone review pending)
+
+Owner photo shows Add Stop preview footer icons with labels below the visible card. Inspection
+found the embedded Add Stop map reserving the normal tab-bar92px bottom space, plus the action
+shelf inside a capped ScrollView. Direct fix in app/(tabs)/(map)/index.tsx reclaims that unused space
+(12px bottom inset in Add Stop; normal map retains92px), pins the unchanged action shelf outside
+the detail ScrollView, sets it non-shrinking and removes the icon/label wrapper's flex:1 so intrinsic
+label height is measured. The outer card owns the available-height cap, including at accessibility
+text sizes; long details remain scrollable when needed while actions stay outside that scrolling
+area. No font shrinking, action changes, map/search/navigation behavior or new builds.
+TypeScript, scoped lint (zero errors; one existing hook warning) and diff checks pass. Only the map
+screen and this running checklist changed for this request. Physical Pixel8 and iPhone review is
+pending; uncommitted and not on installed phones.
+
+Mapbox offline feedback follow-up is deferred at owner's request; no further investigation or fix
+is planned in today's priority work.
+
+**Owner constraint — iPhone preview sizing unchanged:** Pixel clipping fix is Android-only.
+iPhone retains92px bottom offset in both map flows, its original scroll-contained action shelf,
+original action-content flex sizing, and original large-text scroll-height cap. Only Android uses
+the fixed action shelf, natural label height and reclaimed Add Stop bottom space. Verify both
+platforms in next Dev build. Earlier general wording about a pinned shelf applies to Android only.
+
+### November30 — Meredith Bagby / County Road60M unmatched saved stop
+
+Read-only verification finds saved stop1790031046937, Residential Remodel Silver Pick Rd, at
+6515 County Road60m, Telluride, Colorado81435, United States. No record disappearance here.
+Live discovery finds that record for County Road/Rd60M, separated60 M,60M Road and Silver Pick Rd
+queries at the saved point; searching Meredith Bagby alone finds none. Local final address filter
+accepts County Road/Rd60M (and offers the differing saved business for confirmation) but rejects
+County Rd60 M,60M Road and Silver Pick Rd wording. Those are diagnostic examples only: the actual
+manifest street wording has not been supplied, so the cause is not yet confirmed. Asked owner for
+the manifest address. Do not assume road aliases or relax numeric-road identity based solely on
+house number. No matching code or shared data changed for this report.
+
+### November30 — confirmed postal-town mismatch: possible saved match implemented
+
+Owner manifest photo confirms Meredith Bagby,6515COUNTYRD60M, PLACERVILLE CO81430. Saved record
+1790031046937 has the same street but TELLURIDE CO81435. This supersedes the earlier unknown-
+manifest-wording note. Owner approves a concise possible-match message and explicit confirmation.
+
+Changes: utils/manifest-intake.ts adds a separate possible-candidate path requiring exact normalized
+house/street/direction/unit compatibility, same state and a saved point within5km of a component-
+consistent manifest address point (the existing search radius). No street-typo/road-alias loosening
+in this path. Such candidates never auto-resolve, even with the same business name. A selected
+saved ID/name/address confirmation survives storage/Recheck and passes the final append guard.
+The original manifest consignee/town/ZIP are preserved. Provider address alternatives remain
+available when only possible saved matches exist. utils/manifest-service.ts prevents precise
+provider geocoding from automatically bypassing the pending saved-match confirmation.
+app/import-manifest.tsx labels the candidate Possible saved stop match, warns Town or ZIP differs
+and uses Confirm this location? with the existing side-by-side manifest/saved-address dialog.
+
+Tests updated: tests/manifest-intake.test.cjs and tests/manifest-service.test.cjs exercise the exact
+Meredith example, confirmation persistence, same-name non-auto-match, private alternative, stale
+identity, wrong house/road/state/unit/direction/distance, missing map evidence and precise-geocode
+review/confirmed Recheck behavior.90 focused checks plus18 route checks, TypeScript, scoped lint
+and diff checks pass. Existing manifest build specification amended. No backend/shared-stop data
+changes; uncommitted and not on phones; both-phone review pending.
+
+**December 1 photo review:** owner approved removing Move page up. Removed the control and its
+page-swap handler; kept page numbering/removal and extraction unchanged. Scoped lint and diff
+checks pass. Dev visual review pending; uncommitted.
+
+**December 1 manifest physical review:** owner reports unclear dot/saved status. Replaced collapsed
+dot with explicit Saved FreightIQ stop / Address located / Check photo details / Choose location /
+Possible saved stop confirmation labels; clarified post-import extra-stop/sequencing instruction.
+Read-only inspection of the iPhone draft confirms Element52 matched; Meredith has saved candidate
+and explicit possible-match message; Artistic omitted-unit shipment awaits tenant confirmation,
+UnitA shipment matched; Jagged extraction review flag prevents lookup until details confirmed.
+No matching guards changed. TypeScript/scoped lint/diff pass; visual/function acceptance pending.
+
+**December 1 confirmed matching:** owner confirms Meredith proposed saved-match selection works;
+selecting correct saved Artistic business automatically combines its shipments. Merge discoverability
+fix adds persistent N shipments combined · 1 stop on collapsed cards and an eight-second accessible
+confirmation after a persisted merge. No merge/data behavior changed. TypeScript/lint/diff pass;
+visual review pending.
+
+**December 1 Colorado street display:** live guarded read confirms Jagged Edge1796054247263
+address is correctly stored as223 E Colorado Ave, Telluride, CO81435. Global Colorado→CO display
+replacements still existed in map preview/search, Today’s Route, search collection and route plan;
+removed those replacements without mutating shared records. Creation form already limits region
+replacement to suffix components. Six display checks (including state-named streets), TypeScript
+and scoped lint pass (one pre-existing map hook warning); physical display review pending.
+Jagged manifest photo-review flag is a separate pre-lookup gate, not evidence of missing saved data.
+
+**December 1 Jagged review acceptance/copy correction:** owner confirms Save and Find Location
+finds Jagged’s saved stop. Photo-review explanation now explicitly directs Review Details → Save
+and Find Location; Edit renamed Review Details for flagged entries. Removed duplicate warnings and
+misleading no-match fallback; hide disabled Retry lookup until photo details confirmed. Twenty-seven
+intake checks including copy regression, TypeScript/scoped lint/diff pass. Local/uncommitted.
+
+**December 1 offline-edit physical result:** owner confirms local save/sync message and edited
+core Intel retained after airplane mode. Preview remained unavailable after reconnect: it did not
+refresh its failed stats request on queue completion. Added visible-preview refresh on queue changes,
+coalesced in-flight notifications, and15-second retry only while visible preview stats are failed.
+No saved Intel overwritten or fabricated. Physical reconnect refresh retest pending.

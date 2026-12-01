@@ -25,3 +25,12 @@ test('preview instructions use road names without appended references',()=>{
  assert.equal(format('Turn right onto US 50.', '', 'US 50'),'Turn right onto US 50.');
  assert.equal(format('Turn left.','Patterson Road','F'),'Turn left.');
 });
+
+test('state-named streets retain their names in shared address display',()=>{
+ for(const street of ['Colorado','California','Washington','Georgia','New York']) {
+  assert.equal(abbreviateAddress(`223 E ${street} Avenue, Telluride, Colorado 81435`),`223 E ${street} Ave, Telluride, Colorado 81435`);
+ }
+ for(const file of ['app/(tabs)/(map)/index.tsx','app/(tabs)/(map)/todays-route.tsx','app/(tabs)/(map)/search-collection.tsx','components/route-plan-sheet.tsx']) {
+  assert.ok(!fs.readFileSync(file,'utf8').includes('replace(/\\bColorado\\b/'), file+' must not replace street-name words globally');
+ }
+});

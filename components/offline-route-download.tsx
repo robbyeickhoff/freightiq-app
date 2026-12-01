@@ -6,6 +6,7 @@ import { AppState, Platform, Text, View } from "react-native";
 
 import { AppButton } from "@/components/ui/app-button";
 import { AppIcon } from "@/components/ui/app-icon";
+import { Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import type { OfflineRouteBounds } from "@/utils/offline-route-coverage";
 import { containsOfflinePoint, offlineRouteCorridor, type OfflineCoverage } from "@/utils/offline-route-corridor";
@@ -127,33 +128,31 @@ function OfflineRouteControl({ native, stops, enabled }: {
   if (!canDownload && !coverage && progress === null && !message) return null;
   const status = progress !== null
     ? cancelling ? "Cancelling…" : progress === 0 ? "Preparing…" : `Downloading · ${progress}%`
-    : ready ? "Ready for Offline Use" : coverage ? "Update available" : "Not downloaded";
-  return <View style={{ marginHorizontal: 16, marginTop: 8, paddingLeft: 12, paddingRight: 4, borderRadius: 12, backgroundColor: colors.surface }}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
-      <AppIcon name={ready && progress === null ? "complete" : "download"} size={21}
-        color={ready && progress === null ? colors.success : colors.textSecondary} />
-      <View style={{ flex: 1, minWidth: 96, paddingVertical: 6 }}>
-        <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>Offline Route</Text>
-        <Text style={{ color: ready && progress === null ? colors.success : colors.textSecondary }} accessibilityLiveRegion="polite">
-          {status}
-        </Text>
-      </View>
+    : ready ? "Offline Ready" : !canDownload && coverage ? "Offline Route Saved"
+    : coverage ? "Update Offline" : "Download Offline";
+  return <View style={{ flex: 1, minWidth: 170, alignItems: "center", gap: 4 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 4 }}>
+      <AppButton size="compact" variant="tertiary" disabled={busy || progress !== null || !canDownload || Boolean(ready)}
+        style={{ paddingHorizontal: 4, flexShrink: 1 }}
+        accessibilityLabel={ready ? "Route ready for offline use" : status}
+        onPress={() => void download()}>
+        <AppIcon name={ready && progress === null ? "complete" : "download"} size={20}
+          color={ready && progress === null ? colors.success : colors.textSecondary} />
+        <Text style={{ ...Typography.supporting, color: ready && progress === null ? colors.success : colors.textPrimary, fontWeight: "600", flexShrink: 1 }}
+          accessibilityLiveRegion="polite">{status}</Text>
+      </AppButton>
       {progress !== null ? (
         <AppButton size="compact" variant="tertiary" disabled={cancelling} onPress={() => {
           setCancelling(true);
           operation.current?.abort();
           void native.cancelOfflineRouteDownload().catch(() => {});
         }}>Cancel</AppButton>
-      ) : <>
-        {canDownload && !ready ? <AppButton size="compact" variant="tertiary" disabled={busy}
-          accessibilityLabel={coverage ? "Update offline download" : "Download for offline use"} onPress={() => void download()}>
-          {coverage ? "Update" : "Download"}
-        </AppButton> : null}
-        {coverage ? <AppButton size="icon" variant="tertiary" disabled={busy} accessibilityLabel="Remove offline download" onPress={() => void remove()}>
+      ) : coverage ? (
+        <AppButton size="icon" variant="tertiary" disabled={busy} accessibilityLabel="Remove offline download" onPress={() => void remove()}>
           <AppIcon name="delete" size={18} color={busy ? colors.disabled : colors.danger} />
-        </AppButton> : null}
-      </>}
+        </AppButton>
+      ) : null}
     </View>
-    {message ? <Text accessibilityRole="alert" style={{ color: colors.textSecondary, paddingBottom: 8 }}>{message}</Text> : null}
+    {message ? <Text accessibilityRole="alert" style={{ color: colors.textSecondary, textAlign: "center" }}>{message}</Text> : null}
   </View>;
 }

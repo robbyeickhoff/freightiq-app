@@ -442,7 +442,19 @@ export function normalizeAddressText(value: string): string {
 export function normalizeStreet(value: string): string {
   const street = value.trim();
   const unit = street.match(/^(?:unit|suite|ste|apt|apartment|#)\.?\s*([a-z0-9-]+)\s*,?\s*(?=\d)/i);
-  return normalizeAddressText(unit ? `${street.slice(unit[0].length)} unit ${unit[1]}` : street);
+  const normalized = normalizeAddressText(unit ? `${street.slice(unit[0].length)} unit ${unit[1]}` : street);
+  const words = normalized.split(" ");
+  const last = words.at(-1) ?? "";
+  const before = words.at(-2) ?? "";
+  // Legacy saved addresses use "152 Society Dr A". Only infer a single-letter
+  // unit after a recognized road term; never reinterpret directions or road numbers.
+  if (words.length >= 4 && !normalized.includes(" unit ") && /^\d/.test(normalized) &&
+    !/\b(?:county|state|us) (?:rd|hwy|rte) [a-z]$/.test(normalized) &&
+    /^[a-z]$/.test(last) && !/^[nsew]$/.test(last) &&
+    ADDRESS_TERMS[before] && !["n", "s", "e", "w", "ne", "nw", "se", "sw", "unit"].includes(before)) {
+    return `${words.slice(0, -1).join(" ")} unit ${last}`;
+  }
+  return normalized;
 }
 
 // One insertion/deletion/substitution or adjacent transposition, for words only.

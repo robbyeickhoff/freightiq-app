@@ -1,3 +1,6 @@
+import { loadStopChanges } from "@/utils/stop-sync-queue";
+import { PendingStopStatus } from "@/components/stop-sync-status";
+import { saveStopChange } from "@/utils/stop-sync";
 import { STOP_MARKER_ANCHOR, StopMapMarker, DeliveryZoneMapMarker } from "@/components/freightiq-map-markers";
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -49,11 +52,8 @@ import {
 import {
   deleteOwnedFreightIqReport,
   deleteOwnedFreightIqStop,
-  editFreightIqStop,
   restoreOwnedFreightIqStop,
-  saveFreightIqReport,
   setFreightIqReportVote,
-  setOwnedFreightIqDeliveryZone,
 } from "../../utils/freightiq-stop-writes";
 import {
   authenticateForAppLock,
@@ -436,6 +436,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   const returnToPreviewRequested = String(params.returnToPreview ?? "") === "1";
   const [sessionUserId, setSessionUserId] = useState<string | null>(null);
 
+  const ownReportBaseline = useRef<{report: unknown} | null>(null);
   const [myReportId, setMyReportId] = useState<string | null>(null);
   const [savedReportSnapshot, setSavedReportSnapshot] = useState<string | null>(null);
   const [stopOwnerId, setStopOwnerId] = useState<string | null>(null);
@@ -1196,6 +1197,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         throw owned.reason;
       }
       const mine = owned.value;
+      ownReportBaseline.current = {report: mine};
       if (mine && mine.user_id !== ownerUserId) throw new Error("Report owner changed.");
       const editor = reportEditorSnapshotRef.current;
       if (
@@ -1547,6 +1549,10 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   }, [entranceLat, entranceLng, previewStopLat, previewStopLng]);
 
   async function deleteMyReport() {
+    if (sessionUserId && (await loadStopChanges(sessionUserId)).some(change => change.stopId === stopId)) {
+      Alert.alert("Changes waiting to sync", "Your changes are saved on this phone. Let them sync before deleting this stop or report.");
+      return;
+    }
     if (!myReportId) return;
     if (!(await requireSignedIn())) return;
 
@@ -1693,22 +1699,13 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         notes: notes || null,
         updated_at: new Date().toISOString(),
       };
-      let savedReportId: string;
       try {
-        // The write RPC validates stop availability and report ownership itself.
-        // A shared-library read limit must not prevent an authorized contribution.
-        savedReportId = await saveFreightIqReport(stopId, myReportId, reportFields);
-      } catch (error: any) {
-        Alert.alert(
-          "Could not confirm save",
-          "Your entries are still here. Check your connection and try again. If the connection dropped while saving, check your report before resubmitting." +
-            (error?.message ? `\n\n${error.message}` : ""),
-        );
+        if (!ownReportBaseline.current) throw new Error("Load your report before editing.");
+        await saveStopChange('report', stopId, title, reportFields, ownReportBaseline.current);
+      } catch {
+        Alert.alert("Could not save on this phone", "Your entries are still here. Please try again.");
         return;
       }
-
-      setMyReportId(savedReportId);
-      void recordFoundingDriverActivity("intel_contributed", stopId);
 
       const localRaw = await AsyncStorage.getItem(stopKey(stopId));
       const localParsed: StopIntel = localRaw ? JSON.parse(localRaw) : {};
@@ -1733,7 +1730,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       setSavedReportSnapshot(currentReportSnapshot);
       setAdditionalIntelOpen(false);
       setQuickIntelOpen(false);
-      Alert.alert("Saved", myReportId ? "Report updated." : "Report posted.");
+      // Sync status is shown separately; a local save is never called a posted report.
       // We return to the map; do not make a confirmed save depend on another
       // shared-library read. The normal screen load refreshes reports on return.
       returnToMap();
@@ -1829,45 +1826,12 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   }
 
   async function persistDeliveryZone(nextLat: number | null, nextLng: number | null) {
-    const { data: programSaved, error: programError } = await supabase.rpc(
-      "set_founding_driver_delivery_zone",
-      {
-        p_stop_id: stopId,
-        p_lat: nextLat,
-        p_lng: nextLng,
-      },
-    );
-
-    if (programError) {
-      console.warn("Founding Driver Delivery Zone save failed", programError);
-    }
-
-    if (programSaved === true) {
-      return { saved: true, error: null };
-    }
-
-    const { data: referralSaved, error: referralError } = await supabase.rpc(
-      "set_referral_delivery_zone",
-      { p_stop_id: stopId, p_lat: nextLat, p_lng: nextLng },
-    );
-
-    if (referralError) {
-      console.warn("Referral Delivery Zone save failed", referralError);
-    }
-
-    if (referralSaved === true) {
-      return { saved: true, error: null };
-    }
-
     try {
-      const updated = await setOwnedFreightIqDeliveryZone(stopId, nextLat, nextLng);
-      if (updated) return { saved: true, error: null };
-      return {
-        saved: false,
-        error: "Only the stop owner can change this Delivery Zone.",
-      };
-    } catch (error: any) {
-      return { saved: false, error: error?.message ?? "The Delivery Zone could not be saved." };
+      await saveStopChange('zone', stopId, title, {lat: nextLat, lng: nextLng},
+        {entrance_lat: entranceLat, entrance_lng: entranceLng});
+      return {saved: true, error: null};
+    } catch {
+      return {saved: false, error: "Could not save this change on your phone. Please try again."};
     }
   }
 
@@ -1887,7 +1851,6 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         return;
       }
 
-      void recordFoundingDriverActivity("intel_contributed", stopId);
 
       const localRaw = await AsyncStorage.getItem(stopKey(stopId));
       const localParsed: StopIntel = localRaw ? JSON.parse(localRaw) : {};
@@ -1899,7 +1862,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       setEntranceLat(nextLat);
       setEntranceLng(nextLng);
       closeEntrancePicker();
-      Alert.alert("Delivery zone saved", "Delivery zone updated.");
+
     } finally {
       setSavingEntrance(false);
     }
@@ -1925,7 +1888,6 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         return;
       }
 
-      void recordFoundingDriverActivity("intel_contributed", stopId);
 
       const localRaw = await AsyncStorage.getItem(stopKey(stopId));
       const localParsed: StopIntel = localRaw ? JSON.parse(localRaw) : {};
@@ -1937,7 +1899,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       setEntranceLat(lat);
       setEntranceLng(lng);
       closeEntrancePicker();
-      Alert.alert("Delivery zone saved", "Using stop location as delivery zone.");
+
     } finally {
       setSavingEntrance(false);
     }
@@ -1966,13 +1928,17 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       setEntranceLat(null);
       setEntranceLng(null);
       closeEntrancePicker();
-      Alert.alert("Delivery zone cleared", "Delivery zone removed.");
+
     } finally {
       setSavingEntrance(false);
     }
   }
 
   async function deleteStopNow() {
+    if (sessionUserId && (await loadStopChanges(sessionUserId)).some(change => change.stopId === stopId)) {
+      Alert.alert("Changes waiting to sync", "Your changes are saved on this phone. Let them sync before deleting this stop or report.");
+      return;
+    }
     const userId = await requireSignedIn();
 
     if (!userId) return;
@@ -2142,7 +2108,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       setSavingName(true);
       Keyboard.dismiss();
 
-      const updated = await editFreightIqStop(stopId, { name: trimmed });
+      const updated = await saveStopChange('details', stopId, trimmed, {name: trimmed}, {name: currentStopName});
       if (!updated) {
         Alert.alert("Save failed", "You do not have permission to update this stop.");
         return;
@@ -2154,7 +2120,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       setEditedStopName(trimmed);
       setManageStopView("menu");
 
-      Alert.alert("Saved", "Business name updated.");
+
     } catch {
       Alert.alert("Save failed", "Something went wrong updating the business name.");
     } finally {
@@ -2176,7 +2142,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       setSavingAddress(true);
       Keyboard.dismiss();
 
-      const updated = await editFreightIqStop(stopId, { address: trimmed });
+      const updated = await saveStopChange('details', stopId, title, {address: trimmed}, {address: currentStopAddress || null});
       if (!updated) {
         Alert.alert("Save failed", "You do not have permission to update this stop.");
         return;
@@ -2188,7 +2154,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       setEditedStopAddress(trimmed);
       setManageStopView("menu");
 
-      Alert.alert("Saved", "Stop address updated.");
+
     } catch {
       Alert.alert("Save failed", "Something went wrong updating the stop address.");
     } finally {
@@ -2259,6 +2225,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
           >
             <View style={styles.header}>
               <Text style={[styles.title, { color: colors.textPrimary }]}>{displayStopName(title)}</Text>
+              <PendingStopStatus stopId={stopId} />
 
               {mergeMode ? (
                 <Text style={[styles.cardHelp, { color: colors.warning }]}>

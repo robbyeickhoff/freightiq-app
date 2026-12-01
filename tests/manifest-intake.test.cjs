@@ -37,7 +37,7 @@ test('importing after a finished run creates a draft, without reviving completed
  assert.equal(r.parseTodayRoute(JSON.stringify(result.route)).execution.status,'draft');
 });
 test('address choices collapse duplicate points but preserve suites, businesses and separate entrances',()=>{
- const c={id:'saved',name:'120 North Main Street',address:'120 N Main St, Ouray, CO 81427',lat:38,lng:-108,freightIqStop:true};
+ const c={id:'saved',name:'Acme',address:'120 N Main St, Ouray, CO 81427',lat:38,lng:-108,freightIqStop:true};
  const stop=m.groupManifestPages([page('a',[shipment()])])[0];
  assert.equal(m.selectManifestMatch(stop,[c]).id,'saved');
  const provider={...c,id:'provider',freightIqStop:false,address:c.address+', United States'};
@@ -97,7 +97,7 @@ test('shortened business names and OCR spelling match only at the same delivery 
  assert.equal(m.selectManifestMatch(stop,[c,{...c,id:'ambiguous'}]),undefined);
  assert.equal(m.selectManifestMatch({...stop,street:stop.street+' Unit 2'},[{...c,address:c.address.replace('Blvd,','Blvd Unit 3,')}]),undefined);
  const pending={...stop,candidates:[c],issue:'Old name mismatch'};
- const manual={...pending,id:'manual',resolution:{...c,id:'driver-choice'}};
+ const manual={...pending,id:'manual',resolution:{...c,id:'driver-choice'},confirmedSavedStop:{...c,id:'driver-choice'}};
  const excluded={...pending,id:'excluded',excluded:true};
  const refreshed=m.refreshManifestSavedMatches([pending,manual,excluded]);
  assert.equal(refreshed[0].resolution.id,'franz');assert.equal(refreshed[0].issue,undefined);
@@ -119,27 +119,29 @@ test('unit-first paperwork matches the same saved unit without confusing unit nu
  assert.equal(m.selectManifestMatch({...stop,street:'STE B2, 305 SOCIETY DR'},[c]),undefined);
  assert.notEqual(id.normalizeManifestStreet('Unit 102B, 560 Mountain Village Blvd'),id.normalizeManifestStreet('Unit 1028, 560 Mountain Village Blvd'));
 });
-test('a recipient surname links one saved business at the exact address and hides the address-only duplicate',()=>{
+test('a different recipient name requires confirmation and keeps the saved choice available',()=>{
  const stop={...m.groupManifestPages([page('a',[shipment()])])[0],name:'ROBYN SHAW TWEED',street:'151 S PINE ST',city:'Telluride',postalCode:'81435'};
  const c={id:'tweed',name:'Tweed Interiors',address:'151 S Pine St, Telluride, Colorado 81435, United States',lat:38,lng:-108,freightIqStop:true};
  const point={...c,id:'provider',name:c.address,lat:38.001,freightIqStop:false};
- assert.equal(m.selectManifestMatch(stop,[c]).id,'tweed');
+ assert.equal(m.selectManifestMatch(stop,[c]),undefined);
+ assert.equal(m.selectManifestMatch({...stop,confirmedSavedStop:c},[c]).id,'tweed');
  assert.equal(m.manifestChoicesForStop({...stop,candidates:[point,c]}).length,1);
  assert.equal(m.manifestChoicesForStop({...stop,candidates:[point,c]})[0].id,'tweed');
  assert.equal(m.selectManifestMatch(stop,[c,{...c,id:'second',name:'Tweed Design'}]),undefined);
  for(const change of [{street:'151 N Pine St'},{postalCode:'81432'}])assert.equal(m.selectManifestMatch({...stop,...change},[c]),undefined);
- assert.equal(m.selectManifestMatch({...stop,name:'Unrelated Recipient'},[c]).id,'tweed');
+ assert.equal(m.selectManifestMatch({...stop,name:'Unrelated Recipient'},[c]),undefined);
  assert.equal(m.manifestChoicesForStop({...stop,candidates:[point]}).length,1);
 });
 
-test('a unique exact saved address wins even with an unrelated recipient name',()=>{
+test('a unique exact saved address with a different name requires explicit confirmation',()=>{
  const stop={...m.groupManifestPages([page('a',[shipment()])])[0],name:'RACHEL ROSS',street:'101 Campbell Ln',city:'Ridgway',postalCode:'81432'};
  const saved={id:'sav-a-tree',name:'Sav A Tree (Aspen Tree Services)',address:'101 Campbell Lane, Ridgway, Colorado 81432, United States',lat:38,lng:-108,freightIqStop:true};
- assert.equal(m.selectManifestMatch(stop,[saved]).id,'sav-a-tree');
+ assert.equal(m.selectManifestMatch(stop,[saved]),undefined);
+ assert.equal(m.selectManifestMatch({...stop,confirmedSavedStop:saved},[saved]).id,'sav-a-tree');
  assert.equal(m.selectManifestMatch(stop,[saved,{...saved,id:'other',name:'Another Business'}]),undefined);
- assert.equal(m.selectManifestMatch({...stop,name:'Another Business'},[saved,{...saved,id:'other',name:'Another Business'}]).id,'other');
+ assert.equal(m.selectManifestMatch({...stop,name:'Another Business'},[saved,{...saved,id:'other',name:'Another Business'}]),undefined);
  for(const change of [{street:'102 Campbell Ln'},{state:'UT'},{postalCode:'81435'}])assert.equal(m.selectManifestMatch({...stop,...change},[saved]),undefined);
- const pending={...stop,candidates:[saved]};const refreshed=m.refreshManifestSavedMatches([pending])[0];
+ const pending={...stop,candidates:[saved],confirmedSavedStop:saved};const refreshed=m.refreshManifestSavedMatches([pending])[0];
  assert.equal(refreshed.resolution.id,'sav-a-tree');assert.equal(refreshed.name,'RACHEL ROSS');
  assert.equal(m.selectManifestMatch({...stop,shipments:[shipment({addressReviewState:'needs_review'})]},[saved]),undefined);
 });
@@ -162,12 +164,13 @@ test('missing units do not block saved matches; explicit conflicts and tenant am
  assert.equal(m.selectManifestMatch({...stop,street:'120 Main St Unit 3'},[saved]),undefined);
  const other={...saved,id:'unit3',name:'Other Business',address:'120 Main St Unit 3, Ouray, CO 81427'};
  assert.equal(m.selectManifestMatch({...stop,name:'Unknown Recipient'},[saved,other]),undefined);
- assert.equal(m.selectManifestMatch(stop,[saved,other]).id,'unit2');
+ assert.equal(m.selectManifestMatch(stop,[saved,other]),undefined);
+ assert.equal(m.selectManifestMatch({...stop,confirmedSavedStop:saved},[saved,other]).id,'unit2');
  assert.equal(m.selectManifestMatch({...stop,street:'120 Main St Apt 2'},[{...saved,address:'120 Main St, Ouray, CO 81427'}]).id,'unit2');
 });
-test('one street typo is tolerated for saved identity; exact matches win and ambiguity remains reviewable',()=>{
+test('one street typo is tolerated with matching business identity and ambiguity remains reviewable',()=>{
  const stop={...m.groupManifestPages([page('a',[shipment()])])[0],street:'101 Campbel Lane',city:'Ridgway',postalCode:'81432'};
- const saved={id:'saved',name:'Different Business',address:'101 Campbell Ln, Ridgway, CO 81432',lat:38,lng:-108,freightIqStop:true};
+ const saved={id:'saved',name:'Acme',address:'101 Campbell Ln, Ridgway, CO 81432',lat:38,lng:-108,freightIqStop:true};
  assert.equal(m.selectManifestMatch(stop,[saved]).id,'saved');
  assert.equal(m.selectManifestMatch({...stop,street:'101 Campblel Ln'},[saved]).id,'saved');
  assert.equal(m.selectManifestMatch({...stop,street:'101 Cmpbll Ln'},[saved]),undefined);
@@ -175,7 +178,7 @@ test('one street typo is tolerated for saved identity; exact matches win and amb
  assert.equal(m.selectManifestMatch({...stop,street:'101 Campbell Rd'},[saved]),undefined);
  assert.equal(m.selectManifestMatch(stop,[saved,{...saved,id:'second'}]),undefined);
  const exact={...saved,id:'exact',address:'101 Campbel Ln, Ridgway, CO 81432'};
- assert.equal(m.selectManifestMatch(stop,[saved,exact]).id,'exact');
+ assert.equal(m.selectManifestMatch(stop,[saved,exact]),undefined);
  assert.equal(m.manifestChoicesForStop({...stop,candidates:[saved]}).length,1);
 });
 
@@ -183,4 +186,112 @@ test('routes with older stored delivery keys still deduplicate after address voc
  const now=new Date();let route=r.addRouteStop(r.emptyTodayRoute(now),{id:'old',name:'Acme',address:'151 S Pine St, Telluride CO 81435',lat:38,lng:-108,manifestDeliveryKey:'acme|151 s pine st telluride co 81435'},now).route;
  const result=r.appendManifestStops(route,[{id:'new',name:'Acme',address:'151 South Pine Street, Telluride CO 81435',lat:38,lng:-108}],now);
  assert.equal(result.duplicates,1);assert.equal(result.added,0);
+});
+
+test('business identity distinguishes Artistic Systems A from Distilling B with an omitted manifest unit',()=>{
+ const stop={...m.groupManifestPages([page('a',[shipment()])])[0],name:'ARTISTIC SYSTEMS, LLC',street:'152 Society Dr',city:'Telluride',postalCode:'81435'};
+ const artistic={id:'artistic',name:'Artistic Systems CO',address:'152 Society Dr A, Telluride, Colorado 81435, United States',lat:38,lng:-108,freightIqStop:true};
+ const distilling={...artistic,id:'distilling',name:'Telluride Distilling Company',address:'152 Society Drive, Unit B, Telluride, CO 81435'};
+ assert.equal(m.selectManifestMatch(stop,[distilling,artistic]),undefined);
+ assert.equal(m.selectManifestMatch({...stop,street:'152 Society Dr Unit A'},[distilling,artistic])?.id,'artistic');
+ assert.equal(m.selectManifestMatch({...stop,confirmedSavedStop:artistic},[distilling,artistic])?.id,'artistic');
+ assert.equal(m.selectManifestMatch(stop,[distilling]),undefined);
+ assert.equal(m.selectManifestMatch({...stop,street:'152 Society Dr Unit B'},[artistic]),undefined);
+ const old={...stop,candidates:[distilling,artistic],resolution:distilling};
+ assert.equal(m.refreshManifestSavedMatches([old])[0].resolution,undefined);
+});
+test('incomplete saved business addresses require strong name, matching locality and nearby map evidence',()=>{
+ const point={id:'provider',name:'Delivery',address:'398 S Davis St, Telluride, CO 81435',lat:37.936,lng:-107.817,freightIqStop:false};
+ const stop={...m.groupManifestPages([page('a',[shipment()])])[0],name:'Element 52 LLC',street:'398 S Davis St',city:'Telluride',postalCode:'81435',candidates:[point]};
+ const saved={...point,id:'element',name:'Element 52',address:'Telluride, Colorado 81435, United States',city:'Telluride',state_code:'CO',freightIqStop:true};
+ assert.equal(m.selectManifestMatch(stop,[saved])?.id,'element');
+ assert.equal(m.manifestChoicesForStop({...stop,candidates:[saved,point]})[0].id,'element');
+ for(const other of [{...saved,lat:38.1},{...saved,city:'Montrose'},{...saved,state_code:'UT'},{...saved,name:'Element 53'},{...saved,address:'999 Main St, Telluride, CO 81435'}]) assert.equal(m.selectManifestMatch(stop,[other]),undefined);
+ assert.equal(m.selectManifestMatch({...stop,candidates:[]},[saved]),undefined);
+ assert.equal(m.selectManifestMatch(stop,[saved,{...saved,id:'another-branch'}]),undefined);
+});
+test('confirmed same delivery merges shipment evidence and keeps explicit unit, order, exclusions and manual splits',()=>{
+ const saved={id:'artistic',name:'Artistic Systems',address:'152 Society Dr A, Telluride, CO 81435',lat:38,lng:-108,freightIqStop:true};
+ const make=(pid,street)=>({...m.groupManifestPages([page(pid,[shipment({consigneeName:'Artistic Systems',streetAddress:street,city:'Telluride',postalCode:'81435'})])])[0],resolution:saved});
+ const left=make('a','152 Society Dr'),right=make('b','152 Society Dr Unit A');
+ const before=JSON.stringify([left,right]);const merged=m.coalesceManifestStops([left,right]);
+ assert.equal(merged.length,1);assert.equal(merged[0].id,left.id);assert.equal(merged[0].shipments.length,2);assert.equal(merged[0].street,right.street);assert.equal(merged[0].resolution.id,'artistic');assert.equal(JSON.stringify([left,right]),before);
+ assert.equal(m.coalesceManifestStops(merged)[0].shipments.length,2);
+ assert.equal(m.coalesceManifestStops([left,{...right,excluded:true}]).length,2);
+ assert.equal(m.coalesceManifestStops([right,make('c','152 Society Dr Unit B')]).length,2);
+ assert.equal(m.coalesceManifestStops([left,right,make('c','152 Society Dr Unit B')]).length,3);
+ assert.equal(m.coalesceManifestStops([left,make('c','999 Society Dr')]).length,2);
+ const split=m.splitManifestStop(merged[0]).map(s=>({...s,resolution:saved}));assert.equal(m.coalesceManifestStops(split).length,2);
+});
+test('bare letter unit normalization never reinterprets directions, avenue names or numbered roads',()=>{
+ const a=load(root+'/utils/address-identity.ts');
+ assert.equal(a.normalizeStreet('152 Society Dr A'),a.normalizeStreet('152 Society Drive Unit A'));
+ assert.equal(a.normalizeStreet('152 Society Dr N'),'152 society dr n');
+ assert.equal(a.normalizeStreet('123 Avenue A'),'123 ave a');
+ assert.equal(a.normalizeStreet('123 County Road A'),'123 county rd a');
+ assert.equal(a.normalizeStreet('123 County Road 12'),'123 county rd 12');
+ assert.equal(a.sameStreetAddress('152 Society Dr A','152 Society Dr Unit B'),false);
+});
+
+test('manual merge selects nonadjacent entries and retains source identity, order and every shipment',()=>{
+ const make=(id,name)=>({...m.groupManifestPages([page(id,[shipment({consigneeName:name})])])[0],id,resolution:{id:'saved-'+id,freightIqStop:true}});
+ const stops=[make('a','First'),make('b','Middle'),make('c','Last')],before=JSON.stringify(stops);
+ const forward=m.mergeSelectedManifestStops(stops,'a','c');assert.equal(forward.map(s=>s.id).join(','),'a,b');assert.equal(forward[0].name,'First');assert.equal(forward[0].shipments.length,2);assert.equal(forward[0].resolution,undefined);assert.equal(forward[0].reviewed,false);assert.equal(forward[1],stops[1]);
+ const backward=m.mergeSelectedManifestStops(stops,'c','a');assert.equal(backward.map(s=>s.id).join(','),'b,c');assert.equal(backward[1].name,'Last');assert.equal(backward[1].shipments.length,2);assert.equal(JSON.stringify(stops),before);
+});
+test('manual merge rejects self, stale and excluded selections without modifying the list',()=>{
+ const stops=m.groupManifestPages([page('a',[shipment()]),page('b',[shipment({consigneeName:'Other'})])]);const before=JSON.stringify(stops);
+ for(const [source,target] of [[stops[0].id,stops[0].id],[stops[0].id,'missing'],['missing',stops[0].id]])assert.throws(()=>m.mergeSelectedManifestStops(stops,source,target));
+ assert.throws(()=>m.mergeSelectedManifestStops([{...stops[0],excluded:true},stops[1]],stops[0].id,stops[1].id));
+ assert.throws(()=>m.mergeSelectedManifestStops([stops[0],{...stops[1],excluded:true}],stops[0].id,stops[1].id));assert.equal(JSON.stringify(stops),before);
+});
+
+test('Clarks cannot silently become BCC; confirmation is tied to the eligible saved identity',()=>{
+ const stop={...m.groupManifestPages([page('clarks',[shipment()])])[0],name:"Clark's Market",street:'700 W Colorado Ave',city:'Telluride',postalCode:'81435'};
+ const bcc={id:'bcc',name:'BCC Construction',address:'700 West Colorado Avenue, Telluride, CO 81435',lat:37.937,lng:-107.82,freightIqStop:true};
+ assert.equal(m.selectManifestMatch(stop,[bcc]),undefined);
+ assert.equal(m.manifestChoicesForStop({...stop,candidates:[bcc]})[0].id,'bcc');
+ const confirmed={...stop,confirmedSavedStop:{id:bcc.id,name:bcc.name,address:bcc.address},candidates:[bcc],resolution:bcc};
+ assert.equal(m.selectManifestMatch(confirmed,[bcc]).id,'bcc');
+ assert.equal(m.selectManifestMatch(confirmed,[{...bcc,name:'Changed Business'}]),undefined);
+ assert.equal(m.selectManifestMatch({...confirmed,street:'701 W Colorado Ave'},[bcc]),undefined);
+ assert.equal(m.selectManifestMatch({...confirmed,street:'700 W Colorado Ave Unit A'},[{...bcc,address:'700 W Colorado Ave Unit B, Telluride, CO 81435'}]),undefined);
+ const restored=JSON.parse(JSON.stringify(confirmed));assert.equal(m.refreshManifestSavedMatches([restored])[0].resolution.id,'bcc');
+ const legacy=m.refreshManifestSavedMatches([{...stop,candidates:[bcc],resolution:bcc}])[0];assert.equal(legacy.resolution,undefined);
+ assert.equal(m.mergeManifestStops(confirmed,{...confirmed,id:'other'}).confirmedSavedStop,undefined);
+});
+
+test('Meredith Bagby postal-town conflict is offered nearby and requires explicit saved-stop confirmation',()=>{
+ const point={id:'provider',name:'6515 County Rd 60M',address:'6515 County Rd 60M, Placerville, CO 81430',lat:37.916925,lng:-107.955355,freightIqStop:false};
+ const stop={...m.groupManifestPages([page('meredith',[shipment()])])[0],name:'MEREDITH BAGBY',street:'6515 COUNTY RD 60M',city:'PLACERVILLE',state:'CO',postalCode:'81430',candidates:[point]};
+ const saved={...point,id:'1790031046937',name:'Residential Remodel Silver Pick Rd',address:'6515 County Road 60m, Telluride, Colorado 81435, United States',freightIqStop:true};
+ const pending={...stop,candidates:[saved,point]};
+ assert.equal(m.manifestSameDeliveryAddress(stop,saved),false);
+ assert.equal(m.manifestPossibleSavedMatch(pending,saved),true);
+ assert.equal(m.selectManifestMatch(pending,[saved]),undefined);
+ assert.equal(m.selectManifestMatch({...pending,name:saved.name},[saved]),undefined);
+ assert.ok(m.manifestChoicesForStop(pending).some(c=>c.id===saved.id));
+ assert.ok(m.manifestChoicesForStop(pending).some(c=>c.id===point.id));
+ assert.equal(m.manifestReviewMessage(pending),'Possible saved stop match. Confirm location.');
+ assert.match(m.manifestCandidateTownNote(pending,saved),/Town or ZIP differs/);
+ const confirmed={...pending,resolution:saved,confirmedSavedStop:{id:saved.id,name:saved.name,address:saved.address}};
+ assert.equal(m.selectManifestMatch(confirmed,[saved]).id,saved.id);
+ const restored=JSON.parse(JSON.stringify(confirmed));assert.equal(m.refreshManifestSavedMatches([restored])[0].resolution.id,saved.id);
+ assert.equal(restored.city,'PLACERVILLE');assert.equal(restored.postalCode,'81430');assert.equal(restored.name,'MEREDITH BAGBY');
+ assert.equal(m.selectManifestMatch(confirmed,[{...saved,name:'Changed saved identity'}]),undefined);
+ for(const other of [{...saved,address:saved.address.replace('6515','6516')},{...saved,address:saved.address.replace('Colorado','Utah')},{...saved,lat:38.2},{...saved,address:saved.address.replace('60m','60n')},{...saved,address:saved.address.replace('Road','Lane')}]) {
+   assert.equal(m.manifestPossibleSavedMatch(pending,other),false,other.address);
+   assert.equal(m.manifestChoicesForStop({...pending,candidates:[other,point]}).some(c=>c.id===other.id),false);
+ }
+ assert.equal(m.manifestPossibleSavedMatch({...pending,candidates:[saved]},saved),false);
+ assert.equal(m.manifestPossibleSavedMatch({...pending,street:stop.street+' Unit A'},{...saved,address:saved.address.replace('60m,','60m Unit B,')}),false);
+ assert.equal(m.manifestPossibleSavedMatch({...pending,street:'6515 N Main St'},{...saved,address:'6515 S Main St, Telluride, CO 81435'}),false);
+});
+
+test('photo uncertainty explains the confirmation action before any saved-stop search',()=>{
+ const stop=m.groupManifestPages([page('review-copy',[shipment()])])[0];
+ const uncertain={...stop,reviewed:false,shipments:stop.shipments.map(s=>({...s,addressReviewState:'needs_review'}))};
+ const message=m.manifestReviewMessage(uncertain);
+ assert.match(message,/Tap Review Details, then Save and Find Location/);
+ assert.doesNotMatch(message,/No matching|not found/i);
 });
