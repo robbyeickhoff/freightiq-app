@@ -26,6 +26,10 @@ creation, download/update, navigation and cold-start sequence persistence remain
 97 focused checks plus18 route regressions and isolated database checks passed; TypeScript passed.
 Existing lint warning remains. Owner scope excludes unrelated bot-protection and training specs.
 Build/distribution/install status will be recorded separately; no public or wider tester rollout.
+Source dc9aee8 committed and pushed. iPhone91 finished/uploaded/processed and assigned only to
+Team(Expo), Internal,1tester; notes saved/reloaded. Android58 finished, exact AAB verified and submitted in release13 to one-person Owner Field Test;
+Publishing overview confirms58 / Changes in review. Google checks/approval/download pending.
+Neither replacement installation nor production field acceptance confirmed. See ReleaseHistory.md.
 
 
 

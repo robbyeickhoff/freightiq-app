@@ -6,6 +6,35 @@ This document preserves concise records of significant FreightIQ release candida
 operational lessons learned from them. Live EAS, TestFlight, and Google Play records remain the
 source of truth for current processing and distribution state.
 
+## 2026-12-01 — Manifest review, sequencing and offline-save owner candidates
+
+Owner approves commit/push and replacement owner-only builds after focused Dev review.
+Source dc9aee820d0110aa1a5d2b9cd9efd76898df75f7 pushed to origin/clean-main.
+97 focused checks,18 route regressions, isolated offline database verification and TypeScript pass.
+Physical acceptance covers matching/confirmation/merge, route controls/compact sequencing, Pixel
+preview, Quick Intel safe area, offline edit/sync and reopened preview. In-place reconnect refresh,
+new offline creation, downloads/navigation and cold-start sequence retention remain field checks.
+
+Upload archive matches committed included files; local env/native/docs/tests excluded. Unrelated
+bot-protection/training changes remain outside commit and archive. No public/wider tester release.
+
+iOS1.0.2(91), EAS b16d6649-ccff-44d5-becd-886e5c5f0a52 finished. IPA production identity,
+standalone bundle,3D key presence, signature and non-debug entitlements verified. SHA256:
+27b1d29661ba6d078ab0703223b0de1f0a9deb275f9b8a1a07a177778536d948.
+Submission42796f02-2d8d-470f-b728-97abc4dee621 succeeded. Apple build
+3baf2c4a-e865-4543-b32f-9c9ff87c49c1 processed; Team(Expo), Internal,1tester and zero
+individual testers verified. What to Test notes saved and reloaded. Owner installation pending.
+
+Android1.0.2(58), EAS55565be4-040f-4be2-b133-a2ff02a17db5 finished. Owner Field Test track
+4697372655075776480 verified one-person list checked, ten-person Internal Testers unchecked.
+Release13 draft notes saved;57 excluded. Exact58 AAB uploaded/processed and attached to release13;57 excluded. Preview shows
+zero lost supported devices and only optional deobfuscation-file warning.100% is limited to the
+existing one-person closed track. Publishing overview verifies58 / Changes in review for Owner
+Field Test only; quick checks (up to14minutes displayed), Google approval and Play download
+availability pending. No broader audience change.
+Production identity/version58, standalone bundle, valid signature and debugging disabled verified.
+AAB SHA256:70a9fba0c580237de0b629914466f1239fb0a2283c7fb4b43fbaa7a3e3650332.
+
 ## 2026-11-30 — Manifest intake and delivery maps owner candidates
 
 Owner explicitly requests production builds and established owner-only group assignment.
