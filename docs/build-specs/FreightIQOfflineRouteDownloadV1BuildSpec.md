@@ -29,3 +29,24 @@ to Android and fixes iPhone failure handling. Physical acceptance remains pendin
 - Cancel and interrupt downloads, relaunch, retry, edit the route, and remove saved coverage. Check that readiness reflects the installed data and route.
 
 [Mapbox iOS offline navigation](https://docs.mapbox.com/ios/navigation/guides/advanced/offline/)
+
+## December 1 — approved download inspection and button polish
+
+Offline Ready becomes a compact rounded secondary button opening an Offline Download
+panel. Explain installed road/routing and light/dark map data, separate per-stop Intel
+saving, and list current route stops inside/outside actual saved coverage. Do not imply
+that route downloading saves Intel, photos, satellite maps or all surrounding areas.
+Offer a visible View Download action when existing coverage needs updating. Keep
+existing download/update/cancel/removal behavior. Physical review remains pending.
+
+## December 1 — approved complete-route Intel download
+
+Download/Update includes every remaining saved FreightIQ stop's permitted core Intel,
+Delivery Zone coordinates and visible driver reports/notes via the existing guarded
+snapshot read and per-user offline storage. Address-only route stops retain their local
+route information and have no shared Intel. Ready requires verified map/routing coverage
+and readable stop snapshots. Refresh fetches current Intel; partial failures name affected
+stops and offer retry, preserving previous usable copies. Respect existing privacy gates,
+account isolation, storage limits and cancellation. No schema/deployment changes. Download
+inspection shows Intel state and saved time per stop. Both-phone offline read/relaunch,
+partial-failure/retry, account-change and cancellation acceptance remain required.

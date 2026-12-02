@@ -6,7 +6,7 @@ import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useIsFocused } from "expo-router/react-navigation";
+import { TabActions, useIsFocused, useNavigation } from "expo-router/react-navigation";
 import { type PropsWithChildren, useEffect, useMemo, useRef, useState } from "react";
 import type { StyleProp, ViewStyle } from "react-native";
 import {
@@ -418,6 +418,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   const { fontScale } = useWindowDimensions();
   const reduceMotionEnabled = useReducedMotion();
   const usesAccessibilityLayout = fontScale >= 1.5;
+  const navigation = useNavigation();
   const routeParams = useLocalSearchParams();
   const params = embeddedStop ? {
     id: embeddedStop.id, name: embeddedStop.name, address: embeddedStop.address,
@@ -578,10 +579,20 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
   function returnToMap(options?: { includeMergeState?: boolean }) {
     if (onEmbeddedClose) { onEmbeddedClose(); return; }
+    const mergeRequested = options?.includeMergeState && mergeMode && mergeSourceStopId;
+    const fromRoutePreview = params.previewRouteOrigin === "list" || params.previewRouteOrigin === "map";
+    const navigationState = navigation.getState();
+    if (returnToPreviewRequested && fromRoutePreview && !mergeRequested &&
+        previewStopLat === lat && previewStopLng === lng &&
+        navigationState?.type === "tab" && navigationState.routeNames.includes("(map)")) {
+      navigation.dispatch(TabActions.jumpTo("(map)"));
+      return;
+    }
     const returnAt = String(Date.now());
     const restorePreviewParams = returnToPreviewRequested
       ? {
           returnToPreview: "1",
+          previewRouteOrigin: params.previewRouteOrigin === "list" || params.previewRouteOrigin === "map" ? params.previewRouteOrigin : undefined,
           focusStopId: stopId,
           focusStopName: currentStopName,
           focusStopAddress: currentStopAddress,
@@ -2947,7 +2958,11 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
             <View style={styles.actions}>
               <AppButton
-                fullWidth
+                fullWidth={Boolean(onEmbeddedClose) || !returnToPreviewRequested}
+                size={!onEmbeddedClose && returnToPreviewRequested ? "compact" : "standard"}
+                style={!onEmbeddedClose && returnToPreviewRequested
+                  ? { alignSelf: "center", borderRadius: 24, paddingHorizontal: 20 }
+                  : undefined}
                 maxFontSizeMultiplier={
                   usesAccessibilityLayout ? STOP_DISCLOSURE_MAX_FONT_MULTIPLIER : undefined
                 }
@@ -2958,7 +2973,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                   returnToMap({ includeMergeState: true });
                 }}
               >
-                {onEmbeddedClose ? embeddedReturnLabel : "Back to Map"}
+                {onEmbeddedClose ? embeddedReturnLabel : returnToPreviewRequested ? "Back to Stop" : "Back to Map"}
               </AppButton>
             </View>
 

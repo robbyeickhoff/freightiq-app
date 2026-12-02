@@ -62,7 +62,7 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
       {intelStop ? <NavigationStopIntel stop={intelStop} duringGuidance={duringGuidance} returnLabel="Back to Route" onClose={() => setIntelStop(null)} /> : null}
       <View style={styles.header}>
         <Text style={[styles.title, { color: colors.textPrimary, flexShrink: 1 }]}>{mode === "search" ? "Add Stop" : `${stops.length} Stops`}</Text>
-        <AppButton variant="tertiary" onPress={onClose}>{route.execution.status === "active" ? "Resume" : "Done"}</AppButton>
+        <AppButton size="compact" variant="secondary" style={styles.headerButton} textStyle={styles.buttonLabel} onPress={onClose}>{route.execution.status === "active" ? "Resume" : "Done"}</AppButton>
       </View>
       {mode === "search" ? <>
         <View style={styles.header}>
@@ -75,8 +75,8 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
         }} onRouteAddDone={() => setMode("route")} />
       </> : <>
       <View style={styles.header}>
-        <AppButton size="compact" variant="secondary" onPress={() => { setEditing(false); setMode("search"); }}>Add Stop</AppButton>
-        <AppButton size="compact" variant="tertiary" disabled={saving} onPress={() => setEditing(!editing)}>{editing ? "Done Editing" : "Edit Stops"}</AppButton>
+        <AppButton size="compact" variant="secondary" style={styles.headerButton} textStyle={styles.buttonLabel} onPress={() => { setEditing(false); setMode("search"); }}>Add Stop</AppButton>
+        <AppButton size="compact" variant="secondary" style={styles.headerButton} textStyle={styles.buttonLabel} disabled={saving} onPress={() => setEditing(!editing)}>{editing ? "Done Editing" : "Edit Stops"}</AppButton>
       </View>
       {plan && !editing ? <>
         <View style={styles.summary}>
@@ -142,7 +142,7 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
           </View> : null}
         </View>; }}
         ListFooterComponent={<View style={{ gap: 12 }}>
-        <AppButton disabled={loading || !stops.length} variant="secondary" onPress={refresh}>Refresh Estimates</AppButton>
+        <AppButton size="compact" style={[styles.headerButton, { alignSelf: "center" }]} textStyle={styles.buttonLabel} disabled={loading || !stops.length} variant="secondary" onPress={refresh}>Refresh Estimates</AppButton>
         {completed.length ? <>
           <Text style={[styles.title, { color: colors.textPrimary }]}>Completed · {completed.length}</Text>
           {completed.map((stop) => <Text key={stop.id} style={{ color: colors.textSecondary }}>✓ {displayStopName(stop.name)}</Text>)}
@@ -161,6 +161,8 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
 }
 
 const styles = StyleSheet.create({
+  headerButton: { borderRadius: 22, marginVertical: 4 },
+  buttonLabel: { fontSize: 15, fontWeight: "600" },
   overlay: { ...StyleSheet.absoluteFill, zIndex: 10 },
   screen: { flex: 1 }, header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16 },
   title: { fontSize: 20, fontWeight: "700" }, summary: { padding: 16, gap: 8 },

@@ -65,6 +65,7 @@ export default function ActiveNavigationScreen() {
   const active = direct !== undefined && !directDestination ? undefined : directStop ?? route.stops.find((stop) => stop.id === route.execution.activeStopId && stop.status === "upcoming")
     ?? (previewStart === "1" && !guidanceStarted ? route.stops.find((stop) => stop.status === "upcoming") : undefined);
   const [request, setRequest] = useState<Request | null>(null);
+  const previewStops = useMemo(() => request?.stops.slice(0, request.exclusionPoints?.length ? 1 : request.stops.length) ?? [], [request]);
   const [message, setMessage] = useState("Finding your location…");
   const [restrictionWarning, setRestrictionWarning] = useState("");
   const [restrictionNotice, setRestrictionNotice] = useState("");
@@ -245,7 +246,7 @@ export default function ActiveNavigationScreen() {
             key={request.id}
             choices={choices}
             backLabel={backLabel}
-            destination={stops[request.exclusionPoints?.length ? 0 : request.stops.length - 1] ?? active}
+            previewStops={previewStops}
             starting={busy}
             onCancel={() => router.back()}
             onStart={(index) => void save(async () => {
@@ -330,15 +331,16 @@ export default function ActiveNavigationScreen() {
   );
 }
 
-function RoutePreview({ choices, destination, starting, backLabel, onCancel, onStart }: {
+function RoutePreview({ choices, previewStops, starting, backLabel, onCancel, onStart }: {
   choices: RouteChoice[];
   backLabel: string;
-  destination: TodayRouteStop;
+  previewStops: Request["stops"];
   starting: boolean;
   onCancel: () => void;
   onStart: (index: number) => void;
 }) {
   const { colors, colorScheme } = useAppTheme();
+  const destination = previewStops[previewStops.length - 1];
   const insets = useSafeAreaInsets();
   const map = useRef<MapView>(null);
   const [selected, setSelected] = useState(choices[0].index);
@@ -355,16 +357,16 @@ function RoutePreview({ choices, destination, starting, backLabel, onCancel, onS
   useEffect(() => {
     if (!mapReady || !mapLaidOut) return;
     map.current?.fitToCoordinates(
-      choices.flatMap((choice) => choice.coordinates),
+      [...choices.flatMap((choice) => choice.coordinates), ...previewStops.map((stop) => ({ latitude: stop.latitude, longitude: stop.longitude }))],
       { edgePadding: { top: 36, left: 36, right: 36, bottom: 36 }, animated: false },
     );
-  }, [choices, mapLaidOut, mapReady]);
+  }, [choices, previewStops, mapLaidOut, mapReady]);
   const fastest = Math.min(...choices.map((choice) => choice.seconds));
   return (
     <SafeAreaView edges={["bottom"]} style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>
       <View style={styles.previewHeader}>
         <AppIcon name="deliveryZone" color={colors.accentStrong} size={22} />
-        <Text numberOfLines={2} accessibilityRole="header" style={[styles.destinationTitle, { color: colors.textPrimary }]}>{destination.name}</Text>
+        <Text numberOfLines={2} accessibilityRole="header" style={[styles.destinationTitle, { color: colors.textPrimary }]}>{previewStops.length} {previewStops.length === 1 ? "stop" : "stops"}</Text>
       </View>
       <MapView
         ref={map}
@@ -383,7 +385,14 @@ function RoutePreview({ choices, destination, starting, backLabel, onCancel, onS
             onPress={() => { if (!starting) setSelected(choice.index); }}
           />
         ))}
-        <Marker coordinate={{ latitude: destination.lat, longitude: destination.lng }} title={displayStopName(destination.name)} />
+        {previewStops.map((stop, index) => (
+          <Marker key={stop.id} coordinate={{ latitude: stop.latitude, longitude: stop.longitude }}
+            title={`${index + 1}. ${displayStopName(stop.name)}`} anchor={{ x: 0.5, y: 0.5 }}>
+            <View style={styles.previewStopMarker} collapsable={false}>
+              <Text style={styles.previewStopNumber}>{index + 1}</Text>
+            </View>
+          </Marker>
+        ))}
       </MapView>
       <View style={[styles.previewSheet, { backgroundColor: colors.background }]}>
         <View style={[styles.grabber, { backgroundColor: colors.border, alignSelf: "center", marginBottom: 4 }]} />
@@ -437,7 +446,7 @@ function RoutePreview({ choices, destination, starting, backLabel, onCancel, onS
               </Pressable>
               <View style={{ flex: 1, gap: 4 }}>
                 <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>Details</Text>
-                <Text numberOfLines={2} style={{ color: colors.textSecondary, fontSize: 14 }}>To {destination.name}</Text>
+                <Text numberOfLines={2} style={{ color: colors.textSecondary, fontSize: 14 }}>To {destination?.name}</Text>
               </View>
             </View>
             <FlatList
@@ -498,6 +507,8 @@ function NavigationAction({ icon, label, disabled, onPress }: {
 }
 
 const styles = StyleSheet.create({
+  previewStopMarker: { minWidth: 34, height: 34, paddingHorizontal: 6, borderRadius: 17, backgroundColor: "#FFD27A", borderWidth: 2, borderColor: "#171D20", alignItems: "center", justifyContent: "center" },
+  previewStopNumber: { color: "#171D20", fontSize: 17, fontWeight: "700" },
   previewPanel: { padding: 12, gap: 6 },
   previewHeader: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
   destinationTitle: { flex: 1, fontSize: 17, fontWeight: "600" },

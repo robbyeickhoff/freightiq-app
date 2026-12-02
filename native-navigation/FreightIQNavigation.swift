@@ -277,7 +277,47 @@ class FreightIQNavigation: Module {
   }
 }
 
-// Keep Mapbox's row selection, sizing and distance behavior; customize only row text.
+// Preserve Mapbox's step selection and data; render reusable cards over its row views.
+private final class NavigationStepCard: UIView {
+  let arrow = ManeuverView()
+  let distance = UILabel()
+  let road = UILabel()
+  let detail = UILabel()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    isUserInteractionEnabled = false
+    layer.cornerRadius = 24
+    layer.borderWidth = 1
+    let labels = UIStackView(arrangedSubviews: [distance, road, detail])
+    labels.axis = .vertical
+    labels.spacing = 3
+    let content = UIStackView(arrangedSubviews: [arrow, labels])
+    content.alignment = .center
+    content.spacing = 16
+    content.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(content)
+    NSLayoutConstraint.activate([
+      content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+      content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+      content.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+      content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+      arrow.widthAnchor.constraint(equalToConstant: 44),
+      arrow.heightAnchor.constraint(equalToConstant: 44)
+    ])
+    distance.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 24, weight: .bold))
+    road.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 19, weight: .semibold))
+    detail.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 14))
+    road.numberOfLines = 2
+    detail.numberOfLines = 1
+    distance.adjustsFontSizeToFitWidth = true
+    distance.minimumScaleFactor = 0.8
+    isAccessibilityElement = true
+  }
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+// Forward selection/scroll behavior to the SDK; only row appearance/height changes.
 private final class NavigationStepsDelegate: NSObject, UITableViewDelegate {
   weak var original: UITableViewDelegate?
   var format: ((UITableViewCell, IndexPath) -> Void)?
@@ -287,6 +327,9 @@ private final class NavigationStepsDelegate: NSObject, UITableViewDelegate {
   }
   override func forwardingTarget(for selector: Selector!) -> Any? {
     original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+  }
+  func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+    UIFontMetrics.default.scaledValue(for: 132)
   }
   func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
     original?.tableView?(tableView, willDisplay: cell, forRowAt: indexPath)
@@ -454,25 +497,46 @@ private final class DeliveryNavigationController: NavigationViewController {
     guard sections.indices.contains(index.section), sections[index.section].indices.contains(index.row),
           let row = cell.subviews.compactMap({ $0 as? StepInstructionsView }).first else { return }
     let step = sections[index.section][index.row]
-    guard step.maneuverType != .arrive,
-          let road = navigationRoadTitle(names: step.names ?? step.exitNames, codes: step.codes,
-                                         destinationCodes: step.destinationCodes) else { return }
-    // Reused/new cells can still have UILabel defaults before SDK appearance runs.
-    // Use the active navigation theme rather than capturing those transient defaults.
     let night = styleManager?.currentStyleType == .night
     let primaryColor = night ? UIColor.white : UIColor(white: 0.098, alpha: 1)
     let secondaryColor = night ? UIColor(white: 0.77, alpha: 1) : UIColor(white: 0.216, alpha: 1)
-    let primaryFont = UIFontMetrics.default.scaledFont(for: .systemFont(ofSize: 30, weight: .medium))
-    row.primaryLabel.numberOfLines = 2
-    row.primaryLabel.attributedText = NSAttributedString(string: abbreviatedRoadText(road), attributes: [
-      .font: primaryFont, .foregroundColor: primaryColor
-    ])
-    var details = (step.destinations ?? []).filter { navigationRoadKey($0) != navigationRoadKey(road) }
+    let road = step.maneuverType == .arrive ? nil : navigationRoadTitle(names: step.names ?? step.exitNames,
+      codes: step.codes, destinationCodes: step.destinationCodes)
+    let title = road.map(abbreviatedRoadText) ?? row.primaryLabel.attributedText?.string ?? step.instructions
+    var details = (step.destinations ?? []).filter { navigationRoadKey($0) != navigationRoadKey(road ?? title) }
     if let exits = step.exitCodes, !exits.isEmpty { details.insert("Exit " + exits.joined(separator: " / "), at: 0) }
-    row.secondaryLabel.attributedText = NSAttributedString(string: details.joined(separator: " · "), attributes: [
-      .font: UIFontMetrics.default.scaledFont(for: .systemFont(ofSize: 16)),
-      .foregroundColor: secondaryColor
-    ])
+    let card: NavigationStepCard
+    if let existing = cell.subviews.compactMap({ $0 as? NavigationStepCard }).first { card = existing }
+    else {
+      card = NavigationStepCard()
+      card.translatesAutoresizingMaskIntoConstraints = false
+      cell.addSubview(card)
+      NSLayoutConstraint.activate([
+        card.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+        card.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -2),
+        card.topAnchor.constraint(equalTo: cell.topAnchor, constant: 4),
+        card.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -6)
+      ])
+    }
+    // SDK updates its original view on reuse; copy those same maneuver/distance values.
+    row.isHidden = true
+    cell.backgroundColor = .clear
+    for separator in cell.subviews.compactMap({ $0 as? SeparatorView }) { separator.isHidden = true }
+    card.backgroundColor = night ? UIColor(white: 0.065, alpha: 0.97) : UIColor(white: 0.98, alpha: 0.97)
+    card.layer.borderColor = (night ? UIColor(white: 0.22, alpha: 1) : UIColor(white: 0.8, alpha: 1)).cgColor
+    card.arrow.visualInstruction = row.maneuverView.visualInstruction
+    card.arrow.drivingSide = row.maneuverView.drivingSide
+    card.arrow.primaryColor = primaryColor
+    card.arrow.secondaryColor = secondaryColor
+    card.distance.text = row.distanceLabel.attributedText?.string ?? row.distanceLabel.text
+    card.distance.textColor = primaryColor
+    card.road.text = title
+    card.road.textColor = primaryColor
+    card.detail.text = details.joined(separator: " · ")
+    card.detail.textColor = secondaryColor
+    card.detail.isHidden = details.isEmpty
+    row.accessibilityElementsHidden = true
+    card.accessibilityLabel = [card.distance.text, step.instructions, card.detail.text].compactMap { $0 }.joined(separator: ", ")
   }
 
   private func sizeExpandedDirections(_ banner: UIView) {
@@ -487,20 +551,36 @@ private final class DeliveryNavigationController: NavigationViewController {
       proxy.format = { [weak self] cell, index in self?.formatDirectionRow(cell, at: index) }
       stepsDelegate = proxy
       table.delegate = proxy
+      table.reloadData()
+    }
+    table.backgroundColor = .clear
+    table.separatorStyle = .none
+    table.decelerationRate = .normal
+    table.alwaysBounceVertical = true
+    table.contentInset = UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
+    banner.backgroundColor = .clear
+    steps.view.backgroundColor = .clear
+    for background in steps.view.subviews.compactMap({ $0 as? StepsBackgroundView }) { background.backgroundColor = .clear }
+    if let close = steps.view.subviews.compactMap({ $0 as? UIButton }).first {
+      close.setTitle("Collapse Steps", for: .normal)
+      close.accessibilityLabel = "Collapse navigation steps"
+      close.backgroundColor = styleManager?.currentStyleType == .night ? UIColor(white: 0.065, alpha: 0.97) : UIColor(white: 0.98, alpha: 0.97)
+      close.layer.cornerRadius = 22
+      close.clipsToBounds = true
     }
     for cell in table.visibleCells {
       if let index = table.indexPath(for: cell) { formatDirectionRow(cell, at: index) }
     }
-    let safeHeight = view.safeAreaLayoutGuide.layoutFrame.height
     let headerHeight = steps.view.convert(CGPoint.zero, to: banner).y
     let footerHeight = max(0, steps.view.bounds.height - table.bounds.height)
-    let desiredHeight = min(safeHeight / 2, headerHeight + table.contentSize.height + footerHeight)
+    let topY = top.view.convert(CGPoint.zero, to: view).y
+    let availableHeight = max(0, view.bounds.height - bottomOcclusion - topY - 12)
+    let desiredHeight = min(availableHeight, headerHeight + table.contentSize.height + footerHeight + 12)
     // Mapbox 3.34.1 expands the top banner by tying its bottom to the host's bottom.
     guard let fullHeight = view.constraints.first(where: {
       $0.firstItem as? UIView === top.view && $0.secondItem as? UIView === view &&
         $0.firstAttribute == .bottom && $0.secondAttribute == .bottom
     }) else { return }
-    let topY = top.view.convert(CGPoint.zero, to: view).y
     let offset = topY + desiredHeight - view.bounds.height
     if abs(fullHeight.constant - offset) > 1 { fullHeight.constant = offset }
   }
@@ -1094,9 +1174,13 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
       : String(format: "%.1f mi", meters / 1609.344)
     let seconds = leg.durationRemaining
     let eta = seconds.isFinite && seconds >= 0 ? Date().addingTimeInterval(seconds) : nil
+    let minutes = seconds.isFinite && seconds >= 0 ? max(1, Int(ceil(seconds / 60))) : nil
+    let remainingTime = minutes.map { $0 < 60 ? "\($0) min" : "\($0 / 60)h \($0 % 60)m" }
+    let remainingDistance = leg.distanceRemaining.isFinite && leg.distanceRemaining >= 0
+      ? String(format: "%.1f mi", leg.distanceRemaining / 1609.344) : nil
     liveActivity.update(.init(
       instruction: abbreviatedRoadText(primary.text ?? "Continue"),
-      arrow: arrow, distance: distance, eta: eta
+      arrow: arrow, distance: distance, eta: eta, remainingTime: remainingTime, remainingDistance: remainingDistance
     ))
   }
 

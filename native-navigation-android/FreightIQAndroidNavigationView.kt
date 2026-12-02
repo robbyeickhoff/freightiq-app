@@ -178,7 +178,24 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   private var displayedSteps: List<LegStep>? = null
   private val stepsScroll = ScrollView(context).apply {
     visibility = GONE
+    isSmoothScrollingEnabled = true
+    isVerticalScrollBarEnabled = true
+    clipToPadding = false
+    setPadding(0, dp(6), 0, dp(2))
     addView(stepRows)
+  }
+  private val stepsClose = TextView(context).apply {
+    text = "Collapse Steps"
+    contentDescription = "Collapse navigation steps"
+    textSize = 16f
+    setTypeface(typeface, Typeface.BOLD)
+    setTextColor(Color.WHITE)
+    gravity = Gravity.CENTER
+    minimumHeight = dp(48)
+    background = stepCardSurface()
+    isFocusable = true
+    visibility = GONE
+    setOnClickListener { showSteps(false) }
   }
   private val guidanceToggle = LinearLayout(context).apply {
     orientation = LinearLayout.VERTICAL
@@ -195,14 +212,17 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     })
     setOnClickListener { showSteps(stepsScroll.visibility != VISIBLE) }
   }
+  private var controlsInset = 180
   private val guidance = object : LinearLayout(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
       if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         return
       }
-      val halfScreen = MeasureSpec.getSize(heightMeasureSpec) / 2
-      super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(halfScreen, MeasureSpec.AT_MOST))
+      val availableHeight = if (stepsScroll.visibility == VISIBLE)
+        (MeasureSpec.getSize(heightMeasureSpec) - dp(controlsInset) - dp(24)).coerceAtLeast(dp(120))
+      else MeasureSpec.getSize(heightMeasureSpec) / 2
+      super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(availableHeight, MeasureSpec.AT_MOST))
       // Keep the header readable even when large system text takes more space.
       if (measuredHeight < guidanceToggle.measuredHeight) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
@@ -212,17 +232,23 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     orientation = LinearLayout.VERTICAL
     background = roundedSurface(18)
     addView(guidanceToggle)
-    addView(stepsScroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    addView(stepsScroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f))
+    addView(stepsClose, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
   }
 
   private fun showSteps(expanded: Boolean) {
     stepsScroll.visibility = if (expanded) VISIBLE else GONE
+    stepsClose.visibility = if (expanded) VISIBLE else GONE
+    guidance.background = if (expanded) null else roundedSurface(18)
+    guidanceToggle.background = if (expanded) stepCardSurface() else null
     androidx.core.view.ViewCompat.setStateDescription(guidanceToggle, if (expanded) "Directions expanded" else "Directions collapsed")
   }
 
   private val tools = LinearLayout(context)
 
   fun updateBottomInset(inset: Int) {
+    controlsInset = inset
+    guidance.requestLayout()
     val params = tools.layoutParams as FrameLayout.LayoutParams
     params.bottomMargin = dp(inset)
     tools.layoutParams = params
@@ -259,6 +285,12 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   private var routePoints: List<Point> = emptyList()
 
   private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+  private fun stepCardSurface() = GradientDrawable().apply {
+    cornerRadius = dp(24).toFloat()
+    setColor(Color.rgb(17, 21, 25))
+    setStroke(dp(1), Color.rgb(48, 54, 60))
+  }
 
   private fun roundedSurface(radius: Int) = GradientDrawable().apply {
     cornerRadius = dp(radius).toFloat()
@@ -529,19 +561,32 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
       upcoming.forEach { step ->
         stepRows.addView(LinearLayout(context).apply {
           gravity = Gravity.CENTER_VERTICAL
-          setPadding(dp(12), dp(8), dp(16), dp(8))
+          minimumHeight = dp(108)
+          background = stepCardSurface()
+          setPadding(dp(16), dp(16), dp(16), dp(16))
           addView(TextView(context).apply {
             gravity = Gravity.CENTER
+            textSize = 38f
             setTextColor(Color.WHITE)
-          }, LinearLayout.LayoutParams(dp(64), LayoutParams.WRAP_CONTENT))
-          addView(TextView(context).apply {
-            text = abbreviatedRoadText(stepLabel(step))
-            textSize = 20f
-            setTextColor(Color.WHITE)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+          }, LinearLayout.LayoutParams(dp(56), LayoutParams.WRAP_CONTENT))
+          addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+              textSize = 24f
+              setTypeface(typeface, Typeface.BOLD)
+              setTextColor(Color.WHITE)
+            })
+            addView(TextView(context).apply {
+              text = abbreviatedRoadText(stepLabel(step))
+              textSize = 19f
+              setTextColor(Color.rgb(215, 220, 225))
+              setPadding(0, dp(4), 0, 0)
+            })
           }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
           importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
           isFocusable = true
-        })
+        }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
       }
       stepsScroll.scrollTo(0, 0)
     }
@@ -550,9 +595,10 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
       val distance = formatDistance(if (index == 0) distanceToFirst else upcoming[index - 1].distance())
       val icon = maneuverIcon(step.maneuver())
       val indicator = row.getChildAt(0) as TextView
-      val label = android.text.SpannableString(listOf(icon, distance).filter(String::isNotBlank).joinToString("\n"))
-      if (icon.isNotEmpty()) label.setSpan(android.text.style.AbsoluteSizeSpan(28, true), 0, icon.length, 0)
-      if (indicator.text.toString() != label.toString()) indicator.text = label
+      if (indicator.text.toString() != icon) indicator.text = icon
+      val labels = row.getChildAt(1) as LinearLayout
+      val distanceLabel = labels.getChildAt(0) as TextView
+      if (distanceLabel.text.toString() != distance) distanceLabel.text = distance
       row.contentDescription = listOf(distance, step.maneuver()?.instruction())
         .filterNot { it.isNullOrBlank() }.joinToString(", ")
     }

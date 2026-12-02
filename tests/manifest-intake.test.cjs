@@ -295,3 +295,24 @@ test('photo uncertainty explains the confirmation action before any saved-stop s
  assert.match(message,/Tap Review Details, then Save and Find Location/);
  assert.doesNotMatch(message,/No matching|not found/i);
 });
+
+test('manifest replacement resets only the route, deduplicates new entries and rejects unsafe replacement',()=>{
+ const now=new Date('2026-12-01T12:00:00Z');
+ const input={id:'old',name:'Old stop',address:'1 Main St, Ouray, CO',lat:38,lng:-108,freightIqStop:true};
+ let route=r.appendManifestStops(r.emptyTodayRoute(now),[input],now).route;
+ route=r.setRouteStopCompleted(route,'old',true,now);
+ const original=JSON.stringify(route);
+ const fresh={...input,id:'new',name:'New stop',address:'2 Main St, Ouray, CO'};
+ const result=r.replaceManifestStops(route,[fresh,fresh],route.updatedAt,now);
+ assert.equal(result.added,1);assert.equal(result.duplicates,1);
+ assert.equal(result.route.stops.length,1);assert.equal(result.route.stops[0].id,'new');
+ assert.equal(result.route.stops[0].status,'upcoming');assert.equal(result.route.execution.status,'draft');
+ assert.equal(JSON.stringify(route),original);
+ assert.throws(()=>r.replaceManifestStops(route,[] ,route.updatedAt,now),/at least one/);
+ assert.throws(()=>r.replaceManifestStops(route,[fresh],'outdated',now),/route changed/);
+ assert.throws(()=>r.replaceManifestStops({...route,execution:{...route.execution,status:'active'}},[fresh],route.updatedAt,now),/End navigation/);
+ assert.throws(()=>r.replaceManifestStops(route,[{...fresh,lat:NaN}],route.updatedAt,now),/valid delivery location/);
+ const overflow=Array.from({length:51},(_,i)=>({...fresh,id:'new'+i,name:'Stop'+i,address:i+' Main St'}));
+ assert.throws(()=>r.replaceManifestStops(route,overflow,route.updatedAt,now),/50 stops/);
+ assert.equal(JSON.stringify(route),original);
+});

@@ -15,6 +15,7 @@ import { stopRouteDrivingAlerts } from "@/utils/operations-driving-alerts";
 import {
   addRouteStop,
   appendManifestStops,
+  replaceManifestStops,
   arriveAtRouteStop,
   startRouteExecution,
   navigateToRouteStop,
@@ -44,7 +45,7 @@ type TodayRouteContextValue = {
   navigateToStop: (stop: RouteStopInput) => Promise<void>;
   arrive: (stopId: string, source?: RouteArrivalSource) => Promise<void>;
   skipActiveStop: () => Promise<void>;
-  addManifest: (stops: RouteStopInput[], expectedUserId: string) => Promise<{ added: number; duplicates: number }>;
+  addManifest: (stops: RouteStopInput[], expectedUserId: string, replacement?: { expectedUpdatedAt: string }) => Promise<{ added: number; duplicates: number }>;
   addStop: (stop: RouteStopInput) => Promise<AddRouteStopResult["status"] | "signed_out" | "stale">;
   carryForward: () => Promise<void>;
   clearRoute: () => Promise<void>;
@@ -160,11 +161,13 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
     [enqueue, persist],
   );
 
-  const addManifest = useCallback(async (stops: RouteStopInput[], expectedUserId: string) => {
+  const addManifest = useCallback(async (stops: RouteStopInput[], expectedUserId: string, replacement?: { expectedUpdatedAt: string }) => {
     if (userIdRef.current !== expectedUserId) throw new Error("Route account changed. Please try again.");
     return enqueue(async () => {
       if (userIdRef.current !== expectedUserId) throw new Error("Route account changed. Please try again.");
-      const result = appendManifestStops(routeRef.current, stops);
+      const result = replacement
+        ? replaceManifestStops(routeRef.current, stops, replacement.expectedUpdatedAt)
+        : appendManifestStops(routeRef.current, stops);
       if (result.route !== routeRef.current) await persist(result.route);
       if (userIdRef.current !== expectedUserId) throw new Error("Route account changed. Please try again.");
       return { added: result.added, duplicates: result.duplicates };

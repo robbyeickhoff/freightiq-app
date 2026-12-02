@@ -50,3 +50,13 @@ and regular build 84 still opens its own navigation. Production candidates uncha
 Native Dev build and install pass; owner confirms the Island is gone and approves commit/push.
 Plugin regression checks cover variant capabilities, pre-JavaScript launch placement, idempotence
 and missing launch anchor. Existing activity lifecycle checks pass. No replacement production build.
+
+## December 1 — approved Lock Screen readability polish
+
+Improve only the Lock Screen card: prominent maneuver arrow and maneuver distance,
+clear road/instruction, then compact ETA, remaining time and mileage to the current
+stop from native leg progress. Keep customer names/addresses out. Hide metrics when
+stale or rerouting/unavailable. Preserve Dynamic Island layout, lifecycle, update cadence,
+return link and production-only behavior. Optional new state fields remain compatible
+with older activity payloads. Native widget compile and lifecycle checks precede physical
+production iPhone review with lock/unlock, podcast, reroute and stale states.

@@ -13,6 +13,170 @@ answer one question:
 
 ## Current Objective
 
+### December 2 — owner field-test candidates
+
+Owner confirmed the import and Start Route preview checks passed and approved commit,
+push and new owner-only iPhone and Android production builds. Offline guidance and Intel
+without a connection, live step-card scrolling, and iPhone Lock Screen review remain on
+the field-test checklist.
+
+### December 2 — connected-phone acceptance session
+
+Owner is back on the Mac with both phones connected/unlocked. Preparing updated Dev builds
+for yesterday's uncommitted scope. Android Dev build/install passed; iPhone native build is
+blocked at linking by missing React Native symbols. The installed iPhone Dev app can
+load the updated route screens from Metro. Updated native step cards still need an iPhone build.
+45 focused manifest/offline/Lock Screen-data checks and TypeScript pass. Physical acceptance
+is not yet claimed. Production91/58 preserved; no commit, push or store build/distribution.
+Live Activity presentation requires a later production-capable candidate because Dev deliberately
+disables activities. Keep the December1 checklist below as the acceptance queue.
+
+- [ ] **Today’s Route polish:** amber Sequence Stops and Done buttons with icons and shorter
+  helper text. Remaining stops show street and unit in compact rows. Repeated street lines
+  show the full address for clarity. The next stop opens by default. Expanded rows show the
+  full address, View Stop, Complete and Remove. The larger chevron stays at the right edge;
+  Remove sits with the expanded actions. The footer groups download details, update/retry
+  and removal under one offline control beside Manifest. Check layout and taps on both phones.
+
+- Owner confirmed the Preview Card flash is fixed on entry and return.
+- **Back to Stop styling:** owner confirmed the compact button.
+- [ ] **Offline Download layout:** readiness and update action first. Stop coverage on demand. Successful downloads show only Offline Ready in the route footer.
+
+- [ ] **Route stop preview:** View/Edit Intel and Driver Reports return through Back to Stop
+  and preserve Route List or Route Map. Tapping the selected marker preserves the route preview.
+  The header captures vertical drags before its tap control. Intel return refreshes the existing
+  preview without recentering or replaying its opening animation when the stop stayed in place.
+  Back to Stop uses the existing Map tab directly for unchanged stop coordinates to avoid
+  replacing the preview screen. Verify those paths and the existing Delivery Zone return
+  on both phones.
+
+### December 1 — running review checklist after morning builds
+
+- [ ] **Expanded navigation steps:** individual rounded maneuver cards with gaps, large arrows,
+  bold distance above road/instruction and a visible Collapse Steps control. Native scrolling;
+  expanded height fits above trip summary. iOS retains SDK table selection/data and reuses card
+  views; Android retains existing step data. No shield/badge/routing changes. Android Kotlin
+  compile passes; iOS card/delegate/controller-method typecheck against installed SDK and native
+  syntax parse pass. Three road/step mapping/stationary-course regressions pass. Review both
+  phones for scrolling, long roads/large text, current-step advancement, reroute and collapse.
+  Changed native-navigation/FreightIQNavigation.swift, native-navigation-android/
+  FreightIQAndroidNavigationView.kt, Active Route Execution spec and this list. Local/uncommitted,
+  not installed in91/58; full iOS app build and physical acceptance remain pending.
+
+- [ ] **Lock Screen navigation card:** larger arrow, prominent maneuver distance and road text;
+  compact ETA/time/mileage to current stop. Dynamic Island layout/lifecycle unchanged. Optional
+  state fields keep old payload compatibility. Widget typecheck against iPhone SDK, native syntax
+  parse, two lifecycle/plugin checks and compiled Swift summary/compatibility test pass. Physical
+  iPhone locked-screen/podcast/reroute/stale review remains pending. Local/uncommitted, not in91/58.
+- **Field issue to monitor:** Dynamic Island missing during background navigation once; force-close,
+  reopen/resume restored it. Cause unconfirmed. Owner will note preceding actions if it recurs.
+
+**Test 5 passed:** owner confirms offline stop creation and reconnect sync passed in field use.
+Test 4 (offline navigation/weak-signal route use) remains pending.
+
+- [ ] **Whole-route offline Intel:** Download/Update also saves permitted core Intel, Delivery Zone
+  coordinates and driver reports/notes for all remaining saved FreightIQ stops. One bounded guarded
+  read retains existing limits/privacy; account-scoped copies are read back before Ready. Failure
+  names stops and offers Retry Download; cancellation/account change stops follow-up work. Address-only
+  entries retain route details without shared Intel. Inspection shows saved times; Update Download
+  refreshes data. No database changes. TypeScript/scoped lint, seven orchestration checks, six coverage/message
+  checks and five existing snapshot storage/privacy regressions pass;
+  both-phone offline Intel/DZ/reports, restart, failure/retry and cancellation tests pending.
+  Local/uncommitted, not in91/58. Existing per-stop offline limits preserved (50 saved stops/account,
+  maximum500 reports per guarded batch); refusal cannot be labeled ready.
+- [ ] **Offline download inspection:** compact rounded Offline Ready button opens a summary
+  of installed road/map data and current stops inside/outside saved coverage. Separate View
+  Download when update is needed. Whole-route Intel amendment above supersedes the original
+  per-stop-only explanation.
+  TypeScript, scoped lint, six offline coverage/message tests and diff check pass.
+  Review on both phones; local/uncommitted, not in91/58.
+
+**December 1 cold-start acceptance:** owner completely killed and reopened the app; all route
+stops remained present and in the correct order. Test 6 passed. Test 4 (weak-signal/offline
+route use) remains pending; Test 5 subsequently passed.
+
+**December 1 field-test update:** owner reports navigation between stops and rerouting passed
+without problems; voice guidance works in the background. Offline route/weak-signal use,
+offline route use (test 4) remains pending; Test 5 subsequently passed. Saved sequence after
+app reopening subsequently passed as recorded above. Do not mark these remaining checks accepted.
+
+**Field acceptance — repeat import:** owner confirms backing out/reopening Review Manifest restores
+the draft after the transient error. Adding the same seven deliveries reports zero added/seven
+already in route clearly; no duplicates. Preserve current duplicate protection. Owner subsequently approved the append/replace/draft-footer follow-up below.
+
+
+Owner requests a running list throughout today's field testing. Append new fixes here as they are
+implemented; check boxes only after owner/device acceptance. Record investigation-only items as
+pending rather than implemented. These follow-up changes are local/uncommitted and NOT in the
+morning production candidates iOS91/Android58. Prior morning changes and release receipts remain
+below and in ReleaseHistory.md.
+
+- [ ] **View Route buttons:** Resume/Done, Edit Stops/Done Editing and Add Stop use matching
+  compact rounded secondary buttons. Refresh Estimates is centered and fits its label. Existing
+  actions unchanged; check appearance and taps on both phones. Local/uncommitted, not in91/58.
+- [ ] **Navigation preview:** header shows N stops instead of final business name. Numbered map
+  markers match the displayed request order; fit includes route and stop coordinates. Single-stop
+  previews use 1 stop. Sizing, totals and navigation unchanged. TypeScript/diff pass; lint has only the existing
+  unused abbreviateRoadText import warning.
+  confirm numbering, legibility and full framing on both phones. Local/uncommitted, not in91/58.
+- [ ] **Repeat-import flow (now approved):** Today’s Route shows compact Manifest draft · Review,
+  with attention counts kept inside import. Importing into a populated route offers Add to Current
+  Route / Replace Current Route / Cancel. Replacement warns about lost route stops/order/progress;
+  saved FreightIQ stops remain. Validate and save replacement once without clearing first; protect
+  active navigation, changed route/account, invalid inputs and overflow. Existing append duplicate
+  handling retained; clear draft/photos only after successful route save. Clear Route stays below
+  the list. Test both choices, cancellation, failure recovery and preserved progress on both phones.
+  Validation:37 focused manifest/service/summary checks plus18 route regressions, TypeScript,
+  scoped lint and diff pass. Physical acceptance pending; local/uncommitted, not in91/58.
+- [ ] **Reopen manifest failure:** access/draft request exceptions no longer pretend owner access
+  was denied. Separate connection/access-check and draft-loading messages with visible Try Again.
+  Genuine allowed=false stays gated; no authorization bypass or draft deletion. Exact field trigger
+  unconfirmed; test reconnect/reopen, retry success, account change and genuine denied access.
+- [ ] **Clear Route button:** stays at the bottom of the list, now with visible background and
+  red border/text. Existing confirmation and clearing behavior unchanged. Check appearance and
+  Cancel on both phones. Repeat-import changes were separately approved after owner completed the tests.
+- [ ] **Manifest matching progress:** header shows N stops read and a spinner with “Finding saved
+  stops and addresses…” while lookups run; pending cards say “Looking for a match…” instead of
+  Needs attention. Completed cards show their actual result. Final attention count appears after
+  lookups finish. Covers initial import, Recheck Stop List and individual Save/Find lookup; clears
+  pending UI on completion, cancellation/error and account change. Review progress on both phones,
+  successful and failed lookups, cancellation and final attention count. Matching rules unchanged.
+- [ ] **Sequencing Done button:** same compact visible background/border as Sequence Stops.
+  Owner confirms sequencing works well in field use; this follow-up only changes Done styling.
+  Verify Done remains obvious and returns to the normal route list with order retained.
+- [ ] **Sequence Stops button:** visible compact button background/border; helper explicitly says
+  “Use the Sequence Stops button to arrange the full route.” Review both phones, narrow layout and
+  larger text; verify quick moves, entering sequencing and Done remain unchanged.
+- [ ] **Possible saved-stop matching review:** collapsed card says “Needs attention · Possible saved
+  stop match” when eligible saved candidates exist. Expanded view shows “Possible Match” and saved
+  candidate cards before utility buttons; repetitive name/address explanation removed. Edit,
+  Exclude/Include, Source photo, Retry lookup, Merge, Separate and Recheck Stop List use visible
+  secondary buttons. Review Tanner Taylor/Bear Creek Lodge and Reid Rutherford Plumbing, multiple
+  candidates, cancellation and explicit business-name confirmation. Matching/data guards unchanged.
+
+Validation: both follow-up changes pass TypeScript, scoped lint and diff checks. Phone visual
+review pending. Keep this list updated through the day and use it for the next Mac review.
+
+
+### December 1 — follow-up manifest confirmation polish
+
+Owner requests shorter saved-stop confirmation flow: collapsed unresolved eligible saved candidates
+say Needs attention · Possible saved stop match. Expanded view shows Possible Match, then selectable
+candidate cards before all utility actions. Suppress redundant same-address/name paragraph when
+saved candidates are present; preserve photo-review direction, candidate town/ZIP notes and explicit
+business-name confirmation dialog. Edit/Exclude/Source photo/Retry/Merge/Separate/Recheck controls
+use existing secondary button styling. No lookup/selection/merge behavior changes. Local/uncommitted,
+not included in91/58; both-phone visual acceptance pending.
+
+
+### December 1 — follow-up Sequence Stops button polish
+
+Owner requests an obvious Sequence Stops button for new users. Use the existing compact secondary
+button treatment (visible border/background); helper now says “Tap or hold a stop number for quick
+changes. Use the Sequence Stops button to arrange the full route.” Done and reordering behavior
+unchanged. Local/uncommitted; not included in production91/58. Phone visual review pending.
+
+
 ### December 1 — owner-approved commit, push and production candidates
 
 Owner approves committing/pushing this batch and starting replacement owner-only production builds

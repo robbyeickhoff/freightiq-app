@@ -744,3 +744,30 @@ and release still require their separate applicable approvals.
 Before implementation, Codex must recheck repository state, governing documents, vendor
 requirements, Mapbox billing/account state, app permissions, and overlapping native/configuration
 work. Material changes require Product Owner approval.
+
+## December 1 — approved preview clarity amendment
+
+Replace the final-destination header with N stops (singular for one). Show numbered
+markers in supplied route order for every stop in the displayed navigation preview;
+fit route geometry and stop coordinates together. Preserve current preview sizing,
+route choice, totals, steps and navigation behavior. Use the actual request window
+(including single-stop restriction previews), not undisplayed remaining deliveries.
+Physical iPhone/Pixel appearance and marker acceptance remain pending.
+
+## December 1 — approved View Route button polish
+
+Use matching compact rounded secondary buttons for Resume/Done, Add Stop and
+Edit Stops/Done Editing. Refresh Estimates uses the same treatment, centered at
+content width rather than stretched. Retain existing actions, disabled states and
+minimum touch targets. Physical iPhone/Pixel review pending.
+
+## December 1 — approved expanded maneuver-card first pass
+
+Live navigation expanded steps use individual rounded cards with visible gaps, large
+maneuver arrows, bold distance above road/instruction, readable supporting text, native
+continuous vertical scrolling and an obvious collapse control. Fit above the existing
+trip summary. Preserve step/leg association, road identity, tap behavior, route progress,
+SDK arrows and all navigation logic. iOS retains SDK table/delegate selection; Android
+retains existing step list data. No new shields, exit-badge system or routing changes.
+Physical iPhone/Pixel scrolling, long roads, large text, progression, reroute and collapse
+acceptance required; native compilation and existing direction regressions first.

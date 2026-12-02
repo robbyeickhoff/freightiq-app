@@ -7,6 +7,8 @@ struct NavigationActivityAttributes: ActivityAttributes {
     var arrow: String
     var distance: String
     var eta: Date?
+    var remainingTime: String? = nil
+    var remainingDistance: String? = nil
   }
 
   let returnURL: URL

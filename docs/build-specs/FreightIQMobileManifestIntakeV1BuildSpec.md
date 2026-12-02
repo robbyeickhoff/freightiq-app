@@ -633,3 +633,32 @@ Owner acceptance confirms Artistic matching/automatic merge but identifies disap
 Show N shipments combined · 1 stop on each combined card, including collapsed state, and a brief
 accessible confirmation after successfully saving a merge. Preserve source shipment records and
 existing merge/split semantics. Physical visual acceptance pending.
+
+### December 1 — simplify possible saved-match presentation
+
+Owner requests explicit collapsed possible-saved-match status, a short Possible Match heading
+followed by candidate cards, then utility actions. Remove redundant same-address explanatory
+paragraph in this state. Use visible secondary buttons for review utilities. Keep photo-review
+instructions, locality warnings and the explicit saved-business/name-change confirmation. No
+matching or mutation changes. Physical review pending in next build.
+
+### December 1 — visible matching progress (owner approved)
+
+During initial import and Recheck Stop List, show N stops read plus spinner and Finding saved stops
+and addresses…; pending cards say Looking for a match… and do not announce Needs attention.
+Reveal final attention total when matching completes; resolved cards may show results as they finish.
+Track only eligible pending IDs, remove completed/failed IDs, and clear state on cancellation/error
+or account change. Apply to individual Save/Find lookup too. Preserve all matching/storage guards.
+Physical review pending.
+
+### December 1 — repeat import choices (owner approved after field test)
+
+Owner confirms same-seven reimport deduplicates correctly and approves follow-up flow. Today’s
+Route shows compact Manifest draft · Review instead of draft counts/not-added copy. Keep Clear
+Route at list bottom. Adding a reviewed import to a populated route offers Add to Current Route,
+Replace Current Route or Cancel; replacement requires explicit warning that stops/order/progress
+are replaced. Build and validate replacement before a single serialized account-scoped persistence
+operation; never clear first. Preserve append deduplication and draft until successful route save.
+Reject replacement during active navigation and if route changes after confirmation. No shared
+stop mutations or automatic sequencing. Verify append, replace, cancel, invalid/overflow inputs,
+write failure/account change and cleanup. Physical acceptance pending.

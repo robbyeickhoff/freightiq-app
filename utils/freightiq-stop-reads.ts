@@ -227,14 +227,14 @@ export async function readFreightIqStopReports(stopId: string) {
   return data;
 }
 
-export async function readFreightIqOfflineSnapshots(stopIds: string[]) {
+export async function readFreightIqOfflineSnapshots(stopIds: string[], signal?: AbortSignal) {
   const uniqueStopIds = [...new Set(stopIds)];
   if (uniqueStopIds.length < 1 || uniqueStopIds.length > MAX_ROUTE_STOPS) {
     throw new Error("Choose between 1 and 50 stops to save offline.");
   }
   const data = await readGuardedFreightIq<FreightIqOfflineSnapshotRow[]>("offline_snapshots", {
     p_stop_ids: uniqueStopIds,
-  });
+  }, signal);
   if (
     data.length !== uniqueStopIds.length ||
     data.some((row, index) => row.id !== uniqueStopIds[index] || row.stop?.id !== row.id)

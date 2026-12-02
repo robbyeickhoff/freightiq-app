@@ -439,3 +439,12 @@ export function appendManifestStops(route: TodayRoute, inputs: RouteStopInput[],
     stops: [...route.stops, ...added], execution: route.execution.status === "finished" ? draftExecution() : route.execution,
     updatedAt: now.toISOString() } : route, added: added.length, duplicates };
 }
+
+// Build a replacement completely before the context persists it. Never clear the
+// existing route first: invalid locations/overflow must leave all progress intact.
+export function replaceManifestStops(route: TodayRoute, inputs: RouteStopInput[], expectedUpdatedAt: string, now = new Date()) {
+  if (route.updatedAt !== expectedUpdatedAt) throw new Error("Your route changed. Review the import choice again.");
+  if (route.execution.status === "active") throw new Error("End navigation before replacing your route.");
+  if (!inputs.length) throw new Error("Select at least one stop before replacing your route.");
+  return appendManifestStops(emptyTodayRoute(now), inputs, now);
+}

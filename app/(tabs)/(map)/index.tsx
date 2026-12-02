@@ -635,7 +635,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const confirmedDeliveryZoneStopIdsRef = useRef<Set<string>>(new Set());
   const handledPreviewReturnKeyRef = useRef<string | null>(null);
   const handledCollectionStopKeyRef = useRef<string | null>(null);
-  const openCollectionStopRef = useRef<(stop: Pin) => void>(() => {});
+  const openCollectionStopRef = useRef<(stop: Pin, routeOrigin: "list" | "map" | null) => void>(() => {});
   const [selectedStop, setSelectedStop] = useState<Pin | null>(null);
   const selectedStopRef = useRef<Pin | null>(null);
   const [nearbyStopsOpen, setNearbyStopsOpen] = useState(false);
@@ -983,7 +983,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
         const stopToRefresh = selectedStopRef.current;
         if (active && stopToRefresh) {
-          await loadSelectedEntranceForStop(stopToRefresh);
+          await loadSelectedEntranceForStop(stopToRefresh, undefined, true);
+          if (active) void refreshPreviewAfterSyncRef.current(false).catch(() => {});
         }
       })();
 
@@ -1421,7 +1422,16 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     setFreightIqResults([]);
     setResults([]);
     setTempSearchPin(null);
-    jumpToStop(returnedPin, { skipNearbyChoice: true });
+    const origin = params.previewRouteOrigin;
+    const routeOrigin = origin === "list" || origin === "map" ? origin : null;
+    if (previewVisible && selectedStop?.id === returnedPin.id &&
+        selectedStop.lat === returnedPin.lat && selectedStop.lng === returnedPin.lng) {
+      setRoutePreviewReturnView(routeOrigin);
+      setSelectedStop(returnedPin);
+      void refreshPreviewAfterSyncRef.current().catch(() => {});
+    } else {
+      jumpToStop(returnedPin, { skipNearbyChoice: true, routeOrigin });
+    }
 
     router.setParams({
       focusStopAddress: undefined,
@@ -1430,6 +1440,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       focusStopLng: undefined,
       focusStopName: undefined,
       previewReturnAt: undefined,
+      previewRouteOrigin: undefined,
       returnToPreview: undefined,
     });
     // The one-time route contract is intentionally the trigger. Selection helpers and current map
@@ -1442,6 +1453,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     params.focusStopLng,
     params.focusStopName,
     params.previewReturnAt,
+    params.previewRouteOrigin,
     params.returnToPreview,
     pins,
     router,
@@ -1488,8 +1500,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     return loadCloudReportStatsForStops([stopId]);
   }
 
-  const refreshPreviewAfterSyncRef = useRef<() => Promise<void>>(async () => {});
-  refreshPreviewAfterSyncRef.current = async () => {
+  const refreshPreviewAfterSyncRef = useRef<(refreshEntrance?: boolean) => Promise<void>>(async () => {});
+  refreshPreviewAfterSyncRef.current = async (refreshEntrance = true) => {
     const stop = selectedStopRef.current;
     if (!stop || !appIsActive || !previewVisible) return;
     const requestId = ++selectedReportStatsRequestIdRef.current;
@@ -1497,7 +1509,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     if (requestId !== selectedReportStatsRequestIdRef.current || selectedStopRef.current?.id !== stop.id) return;
     if (loaded) {
       setSelectedReportStatsStatus("resolved");
-      await loadSelectedEntranceForStop(stop);
+      if (refreshEntrance) await loadSelectedEntranceForStop(stop, undefined, true);
     }
   };
   useEffect(() => {
@@ -1955,11 +1967,13 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     setSelectedEntranceStatus("idle");
   }
 
-  async function loadSelectedEntranceForStop(p: Pin, cachedRaw?: string | null) {
+  async function loadSelectedEntranceForStop(p: Pin, cachedRaw?: string | null, keepVisible = false) {
     const requestId = selectedEntranceRequestIdRef.current + 1;
     selectedEntranceRequestIdRef.current = requestId;
-    setSelectedEntrance(null);
-    setSelectedEntranceStatus("loading");
+    if (!keepVisible) {
+      setSelectedEntrance(null);
+      setSelectedEntranceStatus("loading");
+    }
 
     try {
       const raw = cachedRaw === undefined ? await AsyncStorage.getItem(stopKey(p.id)) : cachedRaw;
@@ -2125,8 +2139,15 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     } as never);
   }
 
-  async function selectStop(p: Pin, options?: { skipNearbyChoice?: boolean }) {
-    setRoutePreviewReturnView(null);
+  function selectMapMarker(pin: Pin) {
+    // The selected stop has its own marker layer. All marker layers must
+    // preserve the current route preview when that same pin is tapped.
+    if (routePreviewReturnView && selectedStopId === pin.id) return;
+    void selectStop(pin);
+  }
+
+  async function selectStop(p: Pin, options?: { skipNearbyChoice?: boolean; routeOrigin?: "list" | "map" | null }) {
+    setRoutePreviewReturnView(options?.routeOrigin ?? null);
     setDeliveryZoneInspectionSource(null);
     setShowSelectedEntrance(false);
     setSelectedStopId(p.id);
@@ -2261,7 +2282,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     }
   }
 
-  function jumpToStop(p: Pin, options?: { skipNearbyChoice?: boolean }) {
+  function jumpToStop(p: Pin, options?: { skipNearbyChoice?: boolean; routeOrigin?: "list" | "map" | null }) {
     const next: Region = {
       latitude: p.lat,
       longitude: p.lng,
@@ -2269,7 +2290,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       longitudeDelta: Math.max(region.longitudeDelta * 0.35, 0.01),
     };
     setRegion(next);
-    mapRef.current?.animateToRegion(next, 300);
+    mapRef.current?.animateToRegion(next, options?.routeOrigin ? 0 : 300);
     recomputeClusters(next);
     selectStop(p, options);
   }
@@ -2291,10 +2312,10 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     jumpToStop(p, { skipNearbyChoice: true });
   }
 
-  openCollectionStopRef.current = (stop) => {
+  openCollectionStopRef.current = (stop, routeOrigin) => {
     if (stop.id === "temp-search-result") setTempSearchPin(stop);
     setPins((previous) => mergePinsById(previous, [stop]));
-    jumpToStop(stop, { skipNearbyChoice: true });
+    jumpToStop(stop, { skipNearbyChoice: true, routeOrigin });
   };
 
   useEffect(() => {
@@ -2315,14 +2336,10 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       lat,
       lng,
     };
-    openCollectionStopRef.current(stop);
-    setRoutePreviewReturnView(
-      String(params.returnToRoute ?? "") === "1"
-        ? String(params.returnToRouteView ?? "") === "list"
-          ? "list"
-          : "map"
-        : null,
-    );
+    const routeOrigin = String(params.returnToRoute ?? "") === "1"
+      ? String(params.returnToRouteView ?? "") === "list" ? "list" : "map"
+      : null;
+    openCollectionStopRef.current(stop, routeOrigin);
   }, [
     params.collectionOpenAt,
     params.collectionStopAddress,
@@ -3311,7 +3328,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     if (!closest || closest.distance > 30) return false;
 
     lastMarkerPressAtRef.current = Date.now();
-    selectStop(closest.pin);
+    selectMapMarker(closest.pin);
     addToRecent({
       id: closest.pin.id,
       name: closest.pin.name,
@@ -3405,22 +3422,23 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     };
   }, [previewTranslateY]);
 
+  const previewDragStartY = useRef(0);
   const previewPanResponder = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_, gesture) =>
+      onMoveShouldSetPanResponderCapture: (_, gesture) =>
         Math.abs(gesture.dy) > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
 
+      onPanResponderGrant: () => {
+        previewTranslateY.stopAnimation();
+        previewDragStartY.current = previewTranslateYRef.current;
+      },
+
       onPanResponderMove: (_, gesture) => {
-        if (gesture.dy > 0 && !previewCollapsed) {
-          previewTranslateY.setValue(Math.min(gesture.dy, PREVIEW_COLLAPSED_Y));
-        } else if (gesture.dy < 0 && previewCollapsed) {
-          const next = PREVIEW_COLLAPSED_Y + gesture.dy;
-          previewTranslateY.setValue(Math.max(0, next));
-        }
+        previewTranslateY.setValue(Math.max(0, Math.min(PREVIEW_COLLAPSED_Y, previewDragStartY.current + gesture.dy)));
       },
 
       onPanResponderRelease: (_, gesture) => {
-        const currentY = previewTranslateYRef.current;
+        const currentY = previewDragStartY.current + gesture.dy;
         const halfway = PREVIEW_COLLAPSED_Y / 2;
 
         if (gesture.vy > 0.35) {
@@ -3441,7 +3459,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       },
 
       onPanResponderTerminate: () => {
-        if (previewCollapsed) {
+        if (previewDragStartY.current >= PREVIEW_COLLAPSED_Y / 2) {
           collapsePreviewCard();
         } else {
           expandPreviewCard();
@@ -3520,7 +3538,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
               </AppButton>
 
               <AppButton
-                accessibilityLabel="Edit stop Intel"
+                accessibilityLabel="View or edit stop Intel"
                 onPress={() =>
                   router.push({
                     pathname: "/(tabs)/stop",
@@ -3532,6 +3550,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                       address: selectedStop?.address ?? "",
                       openedAt: String(Date.now()),
                       returnToPreview: "1",
+                      previewRouteOrigin: routePreviewReturnView ?? undefined,
                     },
                   })
                 }
@@ -3553,7 +3572,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                     />
                   </View>
                   <Text style={[styles.previewActionLabel, { color: colors.textPrimary }]}>
-                    Edit Intel
+                    View/Edit Intel
                   </Text>
                 </View>
               </AppButton>
@@ -3685,7 +3704,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                       onPress={(e) => {
                         lastMarkerPressAtRef.current = Date.now();
                         e.stopPropagation();
-                        selectStop(p);
+                        selectMapMarker(p);
                       }}
                     >
                       <StopMarkerVisual
@@ -3742,7 +3761,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                         lastMarkerPressAtRef.current = Date.now();
                         const p = pins.find((x) => x.id === stopId);
                         if (p) {
-                          selectStop(p);
+                          selectMapMarker(p);
                           addToRecent({
                             id: p.id,
                             name: p.name,
@@ -3786,7 +3805,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                 lastMarkerPressAtRef.current = Date.now();
                 e.stopPropagation();
                 if (deliveryZoneInspectionSource) return;
-                selectStop(selectedStop);
+                selectMapMarker(selectedStop);
               }}
             >
               <StopMarkerVisual
@@ -4225,10 +4244,13 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                 ? { maxHeight: iosAccessibilityPreviewScrollMaxHeight } : null,
             ]}
           >
-            <View style={styles.previewDragArea}>
-              <View {...previewPanResponder.panHandlers} style={styles.previewDragGrabZone}>
-                <View style={[styles.previewHandle, { backgroundColor: colors.border }]} />
-              </View>
+            <View {...previewPanResponder.panHandlers} style={styles.previewDragArea}>
+              <Pressable style={styles.previewDragGrabZone}
+                hitSlop={{ top: 8, bottom: 8 }} accessibilityRole="button"
+                accessibilityLabel={previewCollapsed ? "Expand stop preview" : "Collapse stop preview"}
+                onPress={previewCollapsed ? expandPreviewCard : collapsePreviewCard}>
+                <View style={[styles.previewHandle, { backgroundColor: colors.textSecondary }]} />
+              </Pressable>
 
               <View style={styles.previewHeader}>
                 <Text
@@ -4365,6 +4387,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
                 {selectedStop?.id !== "temp-search-result" &&
                 selectedReportStatsStatus === "resolved" &&
+                selectedEntranceStatus === "resolved" &&
                 selectedCoreIntelCount < 4 ? (
                   <AppButton
                     fullWidth
@@ -4382,6 +4405,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                           quickIntel: "1",
                           openedAt: String(Date.now()),
                           returnToPreview: "1",
+                          previewRouteOrigin: routePreviewReturnView ?? undefined,
                         },
                       });
                     }}
@@ -4417,6 +4441,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                               viewReports: "1",
                               openedAt: String(Date.now()),
                               returnToPreview: "1",
+                              previewRouteOrigin: routePreviewReturnView ?? undefined,
                             },
                           })
                         }

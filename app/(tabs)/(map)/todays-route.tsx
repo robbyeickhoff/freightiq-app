@@ -90,6 +90,13 @@ function compactAddress(address: string) {
   );
 }
 
+function routeStreet(address: string) {
+  const [street, second] = compactAddress(address).split(/[,\n]/).map((part) => part.trim());
+  return second && /^(?:apt\b|unit\b|suite\b|ste\b|#)/i.test(second)
+    ? `${street}, ${second}`
+    : street;
+}
+
 type CoreIntelReportRow = {
   back_in_required: boolean | null;
   delivery_type: string | null;
@@ -313,6 +320,16 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   );
   const nextStop = upcoming.find((stop) => stop.id === route.execution.activeStopId) ?? upcoming[0];
   const nextStopId = nextStop?.id ?? null;
+  const [stopDisclosure, setStopDisclosure] = useState<{ nextId: string | null; openId: string | null }>();
+  const openStopId = stopDisclosure?.nextId === nextStopId ? stopDisclosure.openId : nextStopId;
+  const repeatedStreets = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const stop of upcoming) {
+      const street = routeStreet(stop.address).toLowerCase();
+      counts.set(street, (counts.get(street) ?? 0) + 1);
+    }
+    return counts;
+  }, [upcoming]);
 
   useEffect(() => {
     setNextStopExpanded(false);
@@ -657,6 +674,11 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   }
 
   function renderUpcoming({ item, drag, getIndex, isActive }: RenderItemParams<TodayRouteStop>) {
+    const expanded = openStopId === item.id;
+    const street = routeStreet(item.address);
+    const address = expanded || (repeatedStreets.get(street.toLowerCase()) ?? 0) > 1
+      ? compactAddress(item.address) : street;
+    const unavailable = unavailableStopIds.has(item.id);
     const index = getIndex() ?? 0;
     const firstMovableIndex = route.execution.activeStopId ? 1 : 0;
     const canMoveEarlier = index > firstMovableIndex;
@@ -667,7 +689,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     return (
       <ScaleDecorator activeScale={1.02}>
         <AppCard
-          contentStyle={styles.stopCard}
+          contentStyle={expanded ? styles.stopCard : styles.collapsedStopCard}
           elevation={isActive ? "floating" : "none"}
           style={styles.stopCardOuter}
         >
@@ -702,38 +724,36 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                 </View>
               </Pressable>
               <Pressable
-                accessibilityHint="Opens the FreightIQ stop preview"
+                accessibilityState={{ expanded }}
                 accessibilityRole="button"
-                disabled={unavailableStopIds.has(item.id)}
-                onPress={() => openStop(item)}
-                style={styles.stopCopy}
+                onPress={() => setStopDisclosure({ nextId: nextStopId, openId: expanded ? null : item.id })}
+                style={styles.stopDisclosure}
               >
-                <Text style={[styles.stopName, { color: colors.textPrimary }]}>{displayStopName(item.name)}</Text>
-                {route.execution.activeStopId === item.id ? (
-                  <Text style={[styles.stopAddress, { color: colors.accentStrong }]}>
-                    {route.execution.arrival ? "Arrived" : "Active stop"}
+                <View style={styles.stopCopy}>
+                  <Text style={[styles.stopName, { color: colors.textPrimary }]}>{displayStopName(item.name)}</Text>
+                  {route.execution.activeStopId === item.id ? (
+                    <Text style={[styles.stopAddress, { color: colors.accentStrong }]}>
+                      {route.execution.arrival ? "Arrived" : "Active stop"}
+                    </Text>
+                  ) : null}
+                  <Text style={[styles.stopAddress, { color: colors.textSecondary }]}>
+                    {address}
                   </Text>
-                ) : null}
-                <Text style={[styles.stopAddress, { color: colors.textSecondary }]}>
-                  {compactAddress(item.address)}
-                </Text>
-                {unavailableStopIds.has(item.id) ? (
-                  <Text style={[styles.unavailableText, { color: colors.danger }]}>
-                    Stop unavailable — remove from route
-                  </Text>
-                ) : null}
+                  {unavailable ? (
+                    <Text style={[styles.unavailableText, { color: colors.danger }]}>
+                      Stop unavailable — remove from route
+                    </Text>
+                  ) : null}
+                </View>
+                <View style={{ transform: [{ rotate: expanded ? "-90deg" : "90deg" }] }}>
+                  <AppIcon name="chevronRight" size={28} color={colors.textPrimary} />
+                </View>
               </Pressable>
-              <AppButton
-                accessibilityLabel={`Remove ${item.name}`}
-                onPress={() => confirmRemove(item)}
-                size="icon"
-                variant="tertiary"
-              >
-                <AppIcon name="delete" color={colors.danger} size={22} />
-              </AppButton>
+
             </View>
 
-            <View style={[styles.actionRow, usesAccessibilityLayout && styles.actionStack]}>
+            {expanded ? <View style={[styles.actionRow, usesAccessibilityLayout && styles.actionStack]}>
+              {!unavailable ? <AppButton size="compact" variant="tertiary" onPress={() => openStop(item)}>View Stop</AppButton> : null}
               <AppButton
                 onPress={() => void completeStop(item.id, true).catch(showSaveError)}
                 size="compact"
@@ -747,7 +767,15 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                   </Text>
                 </View>
               </AppButton>
-            </View>
+              <AppButton
+                accessibilityLabel={`Remove ${item.name}`}
+                onPress={() => confirmRemove(item)}
+                size="icon"
+                variant="tertiary"
+              >
+                <AppIcon name="delete" color={colors.danger} size={20} />
+              </AppButton>
+            </View> : null}
           </View>
         </AppCard>
       </ScaleDecorator>
@@ -1164,18 +1192,29 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
           style={{ flex: 1 }}
           contentContainerStyle={styles.listContent}
           data={upcoming}
+          extraData={openStopId}
           keyExtractor={(item) => item.id}
           ListHeaderComponent={
             <View style={styles.listHeader}>
               {nextStop ? (
                 <>
                   <View style={styles.sequenceHeading}>
-                    <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>{sequencing ? "Sequence Stops" : "Stops Remaining"}</Text>
-                    {upcoming.length > 1 ? <AppButton size="compact" variant="tertiary" disabled={sequenceSaving} onPress={() => setSequencing((value) => !value)}>{sequencing ? "Done" : "Sequence Stops"}</AppButton> : null}
+                    <Text style={[styles.sectionTitle, styles.routeSectionTitle, { color: colors.textPrimary }]}>{sequencing ? "Sequence Stops" : "Stops Remaining"}</Text>
+                    {upcoming.length > 1 ? (
+                      <AppButton size="compact" variant="secondary" disabled={sequenceSaving}
+                        style={[styles.sequenceButton, { backgroundColor: sequenceSaving ? colors.surface : colors.accentMuted }]}
+                        accessibilityLabel={sequencing ? "Done" : "Sequence Stops"}
+                        onPress={() => setSequencing((value) => !value)}>
+                        <AppIcon name={sequencing ? "complete" : "route"} size={18} color={sequenceSaving ? colors.disabled : colors.accentStrong} />
+                        <Text style={[styles.sequenceButtonLabel, { color: sequenceSaving ? colors.disabled : colors.accentStrong }]}>
+                          {sequencing ? "Done" : "Sequence Stops"}
+                        </Text>
+                      </AppButton>
+                    ) : null}
                   </View>
                   {upcoming.length > (route.execution.activeStopId ? 2 : 1) ? (
                     <Text style={[styles.stopAddress, { color: colors.textSecondary }]}>
-                      {sequencing ? "Hold to drag, or tap a stop to choose its position." : "Tap or hold a stop number for quick changes. Use Sequence Stops to arrange the full route."}
+                      {sequencing ? "Hold to drag, or tap a stop to choose its position." : "Tap or hold a stop number for quick moves."}
                     </Text>
                   ) : null}
                 </>
@@ -1232,7 +1271,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                 </>
               ) : null}
               <AppButton
-                fullWidth
+                size="compact"
                 onPress={() =>
                   Alert.alert("Clear route?", "Remove every stop from Today's Route?", [
                     { text: "Cancel", style: "cancel" },
@@ -1244,7 +1283,8 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                   ])
                 }
                 textStyle={{ color: colors.danger }}
-                variant="tertiary"
+                style={{ alignSelf: "center", borderRadius: 22, borderColor: colors.danger }}
+                variant="secondary"
               >
                 Clear Route
               </AppButton>
@@ -1256,29 +1296,19 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
         />
       )}
 
-      {!sequencing ? <View style={[styles.routeUtilities, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      {!sequencing ? <View style={styles.routeUtilities}>
         {canImportManifest ? (
           <View style={styles.manifestToolbar}>
-            {hasPendingManifest ? (
-              <View style={styles.pendingManifestCopy}>
-                <Text style={[styles.manifestSummary, { color: colors.textPrimary }]}>
-                  {manifestDraft!.stopCount
-                    ? `${manifestDraft!.stopCount} manifest ${manifestDraft!.stopCount === 1 ? "stop" : "stops"}${manifestDraft!.needsAttention ? ` · ${manifestDraft!.needsAttention} ${manifestDraft!.needsAttention === 1 ? "needs" : "need"} attention` : ""}`
-                    : "Manifest ready to review"}
-                </Text>
-                <Text style={[styles.manifestSummary, { color: colors.textSecondary }]}>Not added to route yet</Text>
-              </View>
-            ) : null}
             <AppButton
-              accessibilityLabel={hasPendingManifest ? "Review Manifest" : "Import Manifest"}
+              accessibilityLabel={hasPendingManifest ? "Manifest draft · Review" : "Import Manifest"}
               onPress={() => router.push("/import-manifest")}
               size="compact"
               style={styles.manifestAction}
-              variant="tertiary"
+              variant="secondary"
             >
               <AppIcon name="manifest" color={colors.accentStrong} size={20} />
               <Text style={[styles.manifestActionLabel, { color: colors.textPrimary }]}>
-                {hasPendingManifest ? "Review Manifest" : "Import Manifest"}
+                {hasPendingManifest ? "Manifest draft · Review" : "Import Manifest"}
               </Text>
             </AppButton>
           </View>
@@ -1353,7 +1383,7 @@ export default function MapTodaysRouteScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  sequenceHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" },
+  sequenceHeading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: Spacing.sm },
   sequenceRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderRadius: 12, marginBottom: 6 },
   sequenceNumber: { ...Typography.supporting, fontWeight: "700", minWidth: 28, textAlign: "center" },
   sequenceName: { ...Typography.supporting, fontWeight: "600" },
@@ -1371,11 +1401,11 @@ const styles = StyleSheet.create({
   headerMapAction: {},
   headerMapActionContent: { alignItems: "center", flexDirection: "row", gap: Spacing.xxs },
   headerMapActionLabel: { ...Typography.buttonLabel },
-  routeUtilities: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", marginHorizontal: Spacing.md, marginVertical: Spacing.xs, borderWidth: 1, borderRadius: Radius.large, paddingHorizontal: Spacing.xxs },
-  manifestToolbar: { flex: 1, minWidth: 150, alignItems: "center", gap: Spacing.xxs },
+  routeUtilities: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", marginHorizontal: Spacing.md, marginVertical: Spacing.xs, gap: Spacing.sm },
+  manifestToolbar: { flex: 1, minWidth: 130, alignItems: "center", gap: Spacing.xxs },
   pendingManifestCopy: { alignItems: "center", gap: 2 },
   manifestSummary: { ...Typography.supporting, textAlign: "center" },
-  manifestAction: { gap: Spacing.xxs, flexShrink: 1, paddingHorizontal: Spacing.xs, paddingVertical: Spacing.xs },
+  manifestAction: { borderRadius: 22, gap: Spacing.xxs, flexShrink: 1, paddingHorizontal: Spacing.xs, paddingVertical: Spacing.xs },
   manifestActionLabel: { ...Typography.supporting, fontWeight: "600", flexShrink: 1 },
   backText: { fontSize: 38, fontWeight: "400", lineHeight: 40 },
   title: { ...Typography.sectionTitle, textAlign: "center" },
@@ -1514,7 +1544,12 @@ const styles = StyleSheet.create({
   allCompleteSheetCopy: { alignItems: "center", flexDirection: "row", gap: Spacing.sm },
   nextStopInfoPressed: { opacity: 0.65 },
   listContent: { padding: Spacing.md, paddingBottom: Spacing.xxl },
-  listHeader: { marginBottom: Spacing.sm },
+  listHeader: { marginBottom: Spacing.sm, gap: Spacing.sm },
+  routeSectionTitle: { marginTop: 0, flexShrink: 1 },
+  sequenceButton: { borderRadius: 22, paddingHorizontal: Spacing.sm },
+  sequenceButtonLabel: { ...Typography.supporting, fontWeight: "700", flexShrink: 1 },
+  collapsedStopCard: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm },
+  stopDisclosure: { flex: 1, flexDirection: "row", alignItems: "center", gap: Spacing.sm, minHeight: 44 },
   sectionTitle: { ...Typography.sectionTitle, marginTop: Spacing.sm },
   stopCardOuter: { marginBottom: Spacing.sm },
   stopCard: { gap: Spacing.md, padding: Spacing.md },
