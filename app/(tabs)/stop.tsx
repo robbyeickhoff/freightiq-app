@@ -75,6 +75,8 @@ import {
   readStructuredContact,
 } from "../../utils/contact-check-in";
 import { supabase } from "../../utils/supabase";
+import { hasOfflinePrivateNote, invalidateOfflinePrivateNote, unlockOfflinePrivateNote } from "@/utils/offline-private-notes";
+import { NavigationDeliveryZone, OfflineDeliveryZoneMap } from "@/components/navigation-delivery-zone";
 import { freightIqReadMessage } from "../../utils/freightiq-read-protocol";
 import {
   getOfflineStopSnapshot,
@@ -347,7 +349,7 @@ function fitDeliveryZonePreviewMap(
 export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMap, embeddedMapOpen = false, embeddedReturnLabel = "Back to Navigation" }: {
   embeddedStop?: { id: string; name: string; address: string; lat: number; lng: number };
   onEmbeddedClose?: () => void;
-  onEmbeddedMap?: (stopLatitude: number, stopLongitude: number, zoneLatitude: number, zoneLongitude: number) => void;
+  onEmbeddedMap?: (stopLatitude: number, stopLongitude: number, zoneLatitude: number, zoneLongitude: number, offline: boolean) => void;
   embeddedMapOpen?: boolean;
   embeddedReturnLabel?: string;
 } = {}) {
@@ -452,6 +454,8 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   const [reportsLoadError, setReportsLoadError] = useState(false);
   const [reportReadMessage, setReportReadMessage] = useState<string | null>(null);
   const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(null);
+  const [offlineZoneOpen, setOfflineZoneOpen] = useState(false);
+  const useOfflineZoneMap = Platform.OS === "android" && Boolean(offlineSavedAt);
   const reportLoadRequestRef = useRef(0);
   const entranceLoadRequestRef = useRef(0);
   const reportEditorInitializedRef = useRef(false);
@@ -486,6 +490,10 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   const [privateNoteOpen, setPrivateNoteOpen] = useState(false);
   const [privateNoteDraft, setPrivateNoteDraft] = useState("");
   const [privateNoteBusy, setPrivateNoteBusy] = useState(false);
+  const [privateNoteOffline, setPrivateNoteOffline] = useState(false);
+  const [privateNoteDownloaded, setPrivateNoteDownloaded] = useState(false);
+  const [privateNoteReadOnly, setPrivateNoteReadOnly] = useState(false);
+  const privateNoteRequest = useRef(0);
   const [pendingPrivateTransferFields, setPendingPrivateTransferFields] = useState<
     SensitiveSharedIntelField[]
   >([]);
@@ -835,17 +843,27 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   useEffect(() => {
     if (!isFocused || !stopId || !sessionUserId) {
       setPrivateNoteExists(false);
+      setPrivateNoteOffline(false);
+      setPrivateNoteDownloaded(false);
       return;
     }
 
     let active = true;
+    setPrivateNoteOffline(false);
+    setPrivateNoteDownloaded(false);
+    const downloaded = hasOfflinePrivateNote(sessionUserId, stopId).catch(() => false);
+    void downloaded.then((exists) => { if (active) setPrivateNoteDownloaded(exists); });
     void supabase
       .from("mfi_private_stop_notes")
       .select("id")
       .eq("stop_id", stopId)
       .maybeSingle()
-      .then(({ data }) => {
-        if (active) setPrivateNoteExists(Boolean(data?.id));
+      .then(async ({ data, status }) => {
+        const offline = status === 0 && await downloaded;
+        if (active) {
+          setPrivateNoteOffline(offline);
+          setPrivateNoteExists(offline || Boolean(data?.id));
+        }
       });
 
     return () => {
@@ -854,16 +872,18 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   }, [isFocused, sessionUserId, stopId]);
 
   useEffect(() => {
-    if (isFocused || !privateNoteOpen) return;
+    const invalidateRequest = () => { privateNoteRequest.current++; };
+    invalidateRequest();
     setPrivateNoteOpen(false);
     setPrivateNoteDraft("");
-  }, [isFocused, privateNoteOpen]);
+    setPendingPrivateTransferFields([]);
+    return invalidateRequest;
+  }, [isFocused, sessionUserId, stopId]);
 
   useEffect(() => {
-    if (!privateNoteOpen) return;
-
     const subscription = AppState.addEventListener("change", (nextState) => {
-      if (nextState === "active") return;
+      if (nextState === "active" || (!privateNoteOpen && nextState === "inactive")) return;
+      privateNoteRequest.current++;
       setPrivateNoteOpen(false);
       setPrivateNoteDraft("");
       Keyboard.dismiss();
@@ -894,6 +914,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   }
 
   function closePrivateNote() {
+    privateNoteRequest.current++;
     Keyboard.dismiss();
     setPrivateNoteOpen(false);
     setPrivateNoteDraft("");
@@ -901,10 +922,13 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   }
 
   async function openPrivateNote(transferMatches: SensitiveSharedIntelMatch[] = []) {
+    if (offlineSavedAt && (!privateNoteDownloaded || transferMatches.length)) return;
     const userId = await requireSignedIn();
     if (!userId || privateNoteBusy) return;
 
     setPrivateNoteBusy(true);
+    const request = ++privateNoteRequest.current;
+    const canReveal = () => request === privateNoteRequest.current && AppState.currentState === "active";
     try {
       if (!(await getAppLockEnabled(userId))) {
         Alert.alert(
@@ -930,19 +954,38 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         return;
       }
 
+      const openOffline = async () => {
+        if (transferMatches.length || !canReveal()) return false;
+        const note = await unlockOfflinePrivateNote(userId, stopId);
+        if (!note || !canReveal()) return false;
+        setPrivateNoteReadOnly(true);
+        setPrivateNoteDraft(note);
+        setPrivateNoteExists(true);
+        setPrivateNoteOpen(true);
+        return true;
+      };
+      if ((offlineSavedAt || privateNoteOffline) && !transferMatches.length) {
+        if (!(await openOffline()) && canReveal()) {
+          Alert.alert("Offline note unavailable", "Update your route download when you have a connection.");
+        }
+        return;
+      }
+
       const authentication = await authenticateForAppLock(capability.label, {
         promptMessage: `Open Locked Personal Intel with ${capability.label}`,
         promptSubtitle: title,
         promptDescription: "Confirm it’s you to view or edit this private note.",
       });
-      if (!authentication.success) return;
+      if (!authentication.success || !canReveal()) return;
 
-      const { data, error } = await supabase
+      const { data, error, status } = await supabase
         .from("mfi_private_stop_notes")
         .select("note")
         .eq("stop_id", stopId)
         .maybeSingle();
+      if (!canReveal()) return;
       if (error) {
+        if (status === 0 && await openOffline()) return;
         Alert.alert("Unable to open note", error.message);
         return;
       }
@@ -958,12 +1001,13 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         return;
       }
 
+      setPrivateNoteReadOnly(false);
       setPrivateNoteDraft(nextDraft);
       setPrivateNoteExists(Boolean(data));
       setPendingPrivateTransferFields(transferMatches.map(({ field }) => field));
       setPrivateNoteOpen(true);
     } catch {
-      Alert.alert("Unable to open note", "Please try again.");
+      if (canReveal()) Alert.alert("Unable to open note", "Please try again.");
     } finally {
       setPrivateNoteBusy(false);
     }
@@ -971,10 +1015,11 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
   async function savePrivateNote() {
     const trimmedNote = privateNoteDraft.trim();
-    if (!sessionUserId || !trimmedNote || trimmedNote.length > 2000 || privateNoteBusy) return;
+    if (!sessionUserId || !trimmedNote || trimmedNote.length > 2000 || privateNoteBusy || privateNoteReadOnly) return;
 
     setPrivateNoteBusy(true);
     try {
+      await invalidateOfflinePrivateNote(sessionUserId, stopId);
       const request = privateNoteExists
         ? supabase
             .from("mfi_private_stop_notes")
@@ -986,8 +1031,10 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         Alert.alert("Note not saved", error.message);
         return;
       }
+      await invalidateOfflinePrivateNote(sessionUserId, stopId);
 
       setPrivateNoteExists(true);
+      setPrivateNoteDownloaded(false);
       const movedSharedIntel = pendingPrivateTransferFields.length > 0;
       pendingPrivateTransferFields.forEach((field) => {
         if (field === "deliverFromDetails") setDeliverFromDetails("");
@@ -1021,9 +1068,10 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   }
 
   async function deletePrivateNote() {
-    if (!sessionUserId || privateNoteBusy) return;
+    if (!sessionUserId || privateNoteBusy || privateNoteReadOnly) return;
     setPrivateNoteBusy(true);
     try {
+      await invalidateOfflinePrivateNote(sessionUserId, stopId);
       const { error } = await supabase
         .from("mfi_private_stop_notes")
         .delete()
@@ -1032,8 +1080,10 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         Alert.alert("Note not deleted", error.message);
         return;
       }
+      await invalidateOfflinePrivateNote(sessionUserId, stopId);
 
       setPrivateNoteExists(false);
+      setPrivateNoteDownloaded(false);
       closePrivateNote();
       Alert.alert("Locked note deleted");
     } catch {
@@ -2267,6 +2317,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
               backInRequired={backInRequired}
               deliveryType={deliveryType}
               deliveryZoneSet={typeof entranceLat === "number" && typeof entranceLng === "number"}
+              editingDisabled={Boolean(offlineSavedAt)}
               onOpenQuickIntel={() => void openQuickIntelFromSummary()}
               truckFit={truckFit}
             />
@@ -2299,7 +2350,12 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                       { borderColor: colors.border, backgroundColor: colors.surface },
                     ]}
                   >
-                    {isFocused && !embeddedMapOpen ? (
+                    {isFocused && !embeddedMapOpen && !offlineZoneOpen ? useOfflineZoneMap ? (
+                      <OfflineDeliveryZoneMap
+                        stop={{ latitude: previewStopLat, longitude: previewStopLng }}
+                        zone={{ latitude: entranceLat, longitude: entranceLng }}
+                      />
+                    ) : (
                       <MapView
                         key={`delivery-zone-preview-${previewStopLat}-${previewStopLng}-${entranceLat}-${entranceLng}`}
                         ref={deliveryZonePreviewMapRef}
@@ -2357,7 +2413,8 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                     >
                       <AppButton
                         onPress={() =>
-                          onEmbeddedMap ? onEmbeddedMap(previewStopLat, previewStopLng, entranceLat, entranceLng) : router.navigate({
+                          onEmbeddedMap ? onEmbeddedMap(previewStopLat, previewStopLng, entranceLat, entranceLng, useOfflineZoneMap)
+                          : useOfflineZoneMap ? setOfflineZoneOpen(true) : router.navigate({
                             pathname: "/(tabs)/(map)",
                             params: {
                               focusStopId: stopId,
@@ -2436,6 +2493,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
               </View>
 
               <AppButton
+                disabled={Boolean(offlineSavedAt)}
                 fullWidth
                 maxFontSizeMultiplier={
                   usesAccessibilityLayout ? STOP_DISCLOSURE_MAX_FONT_MULTIPLIER : undefined
@@ -2482,6 +2540,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                     </Text>
                   </View>
                   <AppButton
+                    disabled={Boolean(offlineSavedAt)}
                     fullWidth
                     loading={loading}
                     maxFontSizeMultiplier={
@@ -2502,19 +2561,20 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                   Locked Personal Intel
                 </Text>
                 <Text style={[styles.v2SectionSubtitle, { color: colors.textSecondary }]}>
-                  {privateNoteExists
+                  {(offlineSavedAt ? privateNoteDownloaded : privateNoteExists)
                     ? "Locked note saved — content stays concealed"
                     : "Save a gate code or personal stop note"}
                 </Text>
               </View>
 
               <AppButton
+                disabled={Boolean(offlineSavedAt) && !privateNoteDownloaded}
                 fullWidth
                 loading={privateNoteBusy}
                 onPress={() => void openPrivateNote()}
                 variant="secondary"
               >
-                {privateNoteExists ? "Unlock Personal Intel" : "Create Locked Note"}
+                {(offlineSavedAt ? privateNoteDownloaded : privateNoteExists) ? "Unlock Personal Intel" : "Create Locked Note"}
               </AppButton>
               <Text style={[styles.privateIntelPrivacyCopy, { color: colors.textSecondary }]}>
                 Private from other drivers. Requires your FreightIQ account and device unlock.
@@ -2806,6 +2866,8 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
                         <View style={styles.voteRow}>
                           <Pressable
+                            disabled={Boolean(offlineSavedAt)}
+                            accessibilityRole="button"
                             style={[
                               styles.voteBtn,
                               stats.myVote === 1
@@ -2817,6 +2879,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                                     backgroundColor: colors.surface,
                                     borderColor: colors.border,
                                   },
+                              offlineSavedAt ? { opacity: 0.5 } : null,
                             ]}
                             onPress={() => handleVote(r.id, 1)}
                           >
@@ -2834,6 +2897,8 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                           </Pressable>
 
                           <Pressable
+                            disabled={Boolean(offlineSavedAt)}
+                            accessibilityRole="button"
                             style={[
                               styles.voteBtn,
                               stats.myVote === -1
@@ -2845,6 +2910,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                                     backgroundColor: colors.surface,
                                     borderColor: colors.border,
                                   },
+                              offlineSavedAt ? { opacity: 0.5 } : null,
                             ]}
                             onPress={() => handleVote(r.id, -1)}
                           >
@@ -2864,6 +2930,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
                         {r.user_id !== sessionUserId ? (
                           <Pressable
+                            disabled={Boolean(offlineSavedAt)}
                             accessibilityHint={`Opens reporting and blocking options for ${r.username ?? "this contributor"}`}
                             accessibilityRole="button"
                             onPress={() =>
@@ -2880,6 +2947,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                             style={({ pressed }) => [
                               styles.reportSafetyAction,
                               { borderColor: colors.border },
+                              offlineSavedAt ? { opacity: 0.5 } : null,
                               pressed ? styles.reportSafetyActionPressed : null,
                             ]}
                           >
@@ -2903,6 +2971,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                 <>
                   <View style={[styles.groupedDivider, { backgroundColor: colors.border }]} />
                   <Pressable
+                    disabled={Boolean(offlineSavedAt)}
                     accessibilityHint="Reports incorrect, unsafe, private, abusive, or unrelated stop content"
                     accessibilityRole="button"
                     onPress={() =>
@@ -2917,6 +2986,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                     }
                     style={({ pressed }) => [
                       styles.groupedDisclosureRow,
+                      offlineSavedAt ? { opacity: 0.5 } : null,
                       pressed ? styles.disclosureRowPressed : null,
                     ]}
                   >
@@ -2932,9 +3002,11 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                 <>
                   <View style={[styles.groupedDivider, { backgroundColor: colors.border }]} />
                   <Pressable
+                    disabled={Boolean(offlineSavedAt)}
                     accessibilityRole="button"
                     style={({ pressed }) => [
                       styles.groupedDisclosureRow,
+                      offlineSavedAt ? { opacity: 0.5 } : null,
                       pressed ? styles.disclosureRowPressed : null,
                     ]}
                     onPress={() => {
@@ -2979,7 +3051,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
             {myReportId ? (
               <AppButton
-                disabled={deletingReport}
+                disabled={deletingReport || Boolean(offlineSavedAt)}
                 maxFontSizeMultiplier={
                   usesAccessibilityLayout ? STOP_DISCLOSURE_MAX_FONT_MULTIPLIER : undefined
                 }
@@ -2992,6 +3064,23 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
               </AppButton>
             ) : null}
           </ScrollView>
+
+          {offlineZoneOpen && typeof entranceLat === "number" && typeof entranceLng === "number" ? (
+            <Modal visible onRequestClose={() => setOfflineZoneOpen(false)}>
+              <ModalSafeAreaScreen style={{ flex: 1, backgroundColor: colors.background }}>
+                <AppButton size="compact" variant="tertiary" style={{ alignSelf: "flex-start" }}
+                  onPress={() => setOfflineZoneOpen(false)}>Back to Intel</AppButton>
+                <NavigationDeliveryZone
+                  stop={{ latitude: previewStopLat, longitude: previewStopLng }}
+                  zone={{ latitude: entranceLat, longitude: entranceLng }}
+                  offline
+                  show3D={false}
+                  onClose={() => setOfflineZoneOpen(false)}
+                  onChange3D={() => {}}
+                />
+              </ModalSafeAreaScreen>
+            </Modal>
+          ) : null}
 
           <Modal
             visible={additionalIntelOpen}
@@ -3764,64 +3853,80 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                 behavior={Platform.OS === "ios" ? "padding" : "height"}
                 style={intelStyles.additionalIntelScreen}
               >
-                <ScrollView
-                  contentContainerStyle={styles.privateIntelEditorContent}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  <View style={styles.additionalIntelHeader}>
+                <View style={styles.privateIntelEditorHeader}>
+                  <View style={[styles.additionalIntelHeader, { flex: 1 }]}>
                     <Text style={intelStyles.additionalIntelTitle}>Locked Personal Intel</Text>
                     <Text style={intelStyles.additionalIntelStopName}>{displayStopName(title)}</Text>
                     <Text style={intelStyles.additionalIntelAddress}>
                       Private from other FreightIQ drivers
                     </Text>
                   </View>
-
+                  <AppButton
+                    accessibilityLabel="Close locked note"
+                    onPress={closePrivateNote}
+                    size="icon"
+                    style={{ borderRadius: 24 }}
+                    variant="secondary"
+                  >
+                    <AppIcon color={colors.textPrimary} name="close" size={22} />
+                  </AppButton>
+                </View>
+                <ScrollView
+                  contentContainerStyle={styles.privateIntelEditorContent}
+                  keyboardShouldPersistTaps="handled"
+                >
                   <View style={intelStyles.card}>
                     <Text style={intelStyles.sectionLabel}>Personal note</Text>
-                    <TextInput
-                      autoCapitalize="sentences"
-                      autoCorrect
-                      maxLength={2000}
-                      multiline
-                      keyboardAppearance={colorScheme === "dark" ? "dark" : "light"}
-                      placeholderTextColor={colors.textSecondary}
-                      selectionColor={colors.accent}
-                      onChangeText={setPrivateNoteDraft}
-                      placeholder="Gate code, where to check in, or another detail just for you"
-                      style={[intelStyles.input, styles.privateIntelInput]}
-                      textAlignVertical="top"
-                      value={privateNoteDraft}
-                    />
-                    <Text style={intelStyles.cardHelp}>{privateNoteDraft.length}/2000</Text>
-                    <Text style={intelStyles.cardHelp}>
-                      This note is stored privately for your account. It is not end-to-end encrypted
-                      and is never added to shared Driver Intel.
-                    </Text>
-
-                    <AppButton
-                      disabled={!privateNoteDraft.trim() || privateNoteBusy}
-                      fullWidth
-                      loading={privateNoteBusy}
-                      onPress={() => void savePrivateNote()}
-                    >
-                      Save Locked Note
-                    </AppButton>
-
-                    {privateNoteExists ? (
-                      <AppButton
-                        disabled={privateNoteBusy}
-                        fullWidth
-                        onPress={confirmDeletePrivateNote}
-                        variant="secondary"
-                      >
-                        Delete Locked Note
-                      </AppButton>
-                    ) : null}
-
-                    <AppButton fullWidth onPress={closePrivateNote} variant="secondary">
-                      Cancel
-                    </AppButton>
+                    {privateNoteReadOnly ? (
+                      <>
+                        <Text style={intelStyles.cardHelp}>{privateNoteDraft}</Text>
+                        <Text style={intelStyles.cardHelp}>Offline copy. Connect to edit this note.</Text>
+                      </>
+                    ) : (
+                      <>
+                        <TextInput
+                          autoCapitalize="sentences"
+                          autoCorrect
+                          maxLength={2000}
+                          multiline
+                          keyboardAppearance={colorScheme === "dark" ? "dark" : "light"}
+                          placeholderTextColor={colors.textSecondary}
+                          selectionColor={colors.accent}
+                          onChangeText={setPrivateNoteDraft}
+                          placeholder="Gate code, where to check in, or another detail just for you"
+                          style={[intelStyles.input, styles.privateIntelInput]}
+                          textAlignVertical="top"
+                          value={privateNoteDraft}
+                        />
+                        <Text style={intelStyles.cardHelp}>{privateNoteDraft.length}/2000</Text>
+                        <Text style={intelStyles.cardHelp}>
+                          This note is stored privately for your account. It is not end-to-end encrypted
+                          and is never added to shared Driver Intel.
+                        </Text>
+                        <AppButton
+                          disabled={!privateNoteDraft.trim() || privateNoteBusy}
+                          loading={privateNoteBusy}
+                          onPress={() => void savePrivateNote()}
+                          size="compact"
+                          style={styles.privateIntelAction}
+                        >
+                          Save Locked Note
+                        </AppButton>
+                      </>
+                    )}
                   </View>
+                  {privateNoteExists && !privateNoteReadOnly ? (
+                    <AppButton
+                      disabled={privateNoteBusy}
+                      onPress={confirmDeletePrivateNote}
+                      size="compact"
+                      style={[styles.privateIntelAction, { borderColor: colors.danger }]}
+                      textStyle={{ color: colors.danger }}
+                      variant="secondary"
+                    >
+                      Delete Locked Note
+                    </AppButton>
+                  ) : null}
                 </ScrollView>
               </KeyboardAvoidingView>
             </ModalSafeAreaScreen>
@@ -4564,6 +4669,18 @@ const styles = StyleSheet.create({
   privateIntelPrivacyCopy: {
     ...Typography.supporting,
     textAlign: "center",
+  },
+  privateIntelEditorHeader: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.lg,
+  },
+  privateIntelAction: {
+    alignSelf: "center",
+    borderRadius: 24,
+    paddingHorizontal: Spacing.lg,
   },
   privateIntelEditorContent: {
     gap: Spacing.md,

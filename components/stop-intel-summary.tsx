@@ -10,6 +10,7 @@ type StopIntelSummaryProps = {
   backInRequired: boolean | null;
   deliveryType: string;
   deliveryZoneSet: boolean;
+  editingDisabled?: boolean;
   onOpenQuickIntel: () => void;
   truckFit: string;
 };
@@ -18,6 +19,7 @@ export function StopIntelSummary({
   backInRequired,
   deliveryType,
   deliveryZoneSet,
+  editingDisabled,
   onOpenQuickIntel,
   truckFit,
 }: StopIntelSummaryProps) {
@@ -119,6 +121,7 @@ export function StopIntelSummary({
       </View>
 
       <AppButton
+        disabled={editingDisabled}
         fullWidth
         maxFontSizeMultiplier={usesAccessibilityLayout ? 1.8 : undefined}
         onPress={onOpenQuickIntel}

@@ -562,10 +562,25 @@ private final class DeliveryNavigationController: NavigationViewController {
     steps.view.backgroundColor = .clear
     for background in steps.view.subviews.compactMap({ $0 as? StepsBackgroundView }) { background.backgroundColor = .clear }
     if let close = steps.view.subviews.compactMap({ $0 as? UIButton }).first {
-      close.setTitle("Collapse Steps", for: .normal)
+      let edgeConstraints = steps.view.constraints.filter {
+        $0.firstItem as? UIView === close && $0.secondItem as? UIView === steps.view &&
+          ($0.firstAttribute == .leading || $0.firstAttribute == .trailing)
+      }
+      if edgeConstraints.count == 2 {
+        NSLayoutConstraint.deactivate(edgeConstraints)
+        NSLayoutConstraint.activate([
+          close.centerXAnchor.constraint(equalTo: steps.view.centerXAnchor),
+          close.widthAnchor.constraint(equalToConstant: 72),
+        ])
+      }
+      close.setTitle(nil, for: .normal)
+      let chevron = UIImage.SymbolConfiguration(pointSize: 30, weight: .heavy)
+      close.setImage(UIImage(systemName: "chevron.up", withConfiguration: chevron), for: .normal)
       close.accessibilityLabel = "Collapse navigation steps"
-      close.backgroundColor = styleManager?.currentStyleType == .night ? UIColor(white: 0.065, alpha: 0.97) : UIColor(white: 0.98, alpha: 0.97)
-      close.layer.cornerRadius = 22
+      let night = styleManager?.currentStyleType == .night
+      close.tintColor = night ? .white : .black
+      close.backgroundColor = night ? UIColor(white: 0.065, alpha: 0.97) : UIColor(white: 0.98, alpha: 0.97)
+      close.layer.cornerRadius = 27
       close.clipsToBounds = true
     }
     for cell in table.visibleCells {

@@ -36,6 +36,7 @@ class FreightIQAndroidRouteModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("FreightIQAndroidRouteModule")
     Constant("available") { true }
+    Constant("offlineDeliveryZoneAvailable") { true }
     Events("onOfflineDownloadProgress")
     AsyncFunction("offlineRouteCoverage") { promise: Promise ->
       FreightIQOfflineRoute.get(requireNotNull(appContext.reactContext)).coverage(promise)
@@ -47,6 +48,9 @@ class FreightIQAndroidRouteModule : Module() {
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("cancelOfflineRouteDownload") {
       FreightIQOfflineRoute.get(requireNotNull(appContext.reactContext)).cancel()
+    }.runOnQueue(Queues.MAIN)
+    AsyncFunction("downloadOfflineDeliveryZones") { zones: List<AndroidRoutePoint>, promise: Promise ->
+      FreightIQOfflineRoute.get(requireNotNull(appContext.reactContext)).downloadZones(zones.map { it.toPoint() }, promise)
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("removeOfflineRoute") { promise: Promise ->
       FreightIQOfflineRoute.get(requireNotNull(appContext.reactContext)).remove(promise)
@@ -68,6 +72,15 @@ class FreightIQAndroidRouteModule : Module() {
       Prop("request") { view: FreightIQAndroidNavigationView, request: AndroidGuidanceRequest ->
         view.setRequest(request)
       }
+    }
+    View(FreightIQOfflineDeliveryZoneView::class) {
+      Prop("dark") { view: FreightIQOfflineDeliveryZoneView, dark: Boolean ->
+        view.setDark(dark)
+      }
+      Prop("points") { view: FreightIQOfflineDeliveryZoneView, points: List<AndroidRoutePoint> ->
+        view.setPoints(points)
+      }
+      OnViewDestroys { view -> view.destroy() }
     }
   }
 }

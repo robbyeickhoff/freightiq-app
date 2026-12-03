@@ -17,6 +17,10 @@ import { useAppTheme } from "@/context/theme-context";
 import type { OfflineRouteBounds } from "@/utils/offline-route-coverage";
 import { containsOfflinePoint, offlineRouteCorridor, type OfflineCoverage } from "@/utils/offline-route-corridor";
 import { offlineDownloadMessage } from "@/utils/offline-download-message";
+import { clearOfflinePrivateNotes, replaceOfflinePrivateNotes } from "@/utils/offline-private-notes";
+import { getAppLockEnabled } from "@/utils/app-lock";
+import { abbreviateAddress } from "@/utils/address-display";
+import { normalizeManifestRegion } from "@/utils/manifest-identity";
 import { calculateRoutePlan } from "@/utils/route-plan";
 import type { TodayRouteStop } from "@/utils/todays-route";
 
@@ -24,6 +28,7 @@ type OfflineNavigation = {
   addListener(event: "onOfflineDownloadProgress", listener: (event: { fraction: number }) => void): { remove(): void };
   offlineRouteCoverage(): Promise<OfflineCoverage | null>;
   downloadOfflineRoute(bounds: OfflineRouteBounds, geometryJSON: string): Promise<void>;
+  downloadOfflineDeliveryZones?(zones: { latitude: number; longitude: number }[]): Promise<void>;
   cancelOfflineRouteDownload(): Promise<void>;
   removeOfflineRoute(): Promise<void>;
 };
@@ -31,6 +36,16 @@ type OfflineNavigation = {
 const navigation = (Platform.OS === "ios" || Platform.OS === "android")
   ? requireOptionalNativeModule<OfflineNavigation>(Platform.OS === "android" ? "FreightIQAndroidRouteModule" : "FreightIQNavigation")
   : null;
+
+export async function isOfflineRouteReady(userId: string, stops: TodayRouteStop[]) {
+  if (!navigation || !stops.length) return false;
+  const [coverage, snapshots] = await Promise.all([
+    navigation.offlineRouteCoverage(),
+    listOfflineStopSnapshots(userId),
+  ]);
+  return Boolean(coverage && stops.every((stop) => containsOfflinePoint(coverage, { latitude: stop.lat, longitude: stop.lng })) &&
+    routeIntelStops(stops).every((stop) => snapshots.some((snapshot) => snapshot.stopId === stop.id)));
+}
 
 export function OfflineRouteDownload({ stops, enabled }: { stops: TodayRouteStop[]; enabled: boolean }) {
   const { userId } = useTodayRoute();
@@ -50,8 +65,8 @@ function OfflineRouteControl({ native, stops, enabled }: {
   const [intel, setIntel] = useState<{ userId: string; saved: OfflineStopSnapshot[] } | null>(null);
   const snapshots = intel?.userId === userId ? intel.saved : [];
   const [savingIntel, setSavingIntel] = useState(false);
+  const [savingZones, setSavingZones] = useState(false);
   const [intelFailed, setIntelFailed] = useState(false);
-  const [showCoverage, setShowCoverage] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [coverage, setCoverage] = useState<OfflineCoverage | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -148,10 +163,50 @@ function OfflineRouteControl({ native, stops, enabled }: {
       });
       await check();
       setIntel({ userId: owner, saved: result.saved });
+      let zonesFailed = false;
+      if (native.downloadOfflineDeliveryZones) {
+        const targets = new Set(routeIntelStops(stops).map((stop) => stop.id));
+        const zones = result.saved.flatMap(({ stopId, stop }) =>
+          targets.has(stopId) && typeof stop.entrance_lat === "number" && typeof stop.entrance_lng === "number"
+            && Number.isFinite(stop.entrance_lat) && Number.isFinite(stop.entrance_lng)
+            ? [{ latitude: stop.entrance_lat, longitude: stop.entrance_lng }]
+            : [],
+        );
+        if (zones.length) {
+          setSavingZones(true);
+          try {
+            await native.downloadOfflineDeliveryZones(zones);
+          } catch {
+            await check();
+            zonesFailed = true;
+          } finally {
+            setSavingZones(false);
+          }
+        }
+      }
+      await check();
+      let privateNotesFailed = false;
+      try {
+        const ids = routeIntelStops(stops).map((stop) => stop.id);
+        await replaceOfflinePrivateNotes(owner, async () => {
+          if (!ids.length || !(await getAppLockEnabled(owner))) return [];
+          const { data, error } = await supabase.from("mfi_private_stop_notes")
+            .select("stop_id,note").eq("user_id", owner).in("stop_id", ids)
+            .abortSignal(controller.signal);
+          if (error) throw error;
+          return data ?? [];
+        }, check);
+      } catch {
+        await check();
+        privateNotesFailed = true;
+      }
+      await check();
       setIntelFailed(result.failed.length > 0);
-      setMessage(result.failed.length
-        ? `Roads and maps saved. Could not refresh Intel for: ${result.failed.join(", ")}. Open the download to retry.`
-        : "");
+      setMessage([
+        result.failed.length ? `Roads and maps saved. Could not refresh Intel for: ${result.failed.join(", ")}. Open the download to retry.` : "",
+        zonesFailed ? "Delivery Zone close-ups could not be saved. Update the download to try again." : "",
+        privateNotesFailed ? "Locked notes could not be saved offline. Update the download to try again." : "",
+      ].filter(Boolean).join(" "));
     } catch (error) {
       if (currentUser.current !== owner || operation.current !== controller) return;
       if (timedOut) setMessage("Route preparation timed out. Please try again.");
@@ -169,6 +224,7 @@ function OfflineRouteControl({ native, stops, enabled }: {
     setBusy(true);
     setMessage("");
     try {
+      await clearOfflinePrivateNotes();
       await native.removeOfflineRoute();
       setCoverage(null);
     } catch {
@@ -180,7 +236,7 @@ function OfflineRouteControl({ native, stops, enabled }: {
 
   if (!canDownload && !coverage && progress === null && !message) return null;
   const status = progress !== null
-    ? cancelling ? "Cancelling…" : savingIntel ? "Saving stop Intel…" : progress === 0 ? "Preparing…" : `Downloading · ${progress}%`
+    ? cancelling ? "Cancelling…" : savingZones ? "Saving Delivery Zone maps…" : savingIntel ? "Saving stop Intel…" : progress === 0 ? "Preparing…" : `Downloading · ${progress}%`
     : ready ? "Offline Ready" : !canDownload && coverage ? "Offline Route Saved"
     : coverage ? "Offline Download" : "Download Offline";
   return <View style={{ flex: 1, minWidth: 130, alignItems: "center", gap: 4 }}>
@@ -189,7 +245,7 @@ function OfflineRouteControl({ native, stops, enabled }: {
         style={{ paddingHorizontal: 8, borderRadius: 22, flexShrink: 1 }}
         accessibilityLabel={coverage && progress === null ? `View offline download. ${status}` : status}
         onPress={() => {
-          if (coverage) { setShowCoverage(false); setDetailsOpen(true); }
+          if (coverage) setDetailsOpen(true);
           else void download();
         }}>
         <AppIcon name={ready && progress === null ? "complete" : "download"} size={20}
@@ -216,27 +272,28 @@ function OfflineRouteControl({ native, stops, enabled }: {
             <Text accessibilityRole="header" style={{ color: ready ? colors.success : colors.accentStrong, fontSize: 18, fontWeight: "700" }}>
               {ready ? "Offline Ready" : !coverage ? "Download unavailable" : canDownload ? "Update needed" : "Download saved"}
             </Text>
-            <Text style={{ color: colors.textSecondary }}>Maps, directions and available stop Intel.</Text>
+            <Text style={{ color: colors.textSecondary }}>
+              {ready ? "Use maps, directions, and saved stop Intel without a signal." : "Maps, directions and available stop Intel."}
+            </Text>
           </View>
           <AppButton size="compact" variant="secondary" style={{ alignSelf: "center", borderRadius: 22 }} disabled={busy || progress !== null || !canDownload || !userId} onPress={() => { setDetailsOpen(false); void download(); }}>{intelFailed ? "Retry Download" : "Update Download"}</AppButton>
-          {coverage && stops.length ? (
-            <AppButton size="compact" variant="secondary" style={{ alignSelf: "center", borderRadius: 22 }}
-              accessibilityState={{ expanded: showCoverage }}
-              onPress={() => setShowCoverage((visible) => !visible)}>
-              {showCoverage ? "Hide Stop Coverage" : "View Stop Coverage"}
-            </AppButton>
-          ) : null}
-          {showCoverage && message ? <Text style={{ color: colors.textSecondary }}>{message}</Text> : null}
-          {showCoverage && (!coverage ? <Text style={{ color: colors.textSecondary }}>No verified offline download is available.</Text> : !stops.length ? <Text style={{ color: colors.textSecondary }}>Your download is saved. There are no current route stops to check.</Text> : stops.map((stop, index) => {
+          {message ? <Text style={{ color: colors.textSecondary }}>{message}</Text> : null}
+          {!coverage ? <Text style={{ color: colors.textSecondary }}>No verified offline download is available.</Text> : !stops.length ? <Text style={{ color: colors.textSecondary }}>Your download is saved. There are no current route stops to check.</Text> : stops.map((stop, index) => {
             const snapshot = snapshots.find((item) => item.stopId === stop.id);
-            const covered = containsOfflinePoint(coverage, { latitude: stop.lat, longitude: stop.lng });
+            const address = abbreviateAddress(stop.address.trim())
+              .replace(/,\s*United States(?: of America)?\.?$/i, "")
+              .replace(/,\s*([a-z ]+)\s+(\d{5})(?:-\d{4})?$/i, (match, region: string, zip: string) => {
+                const code = normalizeManifestRegion(region);
+                return /^[a-z]{2}$/.test(code) ? ", " + code.toUpperCase() + " " + zip : match;
+              });
             return <View key={stop.id} style={{ padding: 14, gap: 4, borderRadius: 16, backgroundColor: colors.surface }}>
               <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>{index + 1}. {stop.name}</Text>
-              <Text style={{ color: colors.textSecondary }}>{stop.address}</Text>
-              <Text style={{ color: colors.textSecondary }}>{stop.freightIqStop === false ? "Address-only stop · Route details saved" : snapshot ? `Intel and reports saved · ${new Date(snapshot.savedAt).toLocaleString()}` : "Stop Intel not downloaded"}</Text>
-              <Text style={{ color: covered ? colors.success : colors.accentStrong }}>{covered ? "Inside downloaded area" : "Outside downloaded area · Update needed"}</Text>
+              <Text style={{ color: colors.textSecondary }}>{address}</Text>
+              <Text style={{ color: colors.textSecondary }}>
+                {stop.freightIqStop === false ? "Address-only stop · Route details saved" : snapshot ? "Intel and reports saved" : "Stop Intel not downloaded"}
+              </Text>
             </View>;
-          }))}
+          })}
           {coverage ? <AppButton size="compact" variant="secondary" disabled={busy || progress !== null}
             style={{ alignSelf: "center", borderRadius: 22, borderColor: colors.danger }} textStyle={{ color: colors.danger }}
             onPress={() => Alert.alert("Remove offline download?", "This removes downloaded road and map data from this phone.", [

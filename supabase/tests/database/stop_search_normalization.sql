@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(25);
+select plan(31);
 
 insert into auth.users (id, email, created_at, updated_at)
 values ('71000000-0000-4000-8000-000000000001','normalized-search@example.test',now(),now());
@@ -26,6 +26,36 @@ values
   ('house-search-substring','Substring Search Fixture','17419 Sample Rd',39.09,-108.57,'71000000-0000-4000-8000-000000000001','Grand Junction','CO','US','visible'),
   ('house-search-hidden-number','Hidden Search Fixture','7410 Sample Rd',39.09,-108.57,'71000000-0000-4000-8000-000000000001','Grand Junction','CO','US','hidden'),
   ('house-search-near','Near Search Fixture','7418 Sample Rd',39.09,-108.57,'71000000-0000-4000-8000-000000000001','Grand Junction','CO','US','visible');
+
+insert into public.mfi_stops
+  (id,name,address,lat,lng,user_id,city,state_code,country_code,moderation_status)
+values
+  ('apostrophe-far','Tom''s Electric Motor and Pump Service','1128 N Townsend Ave',38.48,-107.87,'71000000-0000-4000-8000-000000000001','Montrose','CO','US','visible'),
+  ('apostrophe-near','Tomlinson Electric','18 Sample Rd',39.09,-108.57,'71000000-0000-4000-8000-000000000001','Grand Junction','CO','US','visible'),
+  ('apostrophe-fragment','Custom Service','19 Sample Rd',38.48,-107.87,'71000000-0000-4000-8000-000000000001','Montrose','CO','US','visible');
+
+select ok(
+  exists (select 1 from public.search_mfi_stops('Tom',39.09,-108.57,5000,10) where id='apostrophe-far'),
+  'three-letter name prefixes find the saved stop beyond the nearby radius'
+);
+select ok(
+  not exists (select 1 from public.search_mfi_stops('Tom',39.09,-108.57,5000,10) where id='apostrophe-fragment'),
+  'three-letter distant matching does not include mid-name fragments'
+);
+select ok(
+  not exists (select 1 from public.search_mfi_stops('To',39.09,-108.57,5000,10) where id='apostrophe-far'),
+  'two-letter business names stay local'
+);
+select is(
+  (select name from public.search_mfi_stops('Toms',39.09,-108.57,5000,10) where id='apostrophe-far'),
+  'Tom''s Electric Motor and Pump Service',
+  'omitting the apostrophe matches without changing the displayed business name'
+);
+select is(
+  (select id from public.search_mfi_stops('Tom’s',39.09,-108.57,5000,10) limit 1),
+  'apostrophe-far',
+  'a curly apostrophe matches a saved straight apostrophe'
+);
 
 select is(
   (select id from public.search_mfi_stops('st m',39.09,-108.57,50000,10) limit 1),
@@ -113,6 +143,15 @@ set local role authenticated;
 set local "request.jwt.claim.sub" = '71000000-0000-4000-8000-000000000001';
 set local "request.method" = 'POST';
 set local "request.headers" = '{}';
+
+select is(
+  public.read_freightiq_guarded_v1(
+    'search_stops',
+    '{"p_search_text":"Tom","p_center_lat":39.09,"p_center_lng":-108.57,"p_radius_meters":5000,"p_result_limit":10}'
+  )->'data'->0->>'id',
+  'apostrophe-near',
+  'the guarded search ranks nearby three-letter name prefixes first'
+);
 
 select is(
   public.read_freightiq_guarded_v1(

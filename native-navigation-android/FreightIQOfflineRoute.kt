@@ -23,9 +23,12 @@ import expo.modules.kotlin.Promise
 import org.json.JSONArray
 import java.io.File
 import java.util.UUID
+import kotlin.math.cos
 
 internal class FreightIQOfflineRoute private constructor(context: Context) {
   companion object {
+    const val MAP_MAX_ZOOM: Byte = 14
+    const val ZONE_MAX_ZOOM: Byte = 17
     private var instance: FreightIQOfflineRoute? = null
     fun get(context: Context): FreightIQOfflineRoute = instance ?: FreightIQOfflineRoute(context.applicationContext).also { instance = it }
   }
@@ -44,12 +47,16 @@ internal class FreightIQOfflineRoute private constructor(context: Context) {
   val navigation: MapboxNavigation get() = if (MapboxNavigationProvider.isCreated()) MapboxNavigationProvider.retrieve() else MapboxNavigationProvider.create(options)
   private var operation: Cancelable? = null
   private var pending: String? = null
+  private var pendingZones: String? = null
   private var cancelled = false
   private var removing = false
   init {
     MapboxMapsOptions.tileStore = store
     prefs.getString("pending", null)?.let { if (it != prefs.getString("ready", null)) store.removeTileRegion(it) }
     prefs.edit().remove("pending").apply()
+    prefs.getString("ready", null)?.let { id ->
+      if (!prefs.contains("closeupZones")) store.removeTileRegion(zoneRegion(id))
+    }
   }
   private fun bounds(): List<Double>? = try {
     prefs.getString("bounds", null)?.let { raw -> JSONArray(raw).let { a -> (0 until a.length()).map { a.getDouble(it) }.takeIf { it.size == 4 } } }
@@ -70,7 +77,7 @@ internal class FreightIQOfflineRoute private constructor(context: Context) {
     } }
   }
   fun download(bounds: List<Double>, geometryJSON: String, promise: Promise, progress: (Double) -> Unit) {
-    if (pending != null || removing) { promise.reject("BUSY", "Wait for the current offline action to finish.", null); return }
+    if (pending != null || pendingZones != null || removing) { promise.reject("BUSY", "Wait for the current offline action to finish.", null); return }
     if (bounds.size != 4 || bounds.any { !it.isFinite() } || bounds[0] !in -180.0..180.0 || bounds[2] !in -180.0..180.0 || bounds[1] !in -85.0..85.0 || bounds[3] !in -85.0..85.0 || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) {
       promise.reject("COVERAGE", "Could not prepare offline coverage for this route.", null); return
     }
@@ -85,7 +92,7 @@ internal class FreightIQOfflineRoute private constructor(context: Context) {
     pending = id; cancelled = false
     prefs.edit().putString("pending", id).apply()
     val maps = styles.map { style -> manager.createTilesetDescriptor(TilesetDescriptorOptions.Builder()
-      .styleURI(style).minZoom(6).maxZoom(14).stylePackOptions(StylePackLoadOptions.Builder().build()).build()) }
+      .styleURI(style).minZoom(6).maxZoom(MAP_MAX_ZOOM).stylePackOptions(StylePackLoadOptions.Builder().build()).build()) }
     val load = TileRegionLoadOptions.Builder().geometry(geometry)
       .descriptors(maps + navigation.tilesetDescriptorFactory.getLatest()).acceptExpired(false).build()
     operation = store.loadTileRegion(id, load, { state -> main.post {
@@ -110,20 +117,84 @@ internal class FreightIQOfflineRoute private constructor(context: Context) {
     val success = ready && !cancelled
     if (success) {
       val previous = prefs.getString("ready", null)
-      prefs.edit().putString("ready", id).putString("bounds", JSONArray(bounds).toString()).putString("geometryJSON", geometryJSON).remove("pending").apply()
-      previous?.let { store.removeTileRegion(it) }
+      prefs.edit().putString("ready", id).putString("bounds", JSONArray(bounds).toString()).putString("geometryJSON", geometryJSON)
+        .remove("pending").remove("closeupZones").apply()
+      previous?.let { store.removeTileRegion(it); store.removeTileRegion(zoneRegion(it)) }
     } else { store.removeTileRegion(id); prefs.edit().remove("pending").apply() }
     pending = null; operation = null
     if (success) promise.resolve(null) else promise.reject("DOWNLOAD", if (cancelled) "Offline download cancelled." else message, null)
   }
-  fun cancel() { if (pending != null) { cancelled = true; operation?.cancel() } }
+  private fun zoneRegion(routeId: String) = "$routeId-delivery-zones"
+
+  fun downloadZones(zones: List<Point>, promise: Promise) {
+    if (pending != null || pendingZones != null || removing) {
+      promise.reject("BUSY", "Wait for the current offline action to finish.", null)
+      return
+    }
+    val routeId = prefs.getString("ready", null)
+    if (routeId == null || zones.size > 50 || zones.any { it.latitude() !in -85.0..85.0 }) {
+      promise.reject("COVERAGE", "Could not prepare offline Delivery Zone maps.", null)
+      return
+    }
+    if (zones.isEmpty()) { promise.resolve(null); return }
+    val id = zoneRegion(routeId)
+    val areas = zones.distinct().map { point ->
+      val dLat = 0.002
+      val dLng = dLat / cos(Math.toRadians(point.latitude()))
+      val left = (point.longitude() - dLng).coerceAtLeast(-180.0)
+      val right = (point.longitude() + dLng).coerceAtMost(180.0)
+      val south = (point.latitude() - dLat).coerceAtLeast(-85.0)
+      val north = (point.latitude() + dLat).coerceAtMost(85.0)
+      listOf(listOf(Point.fromLngLat(left, south), Point.fromLngLat(right, south),
+        Point.fromLngLat(right, north), Point.fromLngLat(left, north), Point.fromLngLat(left, south)))
+    }
+    val descriptors = styles.map { style -> manager.createTilesetDescriptor(TilesetDescriptorOptions.Builder()
+      .styleURI(style).minZoom(MAP_MAX_ZOOM).maxZoom(ZONE_MAX_ZOOM).stylePackOptions(StylePackLoadOptions.Builder().build()).build()) }
+    val load = TileRegionLoadOptions.Builder().geometry(MultiPolygon.fromLngLats(areas))
+      .descriptors(descriptors).acceptExpired(false).build()
+    pendingZones = id
+    cancelled = false
+    operation = store.loadTileRegion(id, load, {}, { result -> main.post {
+      if (pendingZones != id) return@post
+      pendingZones = null
+      operation = null
+      val region = result.value
+      if (!cancelled && region != null && region.requiredResourceCount > 0 &&
+        region.completedResourceCount == region.requiredResourceCount) {
+        prefs.edit().putStringSet("closeupZones", zones.map { it.toJson() }.toSet()).apply()
+        promise.resolve(null)
+      } else {
+        store.removeTileRegion(id)
+        promise.reject("DOWNLOAD", "Could not save offline Delivery Zone close-ups.", null)
+      }
+    } })
+  }
+
+  fun checkCloseup(zone: Point, done: (Boolean) -> Unit) {
+    val routeId = prefs.getString("ready", null)
+    if (routeId == null || zone.toJson() !in prefs.getStringSet("closeupZones", emptySet()).orEmpty()) {
+      done(false)
+      return
+    }
+    store.getTileRegion(zoneRegion(routeId)) { result -> main.post {
+      val region = result.value
+      done(prefs.getString("ready", null) == routeId && region != null &&
+        region.requiredResourceCount > 0 && region.completedResourceCount == region.requiredResourceCount)
+    } }
+  }
+
+  fun cancel() { if (pending != null || pendingZones != null) { cancelled = true; operation?.cancel() } }
   fun remove(promise: Promise) {
-    if (pending != null || removing) { promise.reject("BUSY", "Wait for the current offline action to finish.", null); return }
+    if (pending != null || pendingZones != null || removing) { promise.reject("BUSY", "Wait for the current offline action to finish.", null); return }
     val id = prefs.getString("ready", null) ?: run { promise.resolve(null); return }
     removing = true
     store.removeTileRegion(id) { result -> main.post {
       removing = false
-      if (result.isValue) { prefs.edit().remove("ready").remove("bounds").remove("geometryJSON").apply(); promise.resolve(null) }
+      if (result.isValue) {
+        prefs.edit().remove("ready").remove("bounds").remove("geometryJSON").remove("closeupZones").apply()
+        store.removeTileRegion(zoneRegion(id))
+        promise.resolve(null)
+      }
       else promise.reject("REMOVE", "Could not remove the offline download.", null)
     } }
   }

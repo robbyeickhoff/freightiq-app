@@ -30,6 +30,21 @@ export function displayStopName(value: string): string {
   return /^\d+[a-z]?(?:-\d+)?\s/i.test(value) ? abbreviateAddress(value) : value;
 }
 
+export function displayRouteStreet(address: string): string {
+  // Older saved addresses can use a period before the town or omit the comma after a unit.
+  const [street, second, region] = address.split(/[,\n]/).map((part) => part.trim());
+  const stateAndZip = /^[a-z][a-z ]+\s+\d{5}(?:-\d{4})?$/i;
+  const unit = second?.match(/^(?:(?:apt|unit|suite|ste)\.?\s+|#\s*)[a-z0-9#/-]+/i);
+  if (unit) return street + ", " + (region && stateAndZip.test(region) ? unit[0] : second);
+  if (second && stateAndZip.test(second)) {
+    return street.replace(
+      /\b(Ave|Blvd|Cir|Ct|Dr|Hwy|Ln|Pkwy|Pl|Rd|St|Ter|Trl)\.\s+.+$/i,
+      "$1",
+    );
+  }
+  return street;
+}
+
 // Remove only the supplied name/reference pair, preserving maneuver wording.
 export function displayPreviewInstruction(instruction: string, roadName?: string, roadReference?: string): string {
   const name = roadName?.trim();

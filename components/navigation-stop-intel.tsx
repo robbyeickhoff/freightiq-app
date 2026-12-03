@@ -15,7 +15,7 @@ export function NavigationStopIntel({ stop, onClose, duringGuidance = false, ret
   const router = useRouter();
   const standalone3D = duringGuidance && Platform.OS === "ios";
   const { colors } = useAppTheme();
-  const [map, setMap] = useState<{ stop: LatLng; zone: LatLng } | null>(null);
+  const [map, setMap] = useState<{ stop: LatLng; zone: LatLng; offline: boolean } | null>(null);
   const [show3D, setShow3D] = useState(false);
   const change3D = (visible: boolean) => {
     if (visible && standalone3D && map) {
@@ -50,11 +50,12 @@ export function NavigationStopIntel({ stop, onClose, duringGuidance = false, ret
       </View> : null}
       {stop ? <View style={map ? styles.hidden : styles.screen} accessibilityElementsHidden={Boolean(map)} importantForAccessibility={map ? "no-hide-descendants" : "auto"}>
         <StopScreen key={stop.id} embeddedStop={stop} embeddedMapOpen={Boolean(map)} embeddedReturnLabel={returnLabel} onEmbeddedClose={onClose}
-          onEmbeddedMap={(stopLatitude, stopLongitude, zoneLatitude, zoneLongitude) => {
+          onEmbeddedMap={(stopLatitude, stopLongitude, zoneLatitude, zoneLongitude, offline) => {
             if (![stopLatitude, stopLongitude, zoneLatitude, zoneLongitude].every(Number.isFinite)) return;
             setMap({
               stop: { latitude: stopLatitude, longitude: stopLongitude },
               zone: { latitude: zoneLatitude, longitude: zoneLongitude },
+              offline,
             });
           }} />
       </View> : null}

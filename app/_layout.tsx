@@ -29,6 +29,7 @@ import {
   type AppLockBackgroundTimeout,
 } from "@/utils/app-lock";
 import { supabase } from "@/utils/supabase";
+import { clearOfflinePrivateNotes, clearOfflinePrivateNotesForOtherAccount } from "@/utils/offline-private-notes";
 import {
   installDevDrivingAlertCleanup,
   readDrivingAlerts,
@@ -157,6 +158,7 @@ function RootNavigator() {
         if (sessionResult.error) {
           if (isInvalidStoredSessionError(sessionResult.error)) {
             await clearInvalidStoredSession();
+            void clearOfflinePrivateNotesForOtherAccount(null).catch(() => {});
             await stopPriorDrivingAccount(null);
             if (mounted) {
               setInitialRouteName(onboardingValue === "true" ? "auth" : "onboarding");
@@ -168,12 +170,14 @@ function RootNavigator() {
         }
 
         if (!sessionResult.data.session) {
+          void clearOfflinePrivateNotesForOtherAccount(null).catch(() => {});
           await stopPriorDrivingAccount(null);
           setInitialRouteName(onboardingValue === "true" ? "auth" : "onboarding");
           return;
         }
 
         const storedUserId = sessionResult.data.session.user.id;
+        void clearOfflinePrivateNotesForOtherAccount(storedUserId).catch(() => {});
         const userResult = await supabase.auth.getUser();
         let signedInRoute: "(tabs)" | "setup-profile";
         let userId = storedUserId;
@@ -185,6 +189,7 @@ function RootNavigator() {
           await stopPriorDrivingAccount(null);
           if (isInvalidStoredSessionError(userResult.error)) {
             await clearInvalidStoredSession();
+            void clearOfflinePrivateNotesForOtherAccount(null).catch(() => {});
           }
           if (mounted) {
             setInitialRouteName(onboardingValue === "true" ? "auth" : "onboarding");
@@ -394,7 +399,11 @@ function RootNavigator() {
     if (!initialRouteName) return;
 
     const { data: authSubscription } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_IN" && session) {
+        void clearOfflinePrivateNotesForOtherAccount(session.user.id).catch(() => {});
+      }
       if (event === "SIGNED_OUT") {
+        void clearOfflinePrivateNotes().catch(() => {});
         offlineStartupUserIdRef.current = null;
         void stopPriorDrivingAccount(null);
         appLockUserIdRef.current = null;

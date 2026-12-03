@@ -360,7 +360,8 @@ export default function ImportManifest() {
   async function updateStop(nextStop: ManifestStop, find = false) {
     await run(find ? "Finding delivery…" : "Saving stop…", async (g, signal) => {
       let d = current.current!;
-      if (!d.stops.some(s => s.id === nextStop.id))
+      const previousStop = d.stops.find(s => s.id === nextStop.id);
+      if (!previousStop)
         throw new Error("This delivery changed. Reopen it from the stop list.");
       await commit(
         {
@@ -369,15 +370,21 @@ export default function ImportManifest() {
         },
         g,
       );
+      const inclusionChanged = Boolean(nextStop.excluded) !== Boolean(previousStop.excluded);
+      const justSelectedMatch = !find && !previousStop.resolution && Boolean(nextStop.resolution);
+      if (g === generation.current && (inclusionChanged || justSelectedMatch)) {
+        setExpandedStop(openId => openId === nextStop.id ? null : openId);
+      }
       if (find) {
         setPendingMatchIds(new Set([nextStop.id]));
-        const resolved = await resolveManifestStop(nextStop, signal);
+        const resolved = await resolveManifestStop(nextStop, signal, true);
         d = current.current!;
         await commit({ ...d, stops: d.stops.map((s) => (s.id === nextStop.id ? resolved : s)) }, g);
       }
     });
   }
   const selected = draft?.stops.filter((s) => !s.excluded) ?? [];
+  const reviewStops = [...selected, ...(draft?.stops.filter((s) => s.excluded) ?? [])];
   const findingMatches = pendingMatchIds.size > 0;
   const unresolved = selected.filter((s) => manifestNeedsReview(s) || !s.resolution);
   const pagesNeedAttention = draft?.photos.some(
@@ -659,7 +666,7 @@ export default function ImportManifest() {
                 <Text style={muted}>Check names, addresses and matches here. After import, add extra stops and sequence your route in Today’s Route.</Text>
               </>
             ) : null}
-            {draft.stops.map((s, index) => (
+            {reviewStops.map((s, index) => (
               <View
                 key={s.id}
                 style={[
@@ -815,8 +822,9 @@ export default function ImportManifest() {
                           onPress={() => {
                             void run("Separating…", async (g) => {
                               const d = current.current!;
-                              const stops = [...d.stops];
-                              stops.splice(index, 1, ...splitManifestStop(s));
+                              const stops = d.stops.flatMap(stop =>
+                                stop.id === s.id ? splitManifestStop(stop) : [stop],
+                              );
                               await commit({ ...d, stops }, g);
                             });
                           }}

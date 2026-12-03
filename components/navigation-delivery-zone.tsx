@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Platform, StyleSheet, Text, View } from "react-native";
+import { requireNativeView, requireOptionalNativeModule } from "expo";
+import { Platform, StyleSheet, Text, View, type ViewProps } from "react-native";
 import MapView, { Marker, type LatLng } from "react-native-maps";
 import { YardView3D } from "@/app/yard-view-3d";
 import { supportsYardView3D } from "@/utils/yard-view-availability";
@@ -9,16 +10,32 @@ import { AppCard } from "@/components/ui/app-card";
 import { AppIcon } from "@/components/ui/app-icon";
 import { useAppTheme } from "@/context/theme-context";
 
-export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D }: {
+const AndroidOfflineMap = Platform.OS === "android" &&
+  requireOptionalNativeModule<{ offlineDeliveryZoneAvailable?: boolean }>("FreightIQAndroidRouteModule")?.offlineDeliveryZoneAvailable
+  ? requireNativeView<ViewProps & { points: LatLng[]; dark: boolean }>("FreightIQAndroidRouteModule", "FreightIQOfflineDeliveryZoneView")
+  : null;
+
+export function OfflineDeliveryZoneMap({ stop, zone }: { stop: LatLng; zone: LatLng }) {
+  const { colors, colorScheme } = useAppTheme();
+  return AndroidOfflineMap
+    ? <AndroidOfflineMap style={StyleSheet.absoluteFill} points={[stop, zone]} dark={colorScheme === "dark"} />
+    : <View style={[styles.unavailable, { backgroundColor: colors.surface }]}>
+        <Text style={{ color: colors.textSecondary }}>Offline street map unavailable.</Text>
+      </View>;
+}
+
+export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D, offline = false }: {
   stop: LatLng;
   zone: LatLng;
   onClose: () => void;
   show3D: boolean;
   onChange3D: (show: boolean) => void;
+  offline?: boolean;
 }) {
   const { colors, colorScheme } = useAppTheme();
   const [mapType, setMapType] = useState<"standard" | "hybrid">("hybrid");
-  const supports3D = supportsYardView3D();
+  const useOfflineMap = Platform.OS === "android" && offline;
+  const supports3D = !useOfflineMap && supportsYardView3D();
 
   if (show3D && supports3D) {
     return <YardView3D embedded={{
@@ -32,7 +49,7 @@ export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D
   }
 
   return <View style={styles.screen}>
-    <MapView
+    {useOfflineMap ? <OfflineDeliveryZoneMap stop={stop} zone={zone} /> : <MapView
       style={StyleSheet.absoluteFill}
       mapType={mapType}
       userInterfaceStyle={colorScheme}
@@ -49,8 +66,8 @@ export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D
       <Marker coordinate={zone} title="Delivery Zone" anchor={STOP_MARKER_ANCHOR} tracksViewChanges={Platform.OS === "android"}>
         <DeliveryZoneMapMarker />
       </Marker>
-    </MapView>
-    <View style={styles.controls}>
+    </MapView>}
+    {!useOfflineMap ? <View style={styles.controls}>
       <AppCard clipContent elevation="floating">
         {supports3D ? <>
           <AppButton accessibilityLabel="View Delivery Zone in 3D" size="icon" variant="tertiary"
@@ -67,16 +84,18 @@ export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D
             color={mapType === "hybrid" ? colors.accent : colors.textPrimary} size={26} />
         </AppButton>
       </AppCard>
-    </View>
-    <View accessible accessibilityLabel="Map legend. Green pin: Stop. Blue truck pin: Delivery Zone." style={styles.legend}>
-      <View style={styles.legendItem}><StopMapMarker small /><Text style={styles.legendLabel}>Stop</Text></View>
-      <View style={styles.legendItem}><DeliveryZoneMapMarker small /><Text style={styles.legendLabel}>Delivery Zone</Text></View>
+    </View> : null}
+    <View accessible accessibilityLabel="Map legend. Green: Stop. Blue: Delivery Zone." style={styles.legend}>
+      <View style={styles.legendItem}>{useOfflineMap ? <View style={[styles.legendDot, { backgroundColor: "#168329" }]} /> : <StopMapMarker small />}<Text style={styles.legendLabel}>Stop</Text></View>
+      <View style={styles.legendItem}>{useOfflineMap ? <View style={[styles.legendDot, { backgroundColor: "#2563EB" }]} /> : <DeliveryZoneMapMarker small />}<Text style={styles.legendLabel}>Delivery Zone</Text></View>
     </View>
   </View>;
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  unavailable: { flex: 1, alignItems: "center", justifyContent: "center" },
+  legendDot: { width: 14, height: 14, borderRadius: 7 },
   controls: { position: "absolute", right: 12, bottom: 36 },
   control: { width: 54, height: 54, borderRadius: 0 },
   yardControl: { height: 62, flexDirection: "column", gap: 1 },

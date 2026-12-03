@@ -1,6 +1,6 @@
 import { useManifestAccess } from "@/utils/use-manifest-access";
 import { useManifestDraftSummary } from "@/utils/use-manifest-draft-summary";
-import { abbreviateAddress, displayStopName } from "@/utils/address-display";
+import { abbreviateAddress, displayRouteStreet, displayStopName } from "@/utils/address-display";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import type { BottomTabNavigationProp } from "expo-router/js-tabs";
 import { useNavigation, type ParamListBase } from "expo-router/react-navigation";
@@ -91,10 +91,7 @@ function compactAddress(address: string) {
 }
 
 function routeStreet(address: string) {
-  const [street, second] = compactAddress(address).split(/[,\n]/).map((part) => part.trim());
-  return second && /^(?:apt\b|unit\b|suite\b|ste\b|#)/i.test(second)
-    ? `${street}, ${second}`
-    : street;
+  return displayRouteStreet(compactAddress(address));
 }
 
 type CoreIntelReportRow = {
@@ -736,9 +733,24 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                       {route.execution.arrival ? "Arrived" : "Active stop"}
                     </Text>
                   ) : null}
-                  <Text style={[styles.stopAddress, { color: colors.textSecondary }]}>
-                    {address}
-                  </Text>
+                  <View style={styles.stopAddressRow}>
+                    <Text style={[styles.stopAddress, { color: colors.textSecondary, flexShrink: 1 }]}>
+                      {address}
+                    </Text>
+                    {!expanded && !unavailable && item.freightIqStop !== false ? (
+                      <Text
+                        accessibilityLabel="Saved FreightIQ stop"
+                        style={[styles.savedStopBadge, { color: colors.accentStrong, backgroundColor: colors.accentMuted }]}
+                      >
+                        FreightIQ stop
+                      </Text>
+                    ) : null}
+                  </View>
+                  {expanded && !unavailable ? (
+                    <Text style={[styles.stopAddress, { color: item.freightIqStop === false ? colors.textSecondary : colors.accentStrong }]}>
+                      {item.freightIqStop === false ? "Address-only stop" : "Saved FreightIQ stop"}
+                    </Text>
+                  ) : null}
                   {unavailable ? (
                     <Text style={[styles.unavailableText, { color: colors.danger }]}>
                       Stop unavailable — remove from route
@@ -1565,6 +1577,8 @@ const styles = StyleSheet.create({
   stopCopy: { flex: 1, gap: 2 },
   stopName: { ...Typography.buttonLabel },
   stopAddress: { ...Typography.supporting },
+  stopAddressRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8, rowGap: 3 },
+  savedStopBadge: { ...Typography.supporting, fontSize: 12, fontWeight: "600", paddingHorizontal: 7, paddingVertical: 2, borderRadius: 10 },
   unavailableText: { ...Typography.supporting, fontWeight: "700" },
   dragHandle: {
     alignItems: "center",

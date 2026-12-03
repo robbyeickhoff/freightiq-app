@@ -60,6 +60,12 @@
           "faceIDPermission": "Allow FreightIQ to use Face ID to unlock your signed-in app on this device."
         }
       ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "Allow FreightIQ to use Face ID to unlock private offline notes."
+        }
+      ],
       "./plugins/withNavigationAppQueries.js"
     ],
     "android": {

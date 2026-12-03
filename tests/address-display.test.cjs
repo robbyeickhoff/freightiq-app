@@ -1,6 +1,12 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),cp=require('node:child_process'),os=require('node:os'),path=require('node:path');
 const c={exports:{},RegExp};vm.runInNewContext(ts.transpileModule(fs.readFileSync('utils/address-display.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,c);
 const {abbreviateRoadText,abbreviateAddress,displayStopName,ROAD_TYPE_ABBREVIATIONS}=c.exports;
+test('collapsed route addresses omit towns after a street period or a unit', () => {
+  const { displayRouteStreet } = c.exports;
+  assert.equal(displayRouteStreet(abbreviateAddress('300 S Mahoney Drive, Unit 3C Telluride, Colorado 81435')), '300 S Mahoney Dr, Unit 3C');
+  assert.equal(displayRouteStreet('650 S Park Rd. Telluride, Co 81435'), '650 S Park Rd');
+  assert.equal(displayRouteStreet('100 St. James Rd, Unit 3C, Telluride, CO 81435'), '100 St. James Rd, Unit 3C');
+});
 const cases=[['West Pacific Avenue','W Pacific Ave'],['326 North Fir Street','326 N Fir St'],['South','South'],['East Main Road','E Main Rd'],['Main Road East','Main Rd E'],['Gunnison River Drive','Gunnison River Dr'],['461 Ponderosa Drive','461 Ponderosa Dr'],['125 3rd Avenue','125 3rd Ave'],['North River Road','N River Rd'],['County Road 17','County Rd 17'],['Highway 50 West','Hwy 50 W'],['Main Street / US 50','Main St / US 50'],['Turn right onto Main Street. Continue on Oak Drive.','Turn right onto Main St. Continue on Oak Dr.'],['120 Main Street North Apt 2','120 Main St N Apt 2'],['120 Main Street #4','120 Main St #4'],['Drive Street','Drive St'],['Avenue Road','Avenue Rd'],['US 50 / CO 141 West','US 50 / CO 141 W'],['Grand Junction','Grand Junction'],['Street Food Market','Street Food Market'],['Driveway','Driveway'],['5 Rue Émile Street','5 Rue Émile St'],['Main St','Main St']];
 test('road suffixes abbreviate consistently, including numbered roads and maneuver text',()=>{for(const [input,expected] of cases){assert.equal(abbreviateRoadText(input),expected,input);assert.equal(abbreviateRoadText(expected),expected)}});
 test('address display preserves locality and original data; business names stay original',()=>{

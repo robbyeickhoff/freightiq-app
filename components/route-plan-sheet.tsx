@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, Modal, Platform, Pressable, StyleSheet, Text,
 import DraggableFlatList from "react-native-draggable-flatlist";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { RouteMetrics } from "@/components/route-metrics";
+import { isOfflineRouteReady } from "@/components/offline-route-download";
 import { NavigationStopIntel } from "@/components/navigation-stop-intel";
 import type { TodayRouteStop } from "@/utils/todays-route";
 import HomeScreen from "@/app/(tabs)/(map)/index";
@@ -22,7 +23,7 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
   initialMode?: "route" | "search";
 }) {
   const inline = duringGuidance && Platform.OS === "ios";
-  const { route, reorderStops, removeStop } = useTodayRoute();
+  const { route, reorderStops, removeStop, userId } = useTodayRoute();
   const [mode, setMode] = useState(initialMode);
   const [editing, setEditing] = useState(false);
   const [addedId, setAddedId] = useState<string | null>(null);
@@ -32,6 +33,16 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
   useEffect(() => { if (visible) { setMode(initialMode); setEditing(false); setAddedId(null); } }, [visible, initialMode]);
   const { colors, colorScheme } = useAppTheme();
   const stops = useMemo(() => orderedNavigationStops(route), [route]);
+  const [offlineReadyFor, setOfflineReadyFor] = useState<{ userId: string; stops: TodayRouteStop[] } | null>(null);
+  useEffect(() => {
+    setOfflineReadyFor(null);
+    if (!visible || !duringGuidance || !userId || mode !== "route") return;
+    let active = true;
+    void isOfflineRouteReady(userId, stops).then((ready) => {
+      if (active && ready) setOfflineReadyFor({ userId, stops });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [duringGuidance, mode, stops, userId, visible]);
   const pinnedStop = editing ? stops.find((stop) => stop.id === route.execution.activeStopId) : undefined;
   const draggableStops = pinnedStop ? stops.filter((stop) => stop.id !== pinnedStop.id) : stops;
   const completed = route.stops.filter((stop) => stop.status === "completed");
@@ -61,7 +72,15 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       {intelStop ? <NavigationStopIntel stop={intelStop} duringGuidance={duringGuidance} returnLabel="Back to Route" onClose={() => setIntelStop(null)} /> : null}
       <View style={styles.header}>
-        <Text style={[styles.title, { color: colors.textPrimary, flexShrink: 1 }]}>{mode === "search" ? "Add Stop" : `${stops.length} Stops`}</Text>
+        <View style={{ flexShrink: 1, gap: 4 }}>
+          <Text style={[styles.title, { color: colors.textPrimary }]}>{mode === "search" ? "Add Stop" : `${stops.length} Stops`}</Text>
+          {mode === "route" && offlineReadyFor?.userId === userId && offlineReadyFor?.stops === stops ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
+              <AppIcon name="complete" size={16} color={colors.success} />
+              <Text style={{ color: colors.success, fontWeight: "600" }}>Offline Ready</Text>
+            </View>
+          ) : null}
+        </View>
         <AppButton size="compact" variant="secondary" style={styles.headerButton} textStyle={styles.buttonLabel} onPress={onClose}>{route.execution.status === "active" ? "Resume" : "Done"}</AppButton>
       </View>
       {mode === "search" ? <>

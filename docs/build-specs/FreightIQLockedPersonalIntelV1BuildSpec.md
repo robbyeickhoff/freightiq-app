@@ -47,8 +47,9 @@ attribution, moderation, Founding Driver, recognition, and analytics surface.
 - Creating or opening the note requires App Lock to be enabled and successful native Face ID,
   Touch ID, or strong Android biometric/device authentication.
 - Authentication is required each time the protected note surface is opened.
-- Note plaintext exists only in the protected screen's memory. It is cleared when the screen is
-  closed, loses focus, or FreightIQ becomes inactive/backgrounded.
+- Note plaintext is displayed only in the protected screen. It is cleared when the screen is
+  closed, loses focus, or FreightIQ becomes inactive/backgrounded. The offline extension below
+  permits brief in-memory processing to encrypt a download.
 - The driver can save, update, or delete the note from the protected surface.
 - If App Lock is unavailable or off, the card explains the requirement and links to App Lock
   settings. It does not fetch or display note plaintext.
@@ -114,7 +115,7 @@ attribution, moderation, Founding Driver, recognition, and analytics surface.
 
 ## Explicit Exclusions
 
-- Client-side encryption, device-held encryption keys, recovery keys, and zero-knowledge claims.
+- Client-side encryption of the server copy, recovery keys, and zero-knowledge claims.
 - Multiple notes, titles, categories, attachments, photos, sharing, collaboration, or history.
 - Private-note search, previews, exports, notifications, analytics, or administrative UI.
 - Production migration, live-data writes, candidate builds, tester distribution, or release.
@@ -123,4 +124,14 @@ attribution, moderation, Founding Driver, recognition, and analytics surface.
 
 Stop and return for approval if implementation would require weakening owner-only RLS, exposing
 note content outside the protected surface, storing plaintext locally, changing shared Intel data,
-adding client-side encryption/key recovery, or changing production state.
+adding key recovery, or changing production state.
+
+## December 2 approved offline extension
+
+- During an explicit route download with App Lock enabled, FreightIQ may briefly process the
+  current account's notes for saved route stops in memory to encrypt them. Only ciphertext
+  and its account/stop index are stored with app data. The separate device-bound key requires
+  native biometric authentication to unlock.
+- The offline copy opens read-only on the protected note screen. Saving or deleting the
+  original requires a connection. Refresh replaces the copy; sign-out, account change,
+  or download removal clears it. A successful offline note save is independent of shared Intel.

@@ -24,6 +24,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.widget.Button
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import com.mapbox.maps.EdgeInsets
 import android.view.Gravity
@@ -184,14 +186,24 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     setPadding(0, dp(6), 0, dp(2))
     addView(stepRows)
   }
-  private val stepsClose = TextView(context).apply {
-    text = "Collapse Steps"
+  private val stepsClose = ImageButton(context).apply {
     contentDescription = "Collapse navigation steps"
-    textSize = 16f
-    setTypeface(typeface, Typeface.BOLD)
-    setTextColor(Color.WHITE)
-    gravity = Gravity.CENTER
-    minimumHeight = dp(48)
+    scaleType = ImageView.ScaleType.CENTER
+    setPadding(0, 0, 0, 0)
+    val chevron = Bitmap.createBitmap(dp(36), dp(28), Bitmap.Config.ARGB_8888)
+    val path = Path().apply {
+      moveTo(dp(4).toFloat(), dp(18).toFloat())
+      lineTo(dp(18).toFloat(), dp(10).toFloat())
+      lineTo(dp(32).toFloat(), dp(18).toFloat())
+    }
+    Canvas(chevron).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.WHITE
+      style = Paint.Style.STROKE
+      strokeWidth = dp(5).toFloat()
+      strokeCap = Paint.Cap.ROUND
+      strokeJoin = Paint.Join.ROUND
+    })
+    setImageBitmap(chevron)
     background = stepCardSurface()
     isFocusable = true
     visibility = GONE
@@ -219,8 +231,9 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         return
       }
+      val roadLabelHeight = if (currentRoad.visibility == VISIBLE) currentRoad.height else 0
       val availableHeight = if (stepsScroll.visibility == VISIBLE)
-        (MeasureSpec.getSize(heightMeasureSpec) - dp(controlsInset) - dp(24)).coerceAtLeast(dp(120))
+        (MeasureSpec.getSize(heightMeasureSpec) - dp(controlsInset) - roadLabelHeight - dp(24)).coerceAtLeast(dp(120))
       else MeasureSpec.getSize(heightMeasureSpec) / 2
       super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(availableHeight, MeasureSpec.AT_MOST))
       // Keep the header readable even when large system text takes more space.
@@ -233,7 +246,10 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     background = roundedSurface(18)
     addView(guidanceToggle)
     addView(stepsScroll, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, 1f))
-    addView(stepsClose, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+    addView(stepsClose, LinearLayout.LayoutParams(dp(72), dp(48)).apply {
+      gravity = Gravity.CENTER_HORIZONTAL
+      topMargin = dp(4)
+    })
   }
 
   private fun showSteps(expanded: Boolean) {
@@ -645,6 +661,7 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
       if (currentRoad.text.toString() != roadLabel.orEmpty()) {
         currentRoad.text = roadLabel
         currentRoad.visibility = if (roadName == null) GONE else VISIBLE
+        if (stepsScroll.visibility == VISIBLE) guidance.requestLayout()
       }
       val location = locationMatcherResult.enhancedLocation
       locationProvider.changePosition(location, locationMatcherResult.keyPoints)
@@ -723,6 +740,11 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     ).apply {
       setMargins(dp(72), 0, dp(72), dp(128))
     })
+    currentRoad.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+      if (bottom - top != oldBottom - oldTop && stepsScroll.visibility == VISIBLE) {
+        guidance.requestLayout()
+      }
+    }
     map.location.setLocationProvider(locationProvider)
     map.location.updateSettings {
       enabled = true

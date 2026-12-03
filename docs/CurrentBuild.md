@@ -13,12 +13,58 @@ answer one question:
 
 ## Current Objective
 
+### December 3 — connected-phone checklist
+
+- [x] iPhone removed and re-downloaded the offline route successfully after one earlier app closure.
+- [x] Owner accepted Offline Ready opening directly to the download list and the no-signal copy.
+- [x] iPhone passed the airplane-mode View Route and Stop Intel checks.
+- [x] Owner accepted the Pixel offline Delivery Zone close-up after updating the download.
+  The first retest requested unavailable zoom-16 tiles. The follow-up caps zoom at the
+  downloaded level and uses the app's theme.
+
+Latest local fixes built, installed, and launched as FreightIQ Dev on the physical iPhone
+and Pixel. Both connected to Metro and loaded the current bundle. Begin with the printed
+Manifest Retry lookup and Exclude/Include checks. Physical acceptance is pending. Saved-stop
+search still requires the separate hosted database migration before testing against live data.
+
+- [x] Pixel Save and find location matched One Touch after the owner corrected the address.
+- [x] Pixel Exclude moved the stop to the bottom and Include restored its position.
+- [x] Pixel Include collapses the restored stop card.
+- [x] Pixel displayed the FreightIQ stop badge.
+- [x] Pixel collapsed addresses look right for Telluride Film Festival and Telluride Storage.
+- [x] Owner accepted the iPhone steps chevron.
+- [x] Owner accepted the Pixel steps chevron spacing above the current-road label.
+- [ ] Verify selecting a manifest match collapses the card after the selection is saved.
+
 ### December 2 — owner field-test candidates
 
 Owner confirmed the import and Start Route preview checks passed and approved commit,
 push and new owner-only iPhone and Android production builds. Offline guidance and Intel
 without a connection, live step-card scrolling, and iPhone Lock Screen review remain on
 the field-test checklist.
+
+December 2 field results and follow-up:
+
+- [x] Route Preview stop count and markers passed on the owner's field test.
+- [x] Expanded maneuver cards and scrolling passed on the owner's field test.
+- [x] The iPhone navigation Lock Screen card passed the owner's field test.
+- [x] Stop Preview opened from Today's Route and returned to it after Driver Reports and View/Edit Intel.
+- [ ] Verify Offline Download stop details show a short address and one saved-status line.
+- [ ] Verify locked notes open read-only in airplane mode on iPhone and Pixel, and are removed
+  from the device on sign-out or download removal.
+- [ ] Verify the locked note closes from the top-right X in both modes and Delete stays separate
+  from Save and requires confirmation.
+- [ ] Verify live View Route shows Offline Ready for downloaded routes and offline Stop Intel
+  disables connected actions while downloaded Intel, reports, and locked notes can still open.
+- [ ] Verify Today’s Route shows the FreightIQ stop badge on collapsed saved stops and the full stop type when expanded.
+- [ ] On the next build, verify the centered up-chevron collapses the steps on both phones.
+- [ ] On the next build, verify Retry lookup finds the saved stop after correcting an
+  imported address. The owner already reproduced the original mismatch with One Touch Home.
+- [ ] Verify Exclude collapses the manifest card and moves it below included stops. Reopen it
+  and tap Include to restore its position among included stops.
+- [x] Applied only migration 20261202163000. Live search found the saved business for Tom,
+  Toms, and both apostrophe forms outside the nearby radius, and ranked it first near Montrose.
+  All 604 saved stops remained, both name indexes were valid, and direct access stayed restricted.
 
 ### December 2 — connected-phone acceptance session
 
