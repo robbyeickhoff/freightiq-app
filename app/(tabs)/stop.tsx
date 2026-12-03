@@ -929,6 +929,23 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
     setPrivateNoteBusy(true);
     const request = ++privateNoteRequest.current;
     const canReveal = () => request === privateNoteRequest.current && AppState.currentState === "active";
+    async function waitForUnlockForeground() {
+      // iOS can finish biometric authentication before the app is active again.
+      if (request === privateNoteRequest.current && AppState.currentState === "inactive") {
+        await new Promise<void>((resolve) => {
+          const finish = () => {
+            clearTimeout(timeout);
+            subscription.remove();
+            resolve();
+          };
+          const subscription = AppState.addEventListener("change", (state) => {
+            if (state !== "inactive") finish();
+          });
+          const timeout = setTimeout(finish, 3000);
+        });
+      }
+      return canReveal();
+    }
     try {
       if (!(await getAppLockEnabled(userId))) {
         Alert.alert(
@@ -957,7 +974,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       const openOffline = async () => {
         if (transferMatches.length || !canReveal()) return false;
         const note = await unlockOfflinePrivateNote(userId, stopId);
-        if (!note || !canReveal()) return false;
+        if (!(await waitForUnlockForeground()) || !note || !canReveal()) return false;
         setPrivateNoteReadOnly(true);
         setPrivateNoteDraft(note);
         setPrivateNoteExists(true);
@@ -976,7 +993,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         promptSubtitle: title,
         promptDescription: "Confirm it’s you to view or edit this private note.",
       });
-      if (!authentication.success || !canReveal()) return;
+      if (!authentication.success || !(await waitForUnlockForeground()) || !canReveal()) return;
 
       const { data, error, status } = await supabase
         .from("mfi_private_stop_notes")
@@ -986,6 +1003,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       if (!canReveal()) return;
       if (error) {
         if (status === 0 && await openOffline()) return;
+        if (!canReveal()) return;
         Alert.alert("Unable to open note", error.message);
         return;
       }
