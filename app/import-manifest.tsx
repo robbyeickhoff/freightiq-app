@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ActionSheetIOS,
   ActivityIndicator,
   Alert,
   AppState,
   Image,
   Keyboard,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -39,6 +41,7 @@ import {
   manifestUnit,
   selectManifestMatch,
   manifestPossibleSavedMatch,
+  manifestSavedStopComparison,
   manifestNeedsReview,
   manifestReviewMessage,
   mergeSelectedManifestStops,
@@ -67,6 +70,25 @@ function manifestStreetSummary(street: string): string {
     ? summary.replace(/\s+[a-z]$/i, "") : summary);
 }
 
+function unprocessedManifestPages(draft: ManifestDraft) {
+  // Only add records not already reviewed, preserving manual merge/split decisions.
+  const existingRecords = new Set(
+    draft.stops.flatMap((s) => s.shipments.map((r) => `${r.sourcePhotoId}:${r.sourceRecordIndex}`)),
+  );
+  return draft.photos.flatMap((p) =>
+    p.result
+      ? [
+          {
+            ...p.result,
+            shipments: p.result.shipments.filter(
+              (r) => !existingRecords.has(`${r.sourcePhotoId}:${r.sourceRecordIndex}`),
+            ),
+          },
+        ]
+      : [],
+  );
+}
+
 export default function ImportManifest() {
   const { colors, colorScheme } = useAppTheme();
   const { userId, isReady, isStale, carryForward, startFresh, addManifest, route } = useTodayRoute();
@@ -79,7 +101,33 @@ export default function ImportManifest() {
   const [error, setError] = useState("");
   const [openRetry, setOpenRetry] = useState(0);
   const [editing, setEditing] = useState<ManifestStop | null>(null);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const isEditing = editing !== null;
+  useEffect(() => {
+    if (!isEditing) {
+      setKeyboardVisible(false);
+      return;
+    }
+    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false));
+    setKeyboardVisible(Keyboard.isVisible());
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [isEditing]);
+  const [savedMatch, setSavedMatch] = useState<{
+    draftId: string; userId: string; stopId: string; candidateId: string;
+  } | null>(null);
   const [expandedStop, setExpandedStop] = useState<string | null>(null);
+  const matchStop = savedMatch && draft && savedMatch.draftId === draft.id &&
+    savedMatch.userId === draft.userId && savedMatch.userId === userId
+    ? draft.stops.find(stop => stop.id === savedMatch.stopId && !stop.excluded && !stop.resolution)
+    : undefined;
+  const matchCandidate = matchStop && savedMatch
+    ? manifestChoicesForStop(matchStop).find(c => c.freightIqStop && c.id === savedMatch.candidateId)
+    : undefined;
+  const comparison = matchStop && matchCandidate ? manifestSavedStopComparison(matchStop, matchCandidate) : null;
   const [mergeSourceId, setMergeSourceId] = useState<string | null>(null);
   const [mergeNotice, setMergeNotice] = useState("");
   useEffect(() => {
@@ -88,6 +136,8 @@ export default function ImportManifest() {
     return () => clearTimeout(timer);
   }, [mergeNotice]);
   const [showPages, setShowPages] = useState(false);
+  const [photoSourceOpen, setPhotoSourceOpen] = useState(false);
+  const reviewScroll = useRef<ScrollView>(null);
   const [intelStop, setIntelStop] = useState<TodayRouteStop | null>(null);
   const [mapStop, setMapStop] = useState<ManifestStop | null>(null);
   const [previewMapType, setPreviewMapType] = useState<"standard" | "hybrid">("standard");
@@ -107,10 +157,12 @@ export default function ImportManifest() {
     setEditing(null);
     setMergeSourceId(null);
     setSource(null);
+    setPhotoSourceOpen(false);
     setIntelStop(null);
     setMapStop(null);
     setError("");
     setBusy("");
+    setSavedMatch(null);
     locked.current = false;
     if (!userId || !isReady) return;
     void (async () => {
@@ -204,33 +256,49 @@ export default function ImportManifest() {
       }
     }
   }
-  async function choosePhotos(camera: boolean) {
-    await run(camera ? "Opening camera…" : "Opening photos…", async (g, signal) => {
+  async function choosePhotos(source: "camera" | "library" | "files") {
+    const openingLabel = { camera: "Opening camera…", library: "Opening photos…", files: "Opening files…" };
+    await run(openingLabel[source], async (g, signal) => {
       const d = current.current!;
-      if (d.photos.length >= MANIFEST_MAX_PHOTOS)
+      const remaining = MANIFEST_MAX_PHOTOS - d.photos.length;
+      if (remaining <= 0)
         throw new Error("Choose up to eight pages per manifest.");
-      if (camera && !(await ImagePicker.requestCameraPermissionsAsync()).granted)
+      if (source === "camera" && !(await ImagePicker.requestCameraPermissionsAsync()).granted)
         throw new Error("Allow camera access in Settings, or choose existing photos.");
-      const result = camera
-        ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 })
-        : await ImagePicker.launchImageLibraryAsync({
+      const result = source === "files"
+        ? await (await import("expo-document-picker")).getDocumentAsync({
+            type: "image/*",
+            multiple: remaining > 1,
+            copyToCacheDirectory: true,
+          })
+        : source === "camera"
+          ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 1 })
+          : await ImagePicker.launchImageLibraryAsync({
             mediaTypes: ["images"],
             allowsMultipleSelection: true,
             orderedSelection: true,
-            selectionLimit: MANIFEST_MAX_PHOTOS - d.photos.length,
+            selectionLimit: remaining,
             quality: 1,
           });
       if (result.canceled || signal.aborted || g !== generation.current) return;
-      let next = { ...d, photos: [...d.photos], stops: [] };
-      for (const asset of result.assets.slice(0, MANIFEST_MAX_PHOTOS - d.photos.length)) {
+      if (result.assets.length > remaining)
+        throw new Error(`This manifest has room for ${remaining} more ${remaining === 1 ? "photo" : "photos"}.`);
+      let next = { ...d, photos: [...d.photos] };
+      for (const asset of result.assets) {
+        const { width, height } = "width" in asset && "height" in asset && asset.width > 0 && asset.height > 0
+          ? asset
+          : await Image.getSize(asset.uri).catch(() => {
+            throw new Error("Could not open this image. Choose a different image file.");
+          });
+        if (signal.aborted || g !== generation.current) return;
         const prepared = await manipulateAsync(
           asset.uri,
           [
             {
               resize:
-                asset.width > asset.height
-                  ? { width: Math.min(asset.width, 2600) }
-                  : { height: Math.min(asset.height, 2600) },
+                width > height
+                  ? { width: Math.min(width, 2600) }
+                  : { height: Math.min(height, 2600) },
             },
           ],
           { compress: 0.88, format: SaveFormat.JPEG },
@@ -248,17 +316,23 @@ export default function ImportManifest() {
       }
     });
   }
-  function changePages(action: () => void) {
-    if (current.current?.stops.length)
-      Alert.alert(
-        "Rebuild the stop list?",
-        "Changing pages will rebuild the list and clear your stop edits.",
-        [
-          { text: "Cancel", style: "cancel" },
-          { text: "Continue", onPress: action },
-        ],
+  const photoSources = [
+    { label: "Take Photo", value: "camera" },
+    { label: "Photo Library", value: "library" },
+    { label: "Browse Files", value: "files" },
+  ] as const;
+  function openPhotoSources() {
+    if (Platform.OS === "ios") {
+      ActionSheetIOS.showActionSheetWithOptions(
+        { options: [...photoSources.map(source => source.label), "Cancel"], cancelButtonIndex: photoSources.length },
+        (index) => {
+          const source = photoSources[index];
+          if (source) void choosePhotos(source.value);
+        },
       );
-    else action();
+    } else {
+      setPhotoSourceOpen(true);
+    }
   }
   async function readManifest() {
     await run("Reading manifest…", async (g, signal) => {
@@ -290,23 +364,7 @@ export default function ImportManifest() {
         }
         await commit(d, g);
       }
-      // Only add records not already reviewed, preserving manual merge/split decisions.
-      const existingRecords = new Set(
-        d.stops.flatMap((s) => s.shipments.map((r) => `${r.sourcePhotoId}:${r.sourceRecordIndex}`)),
-      );
-      const freshPages = d.photos.flatMap((p) =>
-        p.result
-          ? [
-              {
-                ...p.result,
-                shipments: p.result.shipments.filter(
-                  (r) => !existingRecords.has(`${r.sourcePhotoId}:${r.sourceRecordIndex}`),
-                ),
-              },
-            ]
-          : [],
-      );
-      const stops = [...d.stops, ...groupManifestPages(freshPages)];
+      const stops = [...d.stops, ...groupManifestPages(unprocessedManifestPages(d))];
       d = { ...d, stops };
       setPendingMatchIds(new Set(stops.filter(stop => !stop.excluded && !stop.resolution && !manifestNeedsReview(stop)).map(stop => stop.id)));
       await commit(d, g);
@@ -378,21 +436,34 @@ export default function ImportManifest() {
       if (find) {
         setPendingMatchIds(new Set([nextStop.id]));
         const resolved = await resolveManifestStop(nextStop, signal, true);
+        if (signal.aborted || g !== generation.current) return;
         d = current.current!;
         await commit({ ...d, stops: d.stops.map((s) => (s.id === nextStop.id ? resolved : s)) }, g);
+        if (g === generation.current && !signal.aborted && resolved.resolution?.freightIqStop) {
+          setExpandedStop(openId => openId === nextStop.id ? null : openId);
+        }
       }
     });
   }
   const selected = draft?.stops.filter((s) => !s.excluded) ?? [];
+  const canRemoveImport = !busy && Boolean(draft && (draft.photos.length || draft.stops.length));
   const reviewStops = [...selected, ...(draft?.stops.filter((s) => s.excluded) ?? [])];
   const findingMatches = pendingMatchIds.size > 0;
-  const unresolved = selected.filter((s) => manifestNeedsReview(s) || !s.resolution);
+  function stopNeedsAttention(stop: ManifestStop) {
+    const resolution = stop.resolution;
+    return !resolution || manifestNeedsReview(stop) ||
+      (resolution.freightIqStop &&
+        selectManifestMatch(stop, [...stop.candidates, resolution])?.id !== resolution.id);
+  }
+  const unresolved = selected.filter(stopNeedsAttention);
   const pagesNeedAttention = draft?.photos.some(
     (p) => !p.result || (p.result.status !== "complete" && !p.reviewedPartial),
   );
+  const hasUnreadPhotos = draft?.photos.some(photo => !photo.result);
+  const hasUnprocessedRecords = draft && unprocessedManifestPages(draft).some(page => page.shipments.length);
   function chooseImportAction() {
     if (!route.stops.length || isStale) { void add(); return; }
-    Alert.alert("Import into Today’s Route", "Add new stops to your current route, or replace it with this manifest.", [
+    Alert.alert("Add to Today’s Route", "Add new stops to your current route, or replace it with this manifest.", [
       { text: "Cancel", style: "cancel" },
       { text: "Add to Current Route", onPress: () => void add() },
       { text: "Replace Current Route", style: "destructive", onPress: () => {
@@ -437,8 +508,7 @@ export default function ImportManifest() {
       const ready = d.stops.filter((s) => !s.excluded);
       if (
         !ready.length ||
-        ready.some((s) => !s.resolution || manifestNeedsReview(s) ||
-          (s.resolution.freightIqStop && selectManifestMatch(s, [...s.candidates, s.resolution])?.id !== s.resolution.id)) ||
+        ready.some(stopNeedsAttention) ||
         d.photos.some((p) => !p.result || (p.result.status !== "complete" && !p.reviewedPartial))
       )
         throw new Error("Resolve or exclude the remaining entries first.");
@@ -486,7 +556,7 @@ export default function ImportManifest() {
       style={[styles.screen, { backgroundColor: colors.background }]}
     >
       <Stack.Screen options={{ title: "Import Manifest", headerBackTitle: "Route" }} />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={reviewScroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {error ? (
           <Text accessibilityRole="alert" style={{ color: colors.danger }}>
             {error}
@@ -530,89 +600,92 @@ export default function ImportManifest() {
             {!draft.stops.length || showPages ? (
               <>
                 <Text style={muted}>
-                  Photograph each page clearly. Photos are privately processed to read delivery
-                  names and addresses.
+                  Take a clear photo of each page or choose photos from your library.
                 </Text>
                 <View style={styles.actions}>
                   <AppButton
+                    size="compact"
                     variant="secondary"
+                    accessibilityLabel="Add Manifest Photos"
                     disabled={!!busy}
-                    onPress={() =>
-                      changePages(() => {
-                        void choosePhotos(true);
-                      })
-                    }
+                    style={styles.utilityAction}
+                    onPress={openPhotoSources}
                   >
-                    Take Photo
-                  </AppButton>
-                  <AppButton
-                    variant="secondary"
-                    disabled={!!busy}
-                    onPress={() =>
-                      changePages(() => {
-                        void choosePhotos(false);
-                      })
-                    }
-                  >
-                    Choose Photos
+                    <AppIcon name="add" size={20} color={busy ? colors.disabled : colors.accentStrong} />
+                    <Text style={{ color: busy ? colors.disabled : colors.textPrimary, fontWeight: "600" }}>
+                      Add Manifest Photos
+                    </Text>
                   </AppButton>
                 </View>
                 {draft.photos.map((p, index) => (
-                  <View key={p.id} style={[styles.card, { borderColor: colors.border }]}>
-                    <Pressable
-                      accessibilityLabel={`View page ${index + 1}`}
-                      onPress={() => setSource(p.uri)}
-                    >
-                      <Image source={{ uri: p.uri }} style={styles.thumb} />
-                    </Pressable>
+                  <View key={p.id} style={[styles.card, styles.photoCard, { borderColor: colors.border }]}>
+                    <View style={styles.photoRow}>
+                      <Pressable
+                        accessibilityLabel={`View page ${index + 1}`}
+                        onPress={() => setSource(p.uri)}
+                      >
+                        <Image source={{ uri: p.uri }} style={styles.thumb} />
+                      </Pressable>
+                      <AppButton
+                        size="icon"
+                        accessibilityLabel={`Remove photo for page ${index + 1}`}
+                        variant="secondary"
+                        style={[styles.utilityAction, !busy && { borderColor: colors.danger }]}
+                        disabled={!!busy}
+                        onPress={() =>
+                          Alert.alert(
+                            "Remove photo?",
+                            "Your stop cards and edits will be kept. Check that all deliveries from this photo are accounted for before removing it.",
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              { text: "Remove Photo", style: "destructive", onPress: () => {
+                                void run("Removing photo…", async (g) => {
+                                  const d = current.current!;
+                                  await commit({
+                                    ...d,
+                                    photos: d.photos.filter((photo) => photo.id !== p.id),
+                                  }, g);
+                                  if (g === generation.current && !current.current?.photos.some(photo => photo.id === p.id)) {
+                                    await removeManifestPhoto(d.userId, p.uri);
+                                  }
+                                });
+                              } },
+                            ],
+                          )
+                        }
+                      >
+                        <AppIcon name="delete" size={22} color={busy ? colors.disabled : colors.danger} />
+                      </AppButton>
+                    </View>
                     <Text style={text}>
                       Page {index + 1}
                       {p.result ? ` · ${p.result.shipments.length} shipment records` : ""}
                     </Text>
                     {p.error ? <Text style={{ color: colors.danger }}>{p.error}</Text> : null}
                     {p.result?.status !== "complete" && p.result ? (
-                      <Text style={{ color: colors.danger }}>
-                        This page is {p.result.status}. Replace it with a clearer photo, or remove
-                        it explicitly before importing.
+                      <Text style={{ color: p.result.status === "partial" && p.reviewedPartial ? colors.accentStrong : colors.danger }}>
+                        {p.result.status === "partial"
+                          ? p.reviewedPartial
+                            ? "Page reviewed."
+                            : "The scan flagged this photo for review. If every delivery is listed, confirm below."
+                          : "This page could not be read. Replace it with a clearer photo or remove it."}
                       </Text>
                     ) : null}
                     <View style={styles.actions}>
-                      <AppButton
-                        size="compact"
-                        variant="tertiary"
-                        disabled={!!busy}
-                        onPress={() =>
-                          changePages(() => {
-                            void run("Removing page…", async (g) => {
-                              const d = current.current!;
-                              await commit(
-                                {
-                                  ...d,
-                                  photos: d.photos.filter((photo) => photo.id !== p.id),
-                                  stops: [],
-                                },
-                                g,
-                              );
-                              await removeManifestPhoto(d.userId, p.uri);
-                            });
-                          })
-                        }
-                      >
-                        Remove page
-                      </AppButton>
                       {p.result?.status === "partial" && !p.reviewedPartial ? (
                         <AppButton
-                          variant="tertiary"
+                          variant="secondary"
                           size="compact"
+                          style={styles.utilityAction}
                           disabled={!!busy}
                           onPress={() =>
                             Alert.alert(
-                              "Review incomplete page",
-                              "Check this source photo and account for every delivery. Add or correct any missing entries before importing.",
+                              "Confirm page review",
+                              "Confirm every delivery on this photo is accounted for in the stop list.",
                               [
                                 { text: "Cancel", style: "cancel" },
                                 {
-                                  text: "I checked this page",
+                                  text: "Confirm Page",
                                   onPress: () => {
                                     void run("Saving review…", async (g) => {
                                       const d = current.current!;
@@ -634,14 +707,16 @@ export default function ImportManifest() {
                             )
                           }
                         >
-                          Review partial page
+                          Verify This Page
                         </AppButton>
                       ) : null}
                     </View>
                   </View>
                 ))}
-                {draft.photos.length ? (
+                {hasUnreadPhotos || hasUnprocessedRecords ? (
                   <AppButton
+                    size="compact"
+                    style={[styles.utilityAction, { alignSelf: "center" }]}
                     disabled={!!busy}
                     loading={!!busy}
                     onPress={() => {
@@ -649,7 +724,7 @@ export default function ImportManifest() {
                     }}
                   >
                     {busy ||
-                      (draft.stops.length ? "Read remaining pages" : "Read Manifest")}
+                      (!hasUnreadPhotos ? "Resume Import" : draft.stops.length ? "Read Remaining Pages" : "Read Manifest")}
                   </AppButton>
                 ) : null}
                 {busy ? (
@@ -713,15 +788,11 @@ export default function ImportManifest() {
                             variant="secondary"
                             disabled={!!busy || manifestNeedsReview(s)}
                             onPress={() => {
-                              const select = () => {
-                                if (current.current?.id !== draft.id || current.current.userId !== draft.userId) return;
-                                void updateStop({ ...s, resolution: c, issue: undefined,
-                                  confirmedSavedStop: c.freightIqStop ? { id: c.id, name: c.name, address: c.address } : undefined });
-                              };
-                              if (c.freightIqStop) Alert.alert(manifestPossibleSavedMatch(s, c) ? "Confirm this location?" : "Use this saved stop?",
-                                `Manifest: ${s.name || s.street}\n${manifestAddress(s)}\n\nSaved stop: ${c.name}\n${c.address}\n\nThis saved business name will appear in Today's Route.`,
-                                [{ text: "Cancel", style: "cancel" }, { text: "Use Saved Stop", onPress: select }]);
-                              else select();
+                              if (c.freightIqStop) {
+                                setSavedMatch({ draftId: draft.id, userId: draft.userId, stopId: s.id, candidateId: c.id });
+                              } else if (current.current?.id === draft.id && current.current.userId === draft.userId) {
+                                void updateStop({ ...s, resolution: c, issue: undefined, confirmedSavedStop: undefined });
+                              }
                             }}
                             style={{ paddingVertical: 12, justifyContent: "flex-start" }}
                           >
@@ -757,18 +828,17 @@ export default function ImportManifest() {
                       >
                         {s.excluded ? "Include" : "Exclude"}
                       </AppButton>
-                      <AppButton
-                        size="compact"
-                        variant="secondary"
-                        onPress={() =>
-                          setSource(
-                            draft.photos.find((p) => p.id === s.shipments[0]?.sourcePhotoId)?.uri ??
-                              null,
-                          )
-                        }
-                      >
-                        Source photo
-                      </AppButton>
+                      {draft.photos.some(p => s.shipments.some(shipment => shipment.sourcePhotoId === p.id)) ? (
+                        <AppButton
+                          size="compact"
+                          variant="secondary"
+                          onPress={() => setSource(
+                            draft.photos.find(p => s.shipments.some(shipment => shipment.sourcePhotoId === p.id))?.uri ?? null,
+                          )}
+                        >
+                          Source photo
+                        </AppButton>
+                      ) : null}
                       {s.resolution && !s.excluded ? (
                         <AppButton
                           size="compact"
@@ -849,11 +919,31 @@ export default function ImportManifest() {
             {draft.stops.length ? (
               <>
                 <Text style={muted}>
-                  {findingMatches ? "Finding saved stops and addresses…" : unresolved.length
+                  {findingMatches ? "Finding saved stops and addresses…" : !selected.length
+                    ? "Include at least one stop to add it to your route."
+                    : unresolved.length
                     ? `${unresolved.length} selected entries still need attention.`
-                    : "Selected stops are ready."}
+                    : pagesNeedAttention
+                      ? "Review the source photos before adding these stops."
+                      : busy ? "Finishing up…" : "Selected stops are ready."}
                 </Text>
+                {pagesNeedAttention ? (
+                  <AppButton
+                    variant="secondary"
+                    size="compact"
+                    style={[styles.utilityAction, { alignSelf: "center" }]}
+                    disabled={!!busy}
+                    onPress={() => {
+                      setShowPages(true);
+                      reviewScroll.current?.scrollTo({ y: 0 });
+                    }}
+                  >
+                    Review Photos
+                  </AppButton>
+                ) : null}
                 <AppButton
+                  size="compact"
+                  style={[styles.utilityAction, { alignSelf: "center" }]}
                   disabled={
                     !!busy || !selected.length || !!unresolved.length || !!pagesNeedAttention
                   }
@@ -861,24 +951,31 @@ export default function ImportManifest() {
                     chooseImportAction();
                   }}
                 >
-                  {route.stops.length ? "Import to Today’s Route" : `Add ${selected.length} Stops to Route`}
+                  Add to Today’s Route
                 </AppButton>
               </>
             ) : null}
             <AppButton
-              variant="tertiary"
-              disabled={!!busy}
-              onPress={() =>
+              size="compact"
+              variant="secondary"
+              disabled={!canRemoveImport}
+              style={{ alignSelf: "center", borderRadius: 22, borderColor: canRemoveImport ? colors.danger : colors.border }}
+              textStyle={canRemoveImport ? { color: colors.danger } : undefined}
+              onPress={() => {
+                if (!canRemoveImport) return;
                 Alert.alert(
-                  "Discard this import?",
-                  "Your existing route and original photos will remain.",
+                  "Remove this import?",
+                  "This clears the draft stops and edits from this import. Your current route and original photos stay.",
                   [
                     { text: "Cancel", style: "cancel" },
                     {
-                      text: "Discard",
+                      text: "Remove Import",
                       style: "destructive",
                       onPress: () => {
-                        void run("Discarding…", async () => {
+                        void run("Removing import…", async () => {
+                          const activeDraft = current.current;
+                          if (activeDraft?.id !== draft.id || activeDraft.userId !== draft.userId ||
+                            (!activeDraft.photos.length && !activeDraft.stops.length)) return;
                           await clearManifestDraft(draft.userId);
                           current.current = null;
                           router.back();
@@ -886,14 +983,86 @@ export default function ImportManifest() {
                       },
                     },
                   ],
-                )
-              }
+                );
+              }}
             >
-              Discard import
+              Remove Import
             </AppButton>
           </>
         )}
       </ScrollView>
+      <Modal visible={!!comparison} transparent animationType="slide" onRequestClose={() => setSavedMatch(null)}>
+        <SafeAreaProvider>
+          <SafeAreaView edges={["top", "bottom", "left", "right"]}
+            style={{ flex: 1, justifyContent: "flex-end", padding: 12, backgroundColor: "#0009" }}>
+            <AppCard style={{ flexShrink: 1 }} contentStyle={{ flexShrink: 1 }} clipContent accessibilityViewIsModal
+              onAccessibilityEscape={() => setSavedMatch(null)}>
+              <ScrollView bounces={false} contentContainerStyle={{ padding: 16, gap: 14 }}>
+                <Text accessibilityRole="header" style={[styles.title, text]}>Use this saved stop?</Text>
+                {comparison && [
+                  { label: "On the Manifest", row: comparison.manifest },
+                  { label: "Saved FreightIQ Stop", row: comparison.savedStop },
+                ].map(({ label, row }) => {
+                  const highlight = { color: colors.accentStrong, fontWeight: "700" as const };
+                  const locality = [row.city, row.region, row.postal].filter(Boolean).join(" ");
+                  return (
+                    <View key={label} style={{ gap: 3, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: 10 }}>
+                      <Text style={[muted, { fontWeight: "600" }]}>{label}</Text>
+                      {row.name ? <Text style={[styles.name, text, comparison.differences.name && highlight]}>{row.name}</Text> : null}
+                      <Text style={text}>
+                        <Text style={comparison.differences.street ? highlight : undefined}>{row.street}</Text>
+                        {row.unit ? <Text style={comparison.differences.unit ? highlight : undefined}>{` · Unit ${row.unit}`}</Text> : null}
+                      </Text>
+                      {locality ? (
+                        <Text style={text}>
+                          <Text style={comparison.differences.city ? highlight : undefined}>{row.city}</Text>
+                          {row.city && (row.region || row.postal) ? ", " : ""}
+                          <Text style={comparison.differences.region ? highlight : undefined}>{row.region}</Text>
+                          {row.region && row.postal ? " " : ""}
+                          <Text style={comparison.differences.postal ? highlight : undefined}>{row.postal}</Text>
+                        </Text>
+                      ) : null}
+                    </View>
+                  );
+                })}
+                <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
+                  <AppButton variant="secondary" onPress={() => setSavedMatch(null)}>Cancel</AppButton>
+                  <AppButton disabled={!!busy} onPress={() => {
+                    setSavedMatch(null);
+                    if (busy || !savedMatch || !matchStop || !matchCandidate ||
+                      current.current?.id !== savedMatch.draftId || current.current.userId !== savedMatch.userId) return;
+                    const { id, name, address } = matchCandidate;
+                    void updateStop({ ...matchStop, resolution: matchCandidate, issue: undefined,
+                      confirmedSavedStop: { id, name, address } });
+                  }}>Use Saved Stop</AppButton>
+                </View>
+              </ScrollView>
+            </AppCard>
+          </SafeAreaView>
+        </SafeAreaProvider>
+      </Modal>
+      <Modal
+        visible={photoSourceOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPhotoSourceOpen(false)}
+      >
+        <View style={{ flex: 1, justifyContent: "flex-end", padding: 16, backgroundColor: "#0008" }}>
+          <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Close photo sources" onPress={() => setPhotoSourceOpen(false)} />
+          <AppCard contentStyle={{ padding: 16, gap: 10 }}>
+            <Text accessibilityRole="header" style={[styles.title, text]}>Add Manifest Photos</Text>
+            {photoSources.map(source => (
+              <AppButton key={source.value} variant="secondary" onPress={() => {
+                setPhotoSourceOpen(false);
+                void choosePhotos(source.value);
+              }}>
+                {source.label}
+              </AppButton>
+            ))}
+            <AppButton variant="tertiary" onPress={() => setPhotoSourceOpen(false)}>Cancel</AppButton>
+          </AppCard>
+        </View>
+      </Modal>
       <Modal visible={Boolean(mergeSourceId)} animationType="slide" presentationStyle="pageSheet"
         onRequestClose={() => setMergeSourceId(null)}>
         <SafeAreaProvider>
@@ -1048,64 +1217,70 @@ export default function ImportManifest() {
         </SafeAreaProvider>
       </Modal>
       <Modal visible={!!editing} onRequestClose={() => { Keyboard.dismiss(); setEditing(null); }} animationType="slide">
-        <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-          <View style={[styles.photoHeader, { borderBottomColor: colors.border, flexWrap: "wrap" }]}>
-            <Text style={[styles.title, text, { flex: 1, minWidth: 130 }]}>Edit delivery</Text>
-            <AppButton size="compact" variant="tertiary" onPress={() => Keyboard.dismiss()}>Hide Keyboard</AppButton>
-          </View>
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
-            {editing
-              ? (["name", "street", "city", "state", "postalCode"] as const).map((field) => (
-                  <View key={field}>
-                    <Text style={muted}>
-                      {
+        <SafeAreaProvider>
+          <SafeAreaView accessibilityViewIsModal style={[styles.screen, { backgroundColor: colors.background }]}>
+            <View style={[styles.photoHeader, { borderBottomColor: colors.border, flexWrap: "wrap" }]}>
+              <Text accessibilityRole="header" style={[styles.title, text, { flex: 1, minWidth: 130 }]}>Edit delivery</Text>
+              {keyboardVisible ? (
+                <AppButton size="compact" variant="tertiary" onPress={() => Keyboard.dismiss()}>
+                  Hide Keyboard
+                </AppButton>
+              ) : null}
+            </View>
+            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+              {editing
+                ? (["name", "street", "city", "state", "postalCode"] as const).map((field) => (
+                    <View key={field}>
+                      <Text style={muted}>
                         {
-                          name: "Business or consignee (optional)",
-                          street: "Street address",
-                          city: "City",
-                          state: "State / region",
-                          postalCode: "Postal code",
-                        }[field]
-                      }
-                    </Text>
-                    <TextInput
-                      accessibilityLabel={field}
-                      value={editing[field]}
-                      onChangeText={(value) => setEditing({ ...editing, [field]: value })}
-                      style={input}
-                      keyboardAppearance={colorScheme}
-                      autoCorrect={false}
-                      returnKeyType="done"
-                      onSubmitEditing={() => Keyboard.dismiss()}
-                    />
-                  </View>
-                ))
-              : null}
-            <AppButton
-              disabled={!editing?.street.trim() || !editing?.city.trim() || !editing?.state.trim()}
-              onPress={() => {
-                if (editing) {
-                  const next = {
-                    ...editing,
-                    reviewed: true,
-                    resolution: undefined,
-                    candidates: [],
-                    issue: undefined,
-                    confirmedSavedStop: undefined,
-                  };
-                  Keyboard.dismiss();
-                  setEditing(null);
-                  void updateStop(next, true);
-                }
-              }}
-            >
-              Save and find location
-            </AppButton>
-            <AppButton variant="tertiary" onPress={() => { Keyboard.dismiss(); setEditing(null); }}>
-              Cancel
-            </AppButton>
-          </ScrollView>
-        </SafeAreaView>
+                          {
+                            name: "Business or consignee (optional)",
+                            street: "Street address",
+                            city: "City",
+                            state: "State / region",
+                            postalCode: "Postal code",
+                          }[field]
+                        }
+                      </Text>
+                      <TextInput
+                        accessibilityLabel={field}
+                        value={editing[field]}
+                        onChangeText={(value) => setEditing({ ...editing, [field]: value })}
+                        style={input}
+                        keyboardAppearance={colorScheme}
+                        autoCorrect={false}
+                        returnKeyType="done"
+                        onSubmitEditing={() => Keyboard.dismiss()}
+                      />
+                    </View>
+                  ))
+                : null}
+              <AppButton
+                disabled={!editing?.street.trim() || !editing?.city.trim() || !editing?.state.trim()}
+                onPress={() => {
+                  if (editing) {
+                    const next = {
+                      ...editing,
+                      reviewed: true,
+                      resolution: undefined,
+                      candidates: [],
+                      issue: undefined,
+                      confirmedSavedStop: undefined,
+                    };
+                    Keyboard.dismiss();
+                    setEditing(null);
+                    void updateStop(next, true);
+                  }
+                }}
+              >
+                Save and find location
+              </AppButton>
+              <AppButton variant="tertiary" onPress={() => { Keyboard.dismiss(); setEditing(null); }}>
+                Cancel
+              </AppButton>
+            </ScrollView>
+          </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
     </SafeAreaView>
   );
@@ -1144,6 +1319,8 @@ const styles = StyleSheet.create({
   summaryStatus: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
   utilityActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 4, marginTop: 4 },
   utilityAction: { borderRadius: 22, flexShrink: 1 },
+  photoCard: { padding: 12, gap: 8 },
+  photoRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   thumb: { width: 100, height: 130, borderRadius: 8 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 18, marginTop: 6 },

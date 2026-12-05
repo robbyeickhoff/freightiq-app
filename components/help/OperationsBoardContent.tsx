@@ -33,7 +33,7 @@ const sections = [
   {
     id: "driving-alerts",
     title: "Optional Driving Alerts",
-    body: "Start Driving Alerts from Operations, Today's Route, or Settings when you want a nearby-condition warning while another app is open. A session uses more battery, lasts up to 12 hours, and can be stopped in FreightIQ at any time. Your location stays on your phone; it is never added to an Operations update. Only mapped conditions in your chosen categories can alert. Notifications depend on location, device permissions, signal, and system settings, so they are not guaranteed emergency or official road information. The Android ongoing notification shows when the location service is active. Opening Operations does not clear unread alerts: open a specific condition or use Mark All Read.",
+    body: "Start Driving Alerts from Operations, Today's Route, or Settings when you want a nearby-condition warning while another app is open. A session uses more battery, lasts for your chosen duration, and can be stopped in FreightIQ at any time. The default is 12 hours and can be changed in Driving Alerts settings. Your location stays on your phone; it is never added to an Operations update. Only mapped conditions in your chosen categories can alert. Notifications depend on location, device permissions, signal, and system settings, so they are not guaranteed emergency or official road information. The Android ongoing notification shows when the location service is active. Opening Operations does not clear unread alerts: open a specific condition or use Mark All Read.",
   },
   {
     id: "confirm",

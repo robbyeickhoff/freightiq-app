@@ -316,3 +316,25 @@ test('manifest replacement resets only the route, deduplicates new entries and r
  assert.throws(()=>r.replaceManifestStops(route,overflow,route.updatedAt,now),/50 stops/);
  assert.equal(JSON.stringify(route),original);
 });
+
+test('saved stop confirmation highlights unit and locality changes instead of address formatting', () => {
+  const stop = m.groupManifestPages([page('a', [shipment({
+    consigneeName: 'ARTISTIC SYSTEMS LLC', streetAddress: '152 Society Drive',
+    city: 'TELLURIDE', state: 'CO', postalCode: '81435-1234',
+  })])])[0];
+  const candidate = {
+    id: 'saved', name: 'Artistic Systems', address: '152 Society Dr A, Telluride, Colorado 81435, United States',
+    lat: 38, lng: -108, freightIqStop: true,
+  };
+  const comparison = m.manifestSavedStopComparison(stop, candidate);
+  assert.equal(comparison.manifest.unit, '');
+  assert.equal(comparison.savedStop.unit, 'A');
+  assert.deepEqual(Object.keys(comparison.differences).filter(key => comparison.differences[key]), ['unit']);
+  const differentTown = m.manifestSavedStopComparison(stop, {
+    ...candidate, address: '152 Society Dr, Norwood, CO 81423',
+  });
+  assert.deepEqual(Object.keys(differentTown.differences).filter(key => differentTown.differences[key]), ['city', 'postal']);
+  const explicitUnit = m.manifestSavedStopComparison({ ...stop, street: '152 Road A Unit 2' }, candidate);
+  assert.match(explicitUnit.manifest.street, /\b(?:Road|Rd) A$/);
+  assert.equal(explicitUnit.manifest.unit, '2');
+});

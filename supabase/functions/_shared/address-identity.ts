@@ -487,17 +487,34 @@ export function sameStreetAddress(a: string, b: string, allowTypo = false): bool
   });
 }
 
+const NUMBERED_STREET_ORDINALS: Record<string, string> = {
+  first: "1st", second: "2nd", third: "3rd", fourth: "4th", fifth: "5th",
+  sixth: "6th", seventh: "7th", eighth: "8th", ninth: "9th", tenth: "10th",
+  eleventh: "11th", twelfth: "12th", thirteenth: "13th", fourteenth: "14th",
+  fifteenth: "15th", sixteenth: "16th", seventeenth: "17th",
+  eighteenth: "18th", nineteenth: "19th", twentieth: "20th",
+};
+
 // Provider datasets can omit a direction or supply an omitted street suffix. This
 // is candidate identity only; never swap opposite directions or explicit road types.
 export function sameGeocodedStreet(a: string, b: string): boolean {
   if (sameStreetAddress(a, b, true)) return true;
   const split = (value: string) => {
-    const [base, ...unit] = normalizeStreet(value).split(" unit ");
+    // A numbered road can be labeled 39.00 RD or 3900 ROAD by different maps.
+    const street = value.replace(
+      /^(\s*\d+[a-z]?\s+(?:(?:north|south|east|west|n|s|e|w)\s+)?)(\d+)\.00(?=\s+(?:rd|road)\b)/i,
+      (_, prefix, number) => `${prefix}${number}00`,
+    );
+    const [base, ...unit] = normalizeStreet(street).split(" unit ");
     const words = base.split(" ");
     const direction = /^[nsew]$|^(?:ne|nw|se|sw)$/;
     const dir = direction.test(words[1] ?? "") ? words.splice(1, 1)[0] : "";
     const last = words.at(-1)!;
     const suffix = words.length > 2 && !!ADDRESS_TERMS[last] ? words.pop()! : "";
+    // Only normalize a standalone ordinal street name, never a house number or unit.
+    if (words.length === 2 && /^\d/.test(words[0]) && Object.hasOwn(NUMBERED_STREET_ORDINALS, words[1])) {
+      words[1] = NUMBERED_STREET_ORDINALS[words[1]];
+    }
     return { words, unit: unit.join(" unit "), dir, suffix };
   };
   const left = split(a), right = split(b);

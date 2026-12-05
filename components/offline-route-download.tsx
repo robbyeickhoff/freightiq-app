@@ -66,7 +66,7 @@ function OfflineRouteControl({ native, stops, enabled }: {
   const snapshots = intel?.userId === userId ? intel.saved : [];
   const [savingIntel, setSavingIntel] = useState(false);
   const [savingZones, setSavingZones] = useState(false);
-  const [intelFailed, setIntelFailed] = useState(false);
+  const [downloadIncomplete, setDownloadIncomplete] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [coverage, setCoverage] = useState<OfflineCoverage | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -76,12 +76,23 @@ function OfflineRouteControl({ native, stops, enabled }: {
   const operation = useRef<AbortController | null>(null);
   const mapsReady = enabled && stops.length > 0 && coverage && stops.every((stop) => containsOfflinePoint(coverage, { latitude: stop.lat, longitude: stop.lng }));
   const intelReady = Boolean(userId) && routeIntelStops(stops).every((stop) => snapshots.some((item) => item.stopId === stop.id));
-  const ready = mapsReady && intelReady && !intelFailed;
+  const ready = mapsReady && intelReady && !downloadIncomplete;
   const canDownload = enabled && stops.length > 0;
+  const reviewStops = coverage ? stops.map((stop, index) => {
+    const mapsSaved = containsOfflinePoint(coverage, { latitude: stop.lat, longitude: stop.lng });
+    const addressOnly = stop.freightIqStop === false;
+    const intelSaved = snapshots.some((snapshot) => snapshot.stopId === stop.id);
+    return { stop, routeNumber: index + 1, mapsSaved, addressOnly, intelSaved,
+      needsUpdate: !mapsSaved || (!addressOnly && !intelSaved) };
+  }) : [];
+  const stopsNeedingUpdate = reviewStops.filter((row) => row.needsUpdate);
+  const updateCount = stopsNeedingUpdate.length;
+  const orderedReviewStops = [...stopsNeedingUpdate, ...reviewStops.filter((row) => !row.needsUpdate)];
+
 
   useEffect(() => {
     let mounted = true;
-    setIntelFailed(false);
+    setDownloadIncomplete(false);
     setProgress(null);
     setSavingIntel(false);
     setCancelling(false);
@@ -154,7 +165,7 @@ function OfflineRouteControl({ native, stops, enabled }: {
       setCoverage(installed);
       if (!installed || !stops.every((stop) => containsOfflinePoint(installed, { latitude: stop.lat, longitude: stop.lng }))) throw new Error("Offline download could not be verified. Please try again.");
       setSavingIntel(true);
-      setIntelFailed(true);
+      setDownloadIncomplete(true);
       const result = await saveRouteIntel(stops, {
         check,
         read: (ids) => readFreightIqOfflineSnapshots(ids, controller.signal),
@@ -201,7 +212,7 @@ function OfflineRouteControl({ native, stops, enabled }: {
         privateNotesFailed = true;
       }
       await check();
-      setIntelFailed(result.failed.length > 0);
+      setDownloadIncomplete(result.failed.length > 0 || zonesFailed || privateNotesFailed);
       setMessage([
         result.failed.length ? `Roads and maps saved. Could not refresh Intel for: ${result.failed.join(", ")}. Open the download to retry.` : "",
         zonesFailed ? "Delivery Zone close-ups could not be saved. Update the download to try again." : "",
@@ -238,12 +249,15 @@ function OfflineRouteControl({ native, stops, enabled }: {
   const status = progress !== null
     ? cancelling ? "Cancelling…" : savingZones ? "Saving Delivery Zone maps…" : savingIntel ? "Saving stop Intel…" : progress === 0 ? "Preparing…" : `Downloading · ${progress}%`
     : ready ? "Offline Ready" : !canDownload && coverage ? "Offline Route Saved"
-    : coverage ? "Offline Download" : "Download Offline";
+    : coverage ? "Update Needed" : "Download Offline";
+  const buttonLabel = coverage && progress === null
+    ? ready || !canDownload ? `View offline download. ${status}` : "Offline Update Needed"
+    : status;
   return <View style={{ flex: 1, minWidth: 130, alignItems: "center", gap: 4 }}>
     <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 4 }}>
       <AppButton size="compact" variant="secondary" disabled={busy || progress !== null || !userId}
         style={{ paddingHorizontal: 8, borderRadius: 22, flexShrink: 1 }}
-        accessibilityLabel={coverage && progress === null ? `View offline download. ${status}` : status}
+        accessibilityLabel={buttonLabel}
         onPress={() => {
           if (coverage) setDetailsOpen(true);
           else void download();
@@ -273,13 +287,28 @@ function OfflineRouteControl({ native, stops, enabled }: {
               {ready ? "Offline Ready" : !coverage ? "Download unavailable" : canDownload ? "Update needed" : "Download saved"}
             </Text>
             <Text style={{ color: colors.textSecondary }}>
-              {ready ? "Use maps, directions, and saved stop Intel without a signal." : "Maps, directions and available stop Intel."}
+              {ready ? "Use maps, directions, and saved stop Intel without a signal."
+                : canDownload && updateCount > 0 ? `${updateCount} ${updateCount === 1 ? "stop needs" : "stops need"} an update.`
+                : "Maps, directions and available stop Intel."}
             </Text>
           </View>
-          <AppButton size="compact" variant="secondary" style={{ alignSelf: "center", borderRadius: 22 }} disabled={busy || progress !== null || !canDownload || !userId} onPress={() => { setDetailsOpen(false); void download(); }}>{intelFailed ? "Retry Download" : "Update Download"}</AppButton>
+          {!ready && canDownload ? (
+            <AppButton
+              size="compact"
+              variant="secondary"
+              style={{ alignSelf: "center", borderRadius: 22 }}
+              disabled={busy || progress !== null || !userId}
+              onPress={() => { setDetailsOpen(false); void download(); }}
+            >
+              {downloadIncomplete ? "Retry Download" : "Update Download"}
+            </AppButton>
+          ) : null}
           {message ? <Text style={{ color: colors.textSecondary }}>{message}</Text> : null}
-          {!coverage ? <Text style={{ color: colors.textSecondary }}>No verified offline download is available.</Text> : !stops.length ? <Text style={{ color: colors.textSecondary }}>Your download is saved. There are no current route stops to check.</Text> : stops.map((stop, index) => {
-            const snapshot = snapshots.find((item) => item.stopId === stop.id);
+          {!coverage ? <Text style={{ color: colors.textSecondary }}>No verified offline download is available.</Text> : !stops.length ? <Text style={{ color: colors.textSecondary }}>Your download is saved. There are no current route stops to check.</Text> : orderedReviewStops.map(({ stop, routeNumber, mapsSaved, addressOnly, intelSaved, needsUpdate }) => {
+            const stopStatus = addressOnly
+              ? mapsSaved ? "Address-only stop · Route details saved" : "Address-only stop · Route details not downloaded"
+              : !mapsSaved ? intelSaved ? "Route details not downloaded" : "Route details and Stop Intel not downloaded"
+              : intelSaved ? "Intel and reports saved" : "Stop Intel not downloaded";
             const address = abbreviateAddress(stop.address.trim())
               .replace(/,\s*United States(?: of America)?\.?$/i, "")
               .replace(/,\s*([a-z ]+)\s+(\d{5})(?:-\d{4})?$/i, (match, region: string, zip: string) => {
@@ -287,11 +316,9 @@ function OfflineRouteControl({ native, stops, enabled }: {
                 return /^[a-z]{2}$/.test(code) ? ", " + code.toUpperCase() + " " + zip : match;
               });
             return <View key={stop.id} style={{ padding: 14, gap: 4, borderRadius: 16, backgroundColor: colors.surface }}>
-              <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>{index + 1}. {stop.name}</Text>
+              <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>{routeNumber}. {stop.name}</Text>
               <Text style={{ color: colors.textSecondary }}>{address}</Text>
-              <Text style={{ color: colors.textSecondary }}>
-                {stop.freightIqStop === false ? "Address-only stop · Route details saved" : snapshot ? "Intel and reports saved" : "Stop Intel not downloaded"}
-              </Text>
+              <Text style={{ color: needsUpdate ? colors.danger : colors.accentStrong }}>{stopStatus}</Text>
             </View>;
           })}
           {coverage ? <AppButton size="compact" variant="secondary" disabled={busy || progress !== null}

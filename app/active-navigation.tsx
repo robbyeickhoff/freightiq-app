@@ -1,4 +1,4 @@
-import { abbreviateAddress, abbreviateRoadText, displayPreviewInstruction, displayStopName } from "@/utils/address-display";
+import { abbreviateAddress, abbreviateRoadText, displayPreviewInstruction, displayRouteStreet, displayStopName } from "@/utils/address-display";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { requireNativeView } from "expo";
 import * as Location from "expo-location";
@@ -26,7 +26,7 @@ type Request = {
   id: string; stopId: string; name: string; latitude: number; longitude: number;
   originLatitude: number; originLongitude: number; dark: boolean; preview: boolean;
   restrictedRoad?: RouteCoordinate[]; exclusionPoints?: RouteCoordinate[];
-  stops: { id: string; name: string; latitude: number; longitude: number }[];
+  stops: { id: string; name: string; street: string; latitude: number; longitude: number }[];
 };
 type PreviewStep = { roadName?: string; roadReference?: string; instruction: string; meters: number; legIndex: number };
 type RouteChoice = { index: number; seconds: number; meters: number; coordinates: RouteCoordinate[]; steps?: PreviewStep[] };
@@ -116,7 +116,13 @@ export default function ActiveNavigationScreen() {
           originLatitude: location.coords.latitude, originLongitude: location.coords.longitude,
           dark: colorScheme === "dark",
           preview: !guidanceStarted,
-          stops: stops.slice(0, 24).map((stop) => ({ id: stop.id, name: stop.name, latitude: stop.lat, longitude: stop.lng })),
+          stops: stops.slice(0, 24).map((stop) => ({
+            id: stop.id,
+            name: stop.name,
+            street: displayRouteStreet(abbreviateAddress(stop.address)),
+            latitude: stop.lat,
+            longitude: stop.lng,
+          })),
         };
         setRequest(next);
         setMessage("Calculating directions…");

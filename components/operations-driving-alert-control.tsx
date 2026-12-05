@@ -22,11 +22,13 @@ import {
   drivingAlertStatus,
   readDrivingAlerts,
   setDrivingCategory,
+  setDrivingAlertDuration,
   startDrivingAlerts,
   stopDrivingAlerts,
   subscribeDrivingAlerts,
   recordDrivingFailure,
 } from "@/utils/operations-driving-alerts";
+import { DEFAULT_DRIVING_ALERT_DURATION, DRIVING_ALERT_DURATIONS } from "@/utils/operations-driving-alert-evaluation";
 import { supabase } from "@/utils/supabase";
 
 export function OperationsDrivingAlertControl({
@@ -48,6 +50,8 @@ export function OperationsDrivingAlertControl({
   const [userId, setUserId] = useState("");
   const [status, setStatus] = useState("Off");
   const [active, setActive] = useState(false);
+  const [expired, setExpired] = useState(false);
+  const [duration, setDuration] = useState(DEFAULT_DRIVING_ALERT_DURATION);
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [categories, setCategories] = useState<OperationsCategory[]>([]);
@@ -57,6 +61,7 @@ export function OperationsDrivingAlertControl({
     setUserId(id);
     if (!id) {
       setActive(false);
+      setExpired(false);
       setStatus("Off");
       return;
     }
@@ -64,9 +69,12 @@ export function OperationsDrivingAlertControl({
       const [current, state] = await Promise.all([drivingAlertStatus(id), readDrivingAlerts(id)]);
       setStatus(current.label);
       setActive(current.active);
+      setExpired(Boolean(current.expired));
+      setDuration(state.defaultDurationHours);
       setCategories(state.categories);
     } catch {
       setActive(false);
+      setExpired(false);
       setStatus("Native alerts unavailable on this build");
     }
   }, []);
@@ -88,17 +96,17 @@ export function OperationsDrivingAlertControl({
   const begin = () =>
     Alert.alert(
       "Start Driving Alerts?",
-      "Driving Alerts can notify you when you approach a mapped road or delivery condition while you use another app. Your location stays on this phone and is not added to Operations updates. An active session uses more battery and ends after 12 hours or when you stop it.",
+      `Get nearby-condition alerts for up to ${duration} hours. Your location stays on this phone. You can stop alerts anytime.`,
       [
         { text: "Not Now", style: "cancel" },
         {
-          text: "Continue",
+          text: `Turn On for ${duration} Hours`,
           onPress: () =>
             void (async () => {
               if (!userId) return;
               setBusy(true);
               try {
-                await startDrivingAlerts(userId, origin);
+                await startDrivingAlerts(userId, origin, duration);
               } catch (error) {
                 const reason = error instanceof Error ? error.message : "Try again in Settings.";
                 await recordDrivingFailure(userId, reason);
@@ -140,7 +148,7 @@ export function OperationsDrivingAlertControl({
     return <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={active ? "Stop Driving Alerts" : "Start Driving Alerts"}
+        accessibilityLabel={active ? "Stop Driving Alerts" : expired ? "Turn Driving Alerts Back On" : "Start Driving Alerts"}
         accessibilityHint={status}
         accessibilityState={{ disabled: busy, busy }}
         disabled={busy}
@@ -159,7 +167,7 @@ export function OperationsDrivingAlertControl({
         </View>
         {busy ? <ActivityIndicator color={colors.accentStrong} /> : (
           <Text style={[styles.navigationCommand, { color: colors.accentStrong }]}>
-            {active ? "Stop Alerts" : "Start Alerts"}
+            {active ? "Stop Alerts" : expired ? "Turn Back On" : "Start Alerts"}
           </Text>
         )}
       </Pressable>
@@ -188,7 +196,7 @@ export function OperationsDrivingAlertControl({
           loading={busy}
           onPress={toggleAlerts}
         >
-          {active ? "Stop Alerts" : "Start Alerts"}
+          {active ? "Stop Alerts" : expired ? "Turn Back On" : "Start Alerts"}
         </AppButton>
       </View>
       {settingsNeeded ? (
@@ -198,6 +206,26 @@ export function OperationsDrivingAlertControl({
       ) : null}
       {showCategories ? (
         <View style={styles.options}>
+          <Text style={[styles.caption, { color: colors.textSecondary }]}>Default duration</Text>
+          <View style={styles.durationOptions}>
+            {DRIVING_ALERT_DURATIONS.map((hours) => (
+              <AppButton
+                key={hours}
+                size="compact"
+                variant={hours === duration ? "primary" : "secondary"}
+                accessibilityLabel={`${hours} hours`}
+                accessibilityState={{ selected: hours === duration }}
+                disabled={!userId}
+                onPress={() => {
+                  void setDrivingAlertDuration(userId, hours).catch(() =>
+                    Alert.alert("Couldn’t save duration", "Please try again."),
+                  );
+                }}
+              >
+                {`${hours} hr`}
+              </AppButton>
+            ))}
+          </View>
           <Text style={[styles.caption, { color: colors.textSecondary }]}>Notify me about</Text>
           {OPERATIONS_CATEGORIES.map((item) => {
             const enabled = categories.includes(item.value);
@@ -261,6 +289,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 16, fontWeight: "700" },
   status: { fontSize: 13 },
   options: { gap: 8 },
+  durationOptions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   option: {
     minHeight: 44,
     flexDirection: "row",

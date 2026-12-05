@@ -19,7 +19,10 @@ import {
   reconcileUnread,
   safeAlertMessage,
   snapshotCurrent,
-  SESSION_MAX_AGE_MS,
+  DEFAULT_DRIVING_ALERT_DURATION,
+  drivingAlertDuration,
+  drivingAlertEndTime,
+  type DrivingAlertDuration,
   type AlertCondition,
   type AlertCoordinate,
   type AlertEncounter,
@@ -58,6 +61,9 @@ const POINTER = "mfi:driving-alerts:active-account:v1";
 const KEY = (id: string) => `mfi:driving-alerts:v1:${id}`;
 const EVENT = "freightiq:driving-alerts:changed";
 const CHANNEL = "operations-nearby-v1";
+const END_CHANNEL = "operations-driving-ended-v1";
+const END_LABEL = "Driving Alerts ended";
+const expiryNoticeId = (startedAt: number) => `freightiq-driving-alerts-ended-${startedAt}`;
 const SERVICE_CHANNEL = "operations-driving-service-v1";
 const DEFAULT_CATEGORIES: OperationsCategory[] = [
   "road_closure",
@@ -84,12 +90,13 @@ export type UnreadDrivingAlert = {
   stopName: string | null;
   alertedAt: number;
 };
-type Session = { startedAt: number; origin: "route" | "operations" | "settings" };
+type Session = { startedAt: number; durationHours?: DrivingAlertDuration; origin: "route" | "operations" | "settings" };
 type Snapshot = { refreshedAt: number; conditions: AlertCondition[] };
 export type DrivingState = {
   version: 1;
   accountId: string;
   categories: OperationsCategory[];
+  defaultDurationHours: DrivingAlertDuration;
   session: Session | null;
   snapshot: Snapshot | null;
   unread: UnreadDrivingAlert[];
@@ -101,6 +108,7 @@ const freshState = (id: string): DrivingState => ({
   version: 1,
   accountId: id,
   categories: [...DEFAULT_CATEGORIES],
+  defaultDurationHours: DEFAULT_DRIVING_ALERT_DURATION,
   session: null,
   snapshot: null,
   unread: [],
@@ -166,7 +174,7 @@ async function read(id: string): Promise<DrivingState> {
           )))
     )
       return freshState(id);
-    return parsed;
+    return { ...parsed, defaultDurationHours: drivingAlertDuration(parsed.defaultDurationHours) };
   } catch {
     return freshState(id);
   }
@@ -175,6 +183,14 @@ async function write(id: string, state: DrivingState) {
   await AsyncStorage.setItem(KEY(id), JSON.stringify(state));
   publish();
 }
+export async function setDrivingAlertDuration(id: string, hours: DrivingAlertDuration) {
+  await serialized(async () => {
+    const state = await read(id);
+    state.defaultDurationHours = drivingAlertDuration(hours);
+    await write(id, state);
+  });
+}
+
 export async function readDrivingAlerts(id: string) {
   return serialized(() => read(id));
 }
@@ -328,21 +344,22 @@ async function channelsReady() {
   return !!channel && channel.importance !== Notifications.AndroidImportance.NONE;
 }
 
-export async function drivingAlertStatus(id: string): Promise<{ label: string; active: boolean }> {
+export async function drivingAlertStatus(id: string): Promise<{ label: string; active: boolean; expired?: boolean }> {
   const state = await readDrivingAlerts(id);
-  if (!state.session) return { label: state.failure ?? "Off", active: false };
+  if (!state.session) return { label: state.failure ?? "Off", active: false, expired: state.failure === END_LABEL };
   const owner = await AsyncStorage.getItem(POINTER);
-  if (
-    owner !== id ||
-    state.session.startedAt > Date.now() ||
-    Date.now() - state.session.startedAt >= SESSION_MAX_AGE_MS
-  ) {
-    await stopDrivingAlerts(id);
+  const endsAt = drivingAlertEndTime(state.session.startedAt, state.session.durationHours);
+  if (owner !== id || state.session.startedAt > Date.now()) {
+    await stopDrivingAlerts(id, null, state.session.startedAt);
     return { label: "Off", active: false };
+  }
+  if (Date.now() >= endsAt) {
+    await stopDrivingAlerts(id, END_LABEL, state.session.startedAt);
+    return { label: END_LABEL, active: false, expired: true };
   }
   const running = await Location.hasStartedLocationUpdatesAsync(DRIVING_TASK).catch(() => false);
   if (!running) {
-    await stopDrivingAlerts(id, "Session stopped by the device");
+    await stopDrivingAlerts(id, "Session stopped by the device", state.session.startedAt);
     return { label: "Session stopped by the device", active: false };
   }
   const [services, foreground, background, notifications] = await Promise.all([
@@ -360,18 +377,18 @@ export async function drivingAlertStatus(id: string): Promise<{ label: string; a
     !notifications.granted ||
     !(await channelsReady())
   ) {
-    await stopDrivingAlerts(id, "Needs Permission");
+    await stopDrivingAlerts(id, "Needs Permission", state.session.startedAt);
     return { label: "Needs Permission", active: false };
   }
   return {
-    label: !snapshotCurrent(state.snapshot?.refreshedAt ?? null, Date.now())
-      ? "Active — waiting for updated conditions"
-      : "Active",
+    label: `Alerts on until ${new Date(endsAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${
+      snapshotCurrent(state.snapshot?.refreshedAt ?? null, Date.now()) ? "" : " · Waiting for updated conditions"
+    }`,
     active: true,
   };
 }
 
-export async function startDrivingAlerts(id: string, origin: Session["origin"]) {
+export async function startDrivingAlerts(id: string, origin: Session["origin"], durationHours?: DrivingAlertDuration) {
   const generation = devAlertGeneration;
   const devStartCancelled = () => isIPhoneDev() &&
     (generation !== devAlertGeneration || AppState.currentState !== "active");
@@ -425,10 +442,31 @@ export async function startDrivingAlerts(id: string, origin: Session["origin"]) 
     }
     await serialized(async () => {
       const state = await read(id);
-      state.session = { startedAt: Date.now(), origin };
+      const startedAt = Date.now();
+      const hours = drivingAlertDuration(durationHours ?? state.defaultDurationHours);
+      state.session = { startedAt, durationHours: hours, origin };
       state.failure = null;
-      await write(id, state);
       await AsyncStorage.setItem(POINTER, id);
+      await write(id, state);
+      try {
+        if (Platform.OS === "android") {
+          await Notifications.setNotificationChannelAsync(END_CHANNEL, {
+            name: "Driving Alerts session reminders",
+            importance: Notifications.AndroidImportance.LOW,
+          });
+        }
+        await Notifications.scheduleNotificationAsync({
+          identifier: expiryNoticeId(startedAt),
+          content: { title: END_LABEL, body: "Open FreightIQ to turn alerts back on.", data: { drivingAlertsEnded: true } },
+          trigger: {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: drivingAlertEndTime(startedAt, hours),
+            ...(Platform.OS === "android" ? { channelId: END_CHANNEL } : {}),
+          },
+        });
+      } catch {
+        // The in-app expiry status still works if the phone cannot schedule the reminder.
+      }
     });
     if (devStartCancelled()) {
       await stopDrivingAlerts(id, "Dev alerts stopped when leaving the app");
@@ -441,21 +479,25 @@ export async function startDrivingAlerts(id: string, origin: Session["origin"]) 
   }
 }
 
-export async function stopDrivingAlerts(id: string, failure: string | null = null) {
-  const owner = await AsyncStorage.getItem(POINTER);
-  if (owner === id) {
-    if (await Location.hasStartedLocationUpdatesAsync(DRIVING_TASK))
-      await Location.stopLocationUpdatesAsync(DRIVING_TASK);
-    await AsyncStorage.removeItem(POINTER);
-    const presented = await Notifications.getPresentedNotificationsAsync().catch(() => []);
-    await Promise.allSettled(
-      presented
-        .filter((item) => item.request.content.data?.drivingAlert === true)
-        .map((item) => Notifications.dismissNotificationAsync(item.request.identifier)),
-    );
-  }
+export async function stopDrivingAlerts(id: string, failure: string | null = null, expectedStart?: number) {
   await serialized(async () => {
     const state = await read(id);
+    if (expectedStart !== undefined && state.session?.startedAt !== expectedStart) return;
+    const owner = await AsyncStorage.getItem(POINTER);
+    if (owner === id) {
+      if (await Location.hasStartedLocationUpdatesAsync(DRIVING_TASK))
+        await Location.stopLocationUpdatesAsync(DRIVING_TASK);
+      await AsyncStorage.removeItem(POINTER);
+      const presented = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+      await Promise.allSettled(
+        presented
+          .filter((item) => item.request.content.data?.drivingAlert === true)
+          .map((item) => Notifications.dismissNotificationAsync(item.request.identifier)),
+      );
+    }
+    if (state.session && failure !== END_LABEL) {
+      await Notifications.cancelScheduledNotificationAsync(expiryNoticeId(state.session.startedAt)).catch(() => {});
+    }
     state.session = null;
     state.failure = failure;
     await write(id, state);
@@ -479,7 +521,7 @@ export async function clearDrivingAlerts(id: string) {
 }
 export async function stopRouteDrivingAlerts(id: string) {
   const state = await readDrivingAlerts(id);
-  if (state.session?.origin === "route") await stopDrivingAlerts(id);
+  if (state.session?.origin === "route") await stopDrivingAlerts(id, null, state.session.startedAt);
 }
 
 export async function handleDrivingLocation(point: AlertCoordinate) {
@@ -492,12 +534,12 @@ export async function handleDrivingLocation(point: AlertCoordinate) {
     return;
   }
   let state = await readDrivingAlerts(owner);
-  if (
-    !state.session ||
-    state.session.startedAt > Date.now() ||
-    Date.now() - state.session.startedAt >= SESSION_MAX_AGE_MS
-  ) {
-    await stopDrivingAlerts(owner);
+  if (!state.session || state.session.startedAt > Date.now()) {
+    await stopDrivingAlerts(owner, null, state.session?.startedAt);
+    return;
+  }
+  if (Date.now() >= drivingAlertEndTime(state.session.startedAt, state.session.durationHours)) {
+    await stopDrivingAlerts(owner, END_LABEL, state.session.startedAt);
     return;
   }
   const [services, foreground, background, notify] = await Promise.all([
@@ -514,13 +556,13 @@ export async function handleDrivingLocation(point: AlertCoordinate) {
     !background.granted ||
     !notify.granted
   ) {
-    await stopDrivingAlerts(owner, "Needs Permission");
+    await stopDrivingAlerts(owner, "Needs Permission", state.session.startedAt);
     return;
   }
   if (Platform.OS === "android") {
     const service = await Notifications.getNotificationChannelAsync(SERVICE_CHANNEL);
     if (!service || service.importance === Notifications.AndroidImportance.NONE) {
-      await stopDrivingAlerts(owner, "Needs Permission");
+      await stopDrivingAlerts(owner, "Needs Permission", state.session.startedAt);
       return;
     }
   }
@@ -532,6 +574,7 @@ export async function handleDrivingLocation(point: AlertCoordinate) {
     if (
       epoch !== operationsReadEpoch() ||
       !current.session ||
+      now >= drivingAlertEndTime(current.session.startedAt, current.session.durationHours) ||
       !current.snapshot ||
       !snapshotCurrent(current.snapshot.refreshedAt, now)
     )

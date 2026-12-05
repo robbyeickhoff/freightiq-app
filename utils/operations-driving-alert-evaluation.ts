@@ -17,7 +17,17 @@ export const NEARBY_METERS = 804.672;
 export const REARM_METERS = 1609.344;
 export const REARM_MS = 30 * 60_000;
 export const SNAPSHOT_MAX_AGE_MS = 30 * 60_000;
-export const SESSION_MAX_AGE_MS = 12 * 60 * 60_000;
+export const DRIVING_ALERT_DURATIONS = [4, 8, 12, 16] as const;
+export type DrivingAlertDuration = (typeof DRIVING_ALERT_DURATIONS)[number];
+export const DEFAULT_DRIVING_ALERT_DURATION: DrivingAlertDuration = 12;
+
+export function drivingAlertDuration(value: unknown): DrivingAlertDuration {
+  return DRIVING_ALERT_DURATIONS.find(hours => hours === value) ?? DEFAULT_DRIVING_ALERT_DURATION;
+}
+
+export function drivingAlertEndTime(startedAt: number, hours: unknown): number {
+  return startedAt + drivingAlertDuration(hours) * 60 * 60_000;
+}
 export function snapshotCurrent(refreshedAt: number | null, now: number) {
   return (
     refreshedAt != null &&

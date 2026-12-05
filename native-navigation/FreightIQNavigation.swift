@@ -205,6 +205,7 @@ private final class StopRestrictionSession: @unchecked Sendable {
 struct FreightIQNavigationStop: Record {
   @Field var id = ""
   @Field var name = ""
+  @Field var street = ""
   @Field var latitude = 0.0
   @Field var longitude = 0.0
 }
@@ -317,10 +318,11 @@ private final class NavigationStepCard: UIView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
-// Forward selection/scroll behavior to the SDK; only row appearance/height changes.
+// Forward selection/scroll behavior to the SDK while formatting rows and headers.
 private final class NavigationStepsDelegate: NSObject, UITableViewDelegate {
   weak var original: UITableViewDelegate?
   var format: ((UITableViewCell, IndexPath) -> Void)?
+  var sectionTitle: ((Int) -> String?)?
 
   override func responds(to selector: Selector!) -> Bool {
     super.responds(to: selector) || original?.responds(to: selector) == true
@@ -334,6 +336,13 @@ private final class NavigationStepsDelegate: NSObject, UITableViewDelegate {
   func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
     original?.tableView?(tableView, willDisplay: cell, forRowAt: indexPath)
     format?(cell, indexPath)
+  }
+  func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+    let header = original?.tableView?(tableView, viewForHeaderInSection: section)
+    if let title = sectionTitle?(section) {
+      (header as? UITableViewHeaderFooterView)?.textLabel?.text = title
+    }
+    return header
   }
 }
 
@@ -489,6 +498,18 @@ private final class DeliveryNavigationController: NavigationViewController {
 
   private var stepsDelegate: NavigationStepsDelegate?
   var stepsProgress: (() -> RouteProgress?)?
+  var stepStops: [FreightIQNavigationStop] = []
+
+  private func nextStopTitle(for section: Int) -> String? {
+    guard section > 0, let progress = stepsProgress?() else { return nil }
+    // Mapbox drops the current section when no displayable maneuvers remain.
+    let currentSectionVisible = progress.currentLegProgress.stepIndex + 2 < progress.currentLeg.steps.count
+    let stopIndex = progress.legIndex + section + (currentSectionVisible ? 0 : 1)
+    guard stepStops.indices.contains(stopIndex) else { return "Next stop" }
+    let stop = stepStops[stopIndex]
+    let label = (stop.street.isEmpty ? stop.name : stop.street).trimmingCharacters(in: .whitespacesAndNewlines)
+    return label.isEmpty ? "Next stop" : "Next stop · \(label)"
+  }
 
   private func formatDirectionRow(_ cell: UITableViewCell, at index: IndexPath) {
     guard let progress = stepsProgress?() else { return }
@@ -549,6 +570,7 @@ private final class DeliveryNavigationController: NavigationViewController {
       let proxy = NavigationStepsDelegate()
       proxy.original = table.delegate
       proxy.format = { [weak self] cell, index in self?.formatDirectionRow(cell, at: index) }
+      proxy.sectionTitle = { [weak self] section in self?.nextStopTitle(for: section) }
       stepsDelegate = proxy
       table.delegate = proxy
       table.reloadData()
@@ -880,6 +902,7 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
     rerouteFailed = false
     let provider = Self.provider
     if self.controller != nil {
+      (self.controller as? DeliveryNavigationController)?.stepStops = next.stops
       provider.tripSession().startActiveGuidance(with: routes, startLegIndex: 0)
       self.guidanceId = next.id
       self.liveActivity.start()
@@ -894,6 +917,7 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
       predictiveCacheManager: provider.predictiveCacheManager
     ))
     navigation.delegate = self
+    navigation.stepStops = next.stops
     navigation.sendsNotifications = false
     navigation.bottomOcclusion = self.bottomInset
     navigation.onReportCondition = { [weak self] in

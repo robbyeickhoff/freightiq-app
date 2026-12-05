@@ -32,6 +32,7 @@ import { supabase } from "@/utils/supabase";
 import { clearOfflinePrivateNotes, clearOfflinePrivateNotesForOtherAccount } from "@/utils/offline-private-notes";
 import {
   installDevDrivingAlertCleanup,
+  drivingAlertStatus,
   readDrivingAlerts,
   refreshDrivingSnapshot,
   selectedDrivingCondition,
@@ -42,8 +43,9 @@ import "@/utils/operations-driving-alert-task";
 Notifications.setNotificationHandler({
   handleNotification: async (notification) => ({
     shouldShowBanner:
-      notification.request.content.data?.drivingAlert === true &&
-      notification.request.content.data?.conditionId !== selectedDrivingCondition(),
+      notification.request.content.data?.drivingAlertsEnded === true ||
+      (notification.request.content.data?.drivingAlert === true &&
+        notification.request.content.data?.conditionId !== selectedDrivingCondition()),
     shouldShowList: true,
     shouldPlaySound:
       notification.request.content.data?.drivingAlert === true &&
@@ -252,6 +254,16 @@ function RootNavigator() {
   }, []);
 
   useEffect(() => installDevDrivingAlertCleanup(), []);
+
+  useEffect(() => {
+    const subscription = Notifications.addNotificationReceivedListener((notification) => {
+      if (notification.request.content.data?.drivingAlertsEnded !== true) return;
+      void supabase.auth.getSession().then(({ data }) => {
+        if (data.session) return drivingAlertStatus(data.session.user.id);
+      }).catch(() => {});
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {

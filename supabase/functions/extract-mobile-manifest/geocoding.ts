@@ -7,6 +7,7 @@ export type GeocodedCandidate = {
   id: string; name: string; address: string; street: string; city: string;
   state_code: string; country_code: string; postal_code: string;
   lat: number; lng: number; freightIqStop: false; localityVerified: true;
+  localityReviewRequired?: true;
 };
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const coordinate = (f: Feature) => {
@@ -92,14 +93,18 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
     const c = local(feature);
     if (!c) continue;
     const { p, point, street } = c;
+    // A nearby match with two conflicting locality components needs a driver choice.
+    const localityReviewRequired = !!postal &&
+      p.match_code?.place !== "matched" && p.match_code?.postcode !== "matched";
     if (candidates.some(prior => normalizeStreet(prior.street) === normalizeStreet(street) && distance(prior, point) < 20)) continue;
     if (candidates.length >= 5) break;
     const id = `geocode:${text(p.mapbox_id) || candidates.length}`;
     candidates.push({ id, name: p.full_address, address: p.full_address, street,
       city: text(p.context?.place?.name), state_code: text(p.context?.region?.region_code) || a.state,
       country_code: text(p.context?.country?.country_code).toUpperCase(), postal_code: text(p.context?.postcode?.name),
+      ...(localityReviewRequired ? { localityReviewRequired: true } : {}),
       ...point, freightIqStop: false, localityVerified: true });
-    if (["rooftop", "parcel", "point"].includes(p.coordinates?.accuracy) &&
+    if (!localityReviewRequired && ["rooftop", "parcel", "point"].includes(p.coordinates?.accuracy) &&
       ["exact", "high", "medium"].includes(p.match_code?.confidence)) preciseIds.push(id);
   }
   return { candidates, precise: preciseIds.length === 1, autoCandidateId: preciseIds.length === 1 ? preciseIds[0] : null };

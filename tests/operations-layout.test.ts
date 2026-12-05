@@ -151,6 +151,6 @@ test("Compact alerts are opt-in and preserve font scaling and existing actions",
   assert.match(control, /stackCompact && styles.stackedRow/);
   assert.match(control, /stackCompact && styles.stackedCopy/);
   assert.match(control, /stopDrivingAlerts\(userId\)/);
-  assert.match(control, /startDrivingAlerts\(userId, origin\)/);
+  assert.match(control, /startDrivingAlerts\(userId, origin, duration\)/);
   assert.doesNotMatch(control, /allowFontScaling=\{false\}|maxFontSizeMultiplier=/);
 });

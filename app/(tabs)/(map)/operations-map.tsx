@@ -4,7 +4,7 @@ import { Alert, StyleSheet, Text, View } from "react-native";
 import * as Location from "expo-location";
 import MapView, { Marker, Region } from "react-native-maps";
 import { useFocusEffect, useLocalSearchParams, usePathname, useRouter } from "expo-router";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "@/components/ui/app-icon";
 import { AppButton } from "@/components/ui/app-button";
 import {
@@ -267,7 +267,7 @@ export default function OperationsMapScreen() {
     }, [loadUpdates]),
   );
   return (
-    <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.background }]}>
+    <View style={[styles.screen, { paddingTop: insets.top, backgroundColor: colors.background }]}>
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <AppButton
           accessibilityLabel={
@@ -282,7 +282,7 @@ export default function OperationsMapScreen() {
               ? returnToCompose()
               : selectingLocation
                 ? setSelectingLocation(false)
-                : router.back()
+                : router.dismissTo(paths.board)
           }
           size="icon"
           variant="tertiary"
@@ -477,7 +477,7 @@ export default function OperationsMapScreen() {
           )}
         </View>
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 const styles = StyleSheet.create({

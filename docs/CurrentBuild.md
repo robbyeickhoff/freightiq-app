@@ -13,6 +13,28 @@ answer one question:
 
 ## Current Objective
 
+### December 5 — printed checklist retest
+
+- The iPhone FreightIQ Dev build compiled with the updated native turn-list code and
+  was installed and launched. The existing Pixel FreightIQ Dev app and the new iPhone
+  Dev app both loaded the current local app code from Metro.
+- Operations Map passed on both phones. From the Operations Board, the header cleared
+  the status bar and Back returned to the board. The alert and location-picker entry
+  points are separate checks in the December 3 follow-up below.
+- Driving Alerts duration passed on both phones. The owner selected 8 hours and confirmed
+  the setting was still selected after reopening Settings. The Start Route prompt also
+  passed on both phones. The one-time 4-hour choice showed the correct end time in
+  Operations, and Settings kept the 8-hour default.
+- The in-app Driving Alerts expiry check passed on iPhone. The owner saw **Driving Alerts
+  ended** and **Turn Back On**. Pixel expiry also passed. The owner received the background
+  **Driving Alerts ended** notification and saw **Turn Back On** in Operations. The temporary
+  90-second Dev timer was removed. Background reminder delivery on iPhone and early-stop
+  cancellation are still pending.
+- The owner approved the manifest lookup deployment separately. Version 5 is active with
+  login required, and the hosted files match the reviewed code. Only the geocoder and its
+  address matching helper changed. No paid Expo builds or database changes. All 50 manifest
+  tests and TypeScript passed. Both device address checks passed.
+
 ### December 3 — connected-phone checklist
 
 - [x] iPhone removed and re-downloaded the offline route successfully after one earlier app closure.
@@ -22,10 +44,8 @@ answer one question:
   The first retest requested unavailable zoom-16 tiles. The follow-up caps zoom at the
   downloaded level and uses the app's theme.
 
-Latest local fixes built, installed, and launched as FreightIQ Dev on the physical iPhone
-and Pixel. Both connected to Metro and loaded the current bundle. Begin with the printed
-Manifest Retry lookup and Exclude/Include checks. Physical acceptance is pending. Saved-stop
-search still requires the separate hosted database migration before testing against live data.
+The morning device checks started in FreightIQ Dev on the connected iPhone and Pixel.
+The owner then confirmed the hosted Tom’s search correction before disconnecting the phones.
 
 - [x] Pixel Save and find location matched One Touch after the owner corrected the address.
 - [x] Pixel Exclude moved the stop to the bottom and Include restored its position.
@@ -34,7 +54,117 @@ search still requires the separate hosted database migration before testing agai
 - [x] Pixel collapsed addresses look right for Telluride Film Festival and Telluride Storage.
 - [x] Owner accepted the iPhone steps chevron.
 - [x] Owner accepted the Pixel steps chevron spacing above the current-road label.
-- [ ] Verify selecting a manifest match collapses the card after the selection is saved.
+- [x] Owner confirmed selecting a manifest match saves it and collapses the card on
+  both iPhone and Pixel during the December 5 retest.
+
+### December 3 — field builds and manifest follow-up
+
+- [x] Owner-only release commit `f6eeb77` pushed to `clean-main`. iPhone build 93 reached
+  Team (Expo) and was installed by the owner. Android build 60 was submitted to Owner Field
+  Test and was in review at the last verified Play Console check.
+- [x] The owner reproduced the locked-note issue on iPhone build 93. Successful Face ID
+  returned to Intel without revealing the note. Hotfix `693ff46` waits for the app to become
+  active after biometric authentication and preserves the lock when the app backgrounds.
+  iPhone build 94 was verified in the one-person Team (Expo) group. The Pixel hotfix job was
+  canceled at the owner’s request. Build 60 predates that hotfix.
+- [x] **Locked notes on iPhone 94:** Owner confirmed an existing note opens after Face ID.
+  The top-right Close X and the Save and Delete button layout passed the owner’s check.
+- [x] **Offline locked note on iPhone 94:** Owner confirmed the downloaded note opens
+  without signal, is read-only, and locks on close. Reopening requires Face ID again.
+- [x] **Monte Spor:** On December 5, the owner confirmed both spellings offered Norwood
+  for review on iPhone and Pixel. Import or edit the stop as
+  `35952 3900 Road, Redvale, CO 81431`. Verify `35952 39.00 Rd` works too. Both spellings
+  should offer **Norwood, CO 81423** as a possible match and wait for a choice.
+  The owner found the stop on re-import with the existing build. The cause of the original
+  miss was unconfirmed. The local lookup replay offered Norwood for both versions.
+  On the blurred re-import, **Review Details** held the lookup until confirmation. The
+  owner used **Save and Find Location** without changing the address and saw the saved
+  excavation stop in Norwood.
+- [x] **New Horizon Mine:** On December 5, the owner confirmed Fifth and 5th offered the
+  same pin on iPhone and Pixel. Use Save and Find with
+  `27646 Fifth Road, Nucla, CO 81424` and repeat with `27646 5th Road`. Both should display
+  the same estimated address for confirmation. Verify that changing the house number or
+  changing Road to Avenue still fails the street identity check. The owner found the stop
+  with **5th Road** on the existing build.
+- [x] **Blurred manifest page verification and route import:** On December 5, the owner
+  confirmed the warning kept **Add to Today’s Route** disabled until the flagged page
+  was verified. After verification, all nine stops appeared in Today’s Route.
+  San Miguel Power and the Norwood excavation business kept their saved FreightIQ matches.
+- [x] **Reviewed photo appearance:** The owner saw the trash button beside the
+  thumbnail and the gold **Page reviewed** status on December 5.
+- [ ] **Remaining photo review checks:** Verify the two footer buttons are compact and
+  centered and scan warnings remain red. **Read Remaining Pages** should be hidden
+  once all photos are scanned and their records are processed. Check the add button label
+  with both an empty and an existing route.
+- [x] **Photo removal:** On December 5, the owner confirmed the stops and saved match
+  stayed in the list after removing the source photo on both phones.
+- [x] **Empty import and photo controls:** On December 5, the owner confirmed
+  **Remove Import** was gray and ignored taps on a blank import. A fresh manifest
+  photo imported successfully, and the thumbnail trash button opened the expected
+  confirmation with Cancel and Remove Photo.
+- [x] **Remove Import with a draft:** On December 5, the owner confirmed on iPhone
+  and Pixel that Cancel kept the draft and confirmed removal cleared the draft while
+  preserving all nine stops in Today’s Route.
+- [x] **Add Manifest Photos multi-select:** On December 5, the owner confirmed two
+  photos could be selected and both thumbnails appeared before reading on iPhone and Pixel.
+- [ ] **Remaining photo picker coverage:** Verify Take Photo, Browse Files, picker
+  cancellation, the eight-page limit, and preservation of edits when adding pages.
+- [x] **Edit delivery safe area:** Owner confirmed the iPhone header now clears the status bar.
+- [ ] **Edit delivery keyboard:** The owner confirmed the control works in Edit delivery.
+  On Pixel, tap an address field and confirm
+  **Hide Keyboard** appears. Dismiss with the button or the keyboard’s Done key and
+  confirm the control disappears. Save and Find should return to the same draft.
+- [ ] **Automatic manifest match:** Save and Find on an expanded stop such as San Miguel
+  Power. A clear saved FreightIQ match should collapse the card after saving. A result
+  that needs driver selection should leave the card open. On December 5, the owner
+  confirmed the blurred San Miguel Power address correction worked on Pixel.
+- [x] **Saved stop confirmation:** On December 5, the owner confirmed on iPhone and Pixel
+  that the compact sheet highlighted **Unit A** for Artistic Systems and **Use Saved Stop**
+  collapsed the card.
+- [ ] **Saved stop confirmation edge cases:** Verify both values stand out when the town
+  or ZIP differs, equivalent formatting stays quiet, and Cancel leaves the card open
+  with the selection unchanged.
+- [ ] **Photo removal, pending app builds:** Correct an address and choose a saved stop,
+  then remove the only source photo. Confirm every stop, edit and selection survives,
+  including after reopening the draft. Verify Source Photo only appears when a source is
+  still present. Add another photo and confirm reading it preserves the existing edits and
+  does not duplicate already-read shipment records.
+- [x] **Offline Ready:** Owner confirmed on December 5 that the stop list starts directly
+  below the green status and **Update Download** is hidden on both phones.
+- [x] **Offline Download update prompt:** The owner confirmed adding a stop changed the
+  route button, which opened the existing download with **Update needed** and
+  **Update Download**.
+- [x] **Offline update label:** The owner confirmed **Update Needed** looks good in the
+  route footer. Screen reader label is **Offline Update Needed**.
+- [x] **Offline stop status and update:** On December 5, the owner confirmed on iPhone
+  and Pixel that Twin Peaks Lodge had a red status before the update and gold after it,
+  and the route button returned to **Offline Ready**.
+- [x] **Offline update review layout:** On December 5, the owner confirmed on iPhone
+  and Pixel that the screen showed **1 stop needs an update**, the new stop was listed
+  first, **Update Download** was at the top, and **Remove Download** was at the bottom.
+- [ ] **Offline update review edge cases:** Verify the count and original route numbers
+  with multiple affected stops, then confirm normal list order and no count after updating.
+- [ ] **Offline download retry:** Verify an incomplete download offers **Retry Download**
+  until a retry succeeds.
+- [x] **Operations Map:** On December 5, the owner confirmed on both phones that
+  the header clears the status bar and Back returns to the board.
+- [ ] **Operations Map alternate entry points:** Check the map from active navigation
+  and an alert, and verify canceling the location picker returns to the condition form.
+- [x] **iPhone live turn list:** The owner confirmed the next-stop separator passed on
+  December 5. During a multi-stop route, expand the
+  top turn card and scroll past the arrival instructions. The separator above the following
+  turns should say **Next stop · 152 Society Dr** or the destination’s street and unit from
+  Today’s Route. Confirm the label advances to the right address after completing a stop
+  and that the turn rows still scroll and collapse normally.
+- [x] **Driving Alerts:** On December 5, both phones retained the 8-hour Settings
+  choice, showed the correct Operations end time after a one-time 4-hour choice, and
+  displayed **Driving Alerts ended** and **Turn Back On** in the expiry test.
+- [ ] **Driving Alerts remaining coverage:** Check the default, remaining prompt paths,
+  and cancellation of the reminder when stopping alerts early.
+
+The manifest follow-up passed TypeScript and 50 focused tests. All four address spellings
+were replayed against live Mapbox with the same lookup code verified on the hosted function.
+Paid production builds remain on hold. No database migration is required for this follow-up.
 
 ### December 2 — owner field-test candidates
 

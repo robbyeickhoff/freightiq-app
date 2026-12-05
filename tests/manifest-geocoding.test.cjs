@@ -15,7 +15,7 @@ test('mailing-town mismatch with matching ZIP is accepted at a parcel',async()=>
 });
 test('different mailing town and ZIP require a same-region postal area within 25 km',async()=>{
  const c=feature();Object.assign(c.properties.match_code,{place:'unmatched',postcode:'unmatched',confidence:'medium'});c.properties.context.place.name='Neighbor';c.properties.context.postcode.name='80001';
- const r=await run(input,url=>url.searchParams.get('types')==='postcode'?[area(39.1,-108)]:[c]);assert.equal(r.result.precise,true);assert.equal(r.requests,2);
+ const r=await run(input,url=>url.searchParams.get('types')==='postcode'?[area(39.1,-108)]:[c]);assert.equal(r.result.precise,false);assert.equal(r.result.autoCandidateId,null);assert.equal(r.result.candidates.length,1);assert.equal(r.result.candidates[0].localityReviewRequired,true);assert.equal(r.requests,2);
  const far=await run(input,url=>url.searchParams.get('types')==='postcode'?[area(40,-108)]:[c]);assert.equal(far.result.precise,false);assert.equal(far.result.candidates.length,0);
 });
 test('missing direction and unknown unit retry stays bounded to supplied postal area',async()=>{
@@ -33,9 +33,41 @@ test('multiple precise entrances are reviewable; interpolated points are not aut
  const r=await run(input,()=>[a,b]);assert.equal(r.result.precise,false);assert.equal(r.result.candidates.length,2);
  const c=feature();c.properties.coordinates.accuracy='interpolated';const approximate=await run(input,()=>[c]);assert.equal(approximate.result.precise,false);assert.equal(approximate.result.candidates.length,1);
 });
+test('Fifth and 5th Road match for review without accepting a different street', async () => {
+  const candidate = feature({
+    name: '27646 5th Road',
+    coordinates: { latitude: 39, longitude: -108, accuracy: 'interpolated' },
+  });
+  candidate.properties.context.address.name = candidate.properties.name;
+  const result = await run({ ...input, street: '27646 Fifth Road' }, () => [candidate]);
+  assert.equal(result.result.candidates.length, 1);
+  assert.equal(result.result.autoCandidateId, null);
+
+  for (const street of ['27646 Sixth Road', '27646 Fifth Avenue', '27647 Fifth Road']) {
+    const mismatch = await run({ ...input, street }, () => [candidate]);
+    assert.equal(mismatch.result.candidates.length, 0);
+  }
+});
 test('every fallback reserves quota; exhaustion and cancellation stop provider requests',async()=>{
  let calls=0,reserves=0;await assert.rejects(()=>geocodeManifestAddress(input,{token:'test',signal:new AbortController().signal,reserve:async()=>++reserves===1,fetch:async()=>{calls++;return Response.json({features:[]})}}),/geocode_quota/);assert.equal(calls,1);
  const controller=new AbortController();controller.abort();await assert.rejects(()=>geocodeManifestAddress(input,{token:'test',signal:controller.signal,reserve:async()=>true,fetch:async()=>{throw Error('must not call')}}),/aborted/);
+});
+test('a .00 road label matches its compact number and keeps the locality review', async () => {
+  const candidate = feature({ name: '35952 3900 Road' });
+  candidate.properties.context.address.name = candidate.properties.name;
+  candidate.properties.context.place.name = 'Neighbor';
+  candidate.properties.context.postcode.name = '80001';
+  Object.assign(candidate.properties.match_code, { place: 'unmatched', postcode: 'unmatched' });
+  const reply = url => url.searchParams.get('types') === 'postcode' ? [area()] : [candidate];
+  const result = await run({ ...input, street: '35952 39.00 Rd' }, reply);
+  assert.equal(result.result.candidates.length, 1);
+  assert.equal(result.result.candidates[0].localityReviewRequired, true);
+  assert.equal(result.result.autoCandidateId, null);
+
+  for (const street of ['35952 39.25 Rd', '35952 3901 Rd', '35953 39.00 Rd']) {
+    const mismatch = await run({ ...input, street }, reply);
+    assert.equal(mismatch.result.candidates.length, 0);
+  }
 });
 test('state codes disambiguate country even when postal code is omitted',async()=>{
  const r=await run({...input,postalCode:''},()=>[feature()]);assert.equal(r.urls[0].searchParams.get('country'),'US');

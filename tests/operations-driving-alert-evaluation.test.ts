@@ -3,6 +3,8 @@ import test from "node:test";
 
 import {
   evaluateNearby,
+  drivingAlertDuration,
+  drivingAlertEndTime,
   validCoordinate,
   safeAlertMessage,
   snapshotCurrent,
@@ -143,4 +145,14 @@ test("pauses alerts when the snapshot is more than thirty minutes old", () => {
   assert.equal(snapshotCurrent(now - SNAPSHOT_MAX_AGE_MS, now), true);
   assert.equal(snapshotCurrent(now - SNAPSHOT_MAX_AGE_MS - 1, now), false);
   assert.equal(snapshotCurrent(null, now), false);
+});
+
+test("Driving Alerts honors supported durations and reads legacy sessions as twelve hours", () => {
+  for (const hours of [4, 8, 12, 16]) {
+    assert.equal(drivingAlertDuration(hours), hours);
+    assert.equal(drivingAlertEndTime(now, hours), now + hours * 3_600_000);
+  }
+  for (const unsupported of [undefined, null, 0, 24, "16"]) {
+    assert.equal(drivingAlertEndTime(now, unsupported), now + 12 * 3_600_000);
+  }
 });

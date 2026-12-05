@@ -116,10 +116,16 @@ A Driving Alerts session starts only while FreightIQ is in the foreground. It en
 - sign-out or account deletion;
 - loss or revocation of required permission;
 - an unrecoverable native task failure; or
-- 12 hours after it began.
+- the selected session duration elapsing.
 
 Additional rules:
 
+- Settings offers 4, 8, 12 or 16 hours, with 12 hours as the default. When Today’s Route
+  offers to start alerts, the driver can use the saved default, choose a duration for that
+  route, or keep alerts off. A one-time choice leaves the saved default intact.
+- Operations shows the session end time. After expiry, the alert control shows
+  **Driving Alerts ended** with **Turn Back On**. A quiet device reminder is scheduled
+  for the end time and canceled when the session is stopped early.
 - Starting a new session replaces any stale session for the active account.
 - Switching accounts stops the old account's session before the new session becomes active.
 - An in-app status affordance must provide a direct stop action.

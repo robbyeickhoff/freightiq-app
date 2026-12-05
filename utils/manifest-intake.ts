@@ -1,4 +1,5 @@
 import { sameGeocodedStreet, sameStreetAddress } from "./address-identity";
+import { abbreviateAddress } from "./address-display";
 import {
   manifestDeliveryKey,
   normalizeManifestAddress,
@@ -41,6 +42,7 @@ export type ManifestCandidate = {
   street?: string;
   postal_code?: string;
   localityVerified?: boolean;
+  localityReviewRequired?: boolean;
 };
 export type ManifestStop = {
   id: string;
@@ -345,6 +347,7 @@ function manifestCandidateAddress(candidate: ManifestCandidate) {
     if (!candidate.freightIqStop || !candidate.city?.trim() || !candidate.state_code?.trim())
       return;
     return {
+      displayStreet: parts.join(", "),
       street: normalizeManifestStreet(parts.join(", ")),
       city: candidate.city,
       region: normalizeManifestRegion(candidate.state_code),
@@ -356,12 +359,48 @@ function manifestCandidateAddress(candidate: ManifestCandidate) {
   const region = normalizeManifestRegion(
     postal ? regionAndPostal.slice(0, postal.index) : regionAndPostal,
   );
+  const displayStreet = parts.slice(0, -1).join(", ");
   return {
-    street: normalizeManifestStreet(parts.slice(0, -1).join(", ")),
+    displayStreet,
+    street: normalizeManifestStreet(displayStreet),
     city: parts[parts.length - 1],
     region,
     postalCode: manifestPostalCode(postal?.[1] ?? ""),
   };
+}
+
+export function manifestSavedStopComparison(stop: ManifestStop, candidate: ManifestCandidate) {
+  const saved = manifestCandidateAddress(candidate);
+  const makeRow = (name: string, address: string, city: string, region: string, postal: string) => {
+    const unit = manifestUnit(address);
+    const unitPrefix = /^(?:unit|suite|ste|apt|apartment|#)\.?\s*[a-z0-9-]+\s*,?\s*(?=\d)/i;
+    const unitSuffix = /(?:\s*,\s*|\s+)(?:(?:unit|suite|ste|apt|apartment)\.?\s+|#\s*)[a-z0-9-]+\s*$/i;
+    const withoutExplicitUnit = address.replace(unitPrefix, "").replace(unitSuffix, "");
+    const street = unit && withoutExplicitUnit === address
+      ? address.replace(/([\s,]+)[a-z]\s*$/i, "")
+      : withoutExplicitUnit;
+    return {
+      name: name.trim(),
+      street: abbreviateAddress(street),
+      unit: unit.toUpperCase(),
+      city: city.trim(),
+      region: normalizeManifestRegion(region).toUpperCase(),
+      postal: manifestPostalCode(postal),
+    };
+  };
+  const manifest = makeRow(stop.name, stop.street, stop.city, stop.state, stop.postalCode);
+  const savedStop = makeRow(candidate.name, saved?.displayStreet ?? candidate.address,
+    saved?.city ?? "", saved?.region ?? "", saved?.postalCode ?? "");
+  const differences = {
+    name: Boolean(manifest.name && savedStop.name &&
+      normalizeManifestName(manifest.name) !== normalizeManifestName(savedStop.name)),
+    street: Boolean(saved && normalizeManifestStreet(manifest.street) !== normalizeManifestStreet(savedStop.street)),
+    unit: manifest.unit !== savedStop.unit,
+    city: Boolean(manifest.city && savedStop.city && manifestTown(manifest.city) !== manifestTown(savedStop.city)),
+    region: Boolean(manifest.region && savedStop.region && manifest.region !== savedStop.region),
+    postal: Boolean(manifest.postal && savedStop.postal && manifest.postal !== savedStop.postal),
+  };
+  return { manifest, savedStop, differences };
 }
 // Postal towns can differ from municipal names. Keep the same delivery address, not a town alias list.
 export function manifestSameDeliveryAddress(
@@ -412,6 +451,12 @@ export function manifestCandidateTownNote(
   stop: ManifestStop,
   candidate: ManifestCandidate,
 ): string | undefined {
+  if (candidate.localityReviewRequired) {
+    const location = [candidate.city, candidate.postal_code].filter(Boolean).join(" ");
+    return location
+      ? `Possible match in ${location}. Confirm this is your delivery location.`
+      : "Town and ZIP differ. Confirm this is your delivery location.";
+  }
   if (manifestPossibleSavedMatch(stop, candidate))
     return "Town or ZIP differs. Confirm this is your delivery location.";
   const address = manifestCandidateAddress(candidate);

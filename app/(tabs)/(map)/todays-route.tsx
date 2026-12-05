@@ -27,9 +27,11 @@ import { NavigationAppPicker } from "@/components/navigation-app-picker";
 import { OperationsDrivingAlertControl } from "@/components/operations-driving-alert-control";
 import {
   drivingAlertStatus,
+  readDrivingAlerts,
   startDrivingAlerts,
   recordDrivingFailure,
 } from "@/utils/operations-driving-alerts";
+import { DRIVING_ALERT_DURATIONS, type DrivingAlertDuration } from "@/utils/operations-driving-alert-evaluation";
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon, type AppIconName } from "@/components/ui/app-icon";
@@ -234,6 +236,10 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   const [positionStopId, setPositionStopId] = useState<string | null>(null);
   const [sequenceSaving, setSequenceSaving] = useState(false);
   const [navigationLaunching, setNavigationLaunching] = useState(false);
+  const [routeAlertChoice, setRouteAlertChoice] = useState<{
+    choose: (hours: DrivingAlertDuration) => void;
+    keepOff: () => void;
+  } | null>(null);
   const [routePlanOpen, setRoutePlanOpen] = useState(false);
   const [routePlanMode, setRoutePlanMode] = useState<"route" | "search">("route");
   const [navigationPickerDestination, setNavigationPickerDestination] =
@@ -482,46 +488,42 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
       continueRoute();
       return;
     }
-    let alertsActive = false;
     try {
-      alertsActive = (await drivingAlertStatus(userId)).active;
+      if ((await drivingAlertStatus(userId)).active) {
+        continueRoute();
+        return;
+      }
+      const { defaultDurationHours } = await readDrivingAlerts(userId);
+      const start = async (hours: DrivingAlertDuration) => {
+        try {
+          await startDrivingAlerts(userId, "route", hours);
+          continueRoute();
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : "Check permissions in Settings.";
+          await recordDrivingFailure(userId, reason);
+          Alert.alert("Driving Alerts unavailable", reason, [
+            { text: "Stay Here" },
+            { text: "Keep Off", onPress: continueRoute },
+          ]);
+        }
+      };
+      Alert.alert(
+        "Driving Alerts for this route?",
+        "Get nearby-condition notifications during navigation. Your location stays on this phone.",
+        [
+          { text: "Keep Off", style: "cancel", onPress: continueRoute },
+          {
+            text: "Change Duration",
+            onPress: () => setRouteAlertChoice({ choose: (hours) => void start(hours), keepOff: continueRoute }),
+          },
+          { text: `Turn On for ${defaultDurationHours} Hours`, onPress: () => void start(defaultDurationHours) },
+        ],
+        { cancelable: false },
+      );
     } catch {
       // An unknown status is not evidence alerts are off. Do not interrupt navigation.
       continueRoute();
-      return;
     }
-    if (!alertsActive) {
-      Alert.alert(
-        "Driving Alerts for this route?",
-        "Get nearby-condition notifications while you use another app. Your location stays on this phone. This optional session uses more battery and can be stopped in FreightIQ.",
-        [
-          { text: "Continue Without Alerts", onPress: () => continueRoute() },
-          {
-            text: "Start Driving Alerts",
-            onPress: () =>
-              void (async () => {
-                try {
-                  await startDrivingAlerts(userId, "route");
-                  continueRoute();
-                } catch (error) {
-                  const reason =
-                    error instanceof Error ? error.message : "Check permissions in Settings.";
-                  await recordDrivingFailure(userId, reason);
-                  Alert.alert("Driving Alerts unavailable", reason, [
-                    { text: "Stay Here" },
-                    {
-                      text: "Continue Without Alerts",
-                      onPress: () => continueRoute(),
-                    },
-                  ]);
-                }
-              })(),
-          },
-        ],
-      );
-      return;
-    }
-    continueRoute();
   }
 
   async function launchStop(stop: TodayRouteStop, staleResolved = false, alertChoiceMade = false) {
@@ -1348,6 +1350,35 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
         }}>{route.execution.status === "active" ? "Resume" : "Start Route"}</AppButton>
       </View> : null}
 
+      <Modal
+        visible={Boolean(routeAlertChoice)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRouteAlertChoice(null)}
+      >
+        <View style={{ flex: 1, justifyContent: "center", padding: 20, backgroundColor: "#0008" }}>
+          <AppCard contentStyle={{ gap: 10, padding: 16 }}>
+            <Text accessibilityRole="header" style={{ ...Typography.sectionTitle, color: colors.textPrimary }}>
+              Driving Alerts duration
+            </Text>
+            <Text style={{ color: colors.textSecondary }}>For this route only.</Text>
+            {DRIVING_ALERT_DURATIONS.map((hours) => (
+              <AppButton key={hours} variant="secondary" onPress={() => {
+                setRouteAlertChoice(null);
+                routeAlertChoice?.choose(hours);
+              }}>
+                {`${hours} hours`}
+              </AppButton>
+            ))}
+            <AppButton variant="tertiary" onPress={() => {
+              setRouteAlertChoice(null);
+              routeAlertChoice?.keepOff();
+            }}>
+              Keep Off
+            </AppButton>
+          </AppCard>
+        </View>
+      </Modal>
       <Modal visible={Boolean(positionStopId)} animationType="slide" onRequestClose={() => setPositionStopId(null)}>
         <SafeAreaProvider>
           <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
