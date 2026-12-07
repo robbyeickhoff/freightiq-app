@@ -1,3 +1,4 @@
+import { readOrToolsOrders } from "./ortools-route-sequence";
 import { exactRouteOrder } from "./exact-route-order";
 import { compareSharedSequences } from "./shared-route-sequence";
 import { searchYardAddresses, type YardLocation } from "./home-base-yard";
@@ -19,6 +20,7 @@ export async function suggestTodayRoute(
   startAddress?: string,
   firstStopId?: string,
   preferences: readonly ScopedRoadPreference[] = [],
+  solverAccessToken?: string,
 ) {
   const token = process.env.EXPO_PUBLIC_MAPBOX_TOKEN?.trim();
   const selectedFirstId = activeStopId ?? firstStopId;
@@ -64,13 +66,34 @@ export async function suggestTodayRoute(
   }
 
   const coordinates = matrixPoints.map(({ lat, lng }) => `${lng},${lat}`).join(";");
-  const query = new URLSearchParams({ access_token: token, annotations: "duration,distance" });
-  const response = await fetch(
-    `https://api.mapbox.com/directions-matrix/v1/mapbox/driving/${coordinates}?${query}`,
-    { signal },
-  );
-  if (!response.ok) throw new Error("Road travel times are unavailable.");
-  const result = await response.json() as { durations?: (number | null)[][]; distances?: (number | null)[][] };
+  type RoadMatrix = { durations?: (number | null)[][]; distances?: (number | null)[][] };
+  async function readMatrix(annotations: string, requestSignal: AbortSignal, approaches?: string): Promise<RoadMatrix> {
+    const query = new URLSearchParams({ access_token: token!, annotations });
+    if (approaches) query.set("approaches", approaches);
+    const response = await fetch(
+      `https://api.mapbox.com/directions-matrix/v1/mapbox/driving/${coordinates}?${query}`,
+      { signal: requestSignal },
+    );
+    if (!response.ok) throw new Error("Road travel times are unavailable.");
+    return await response.json() as RoadMatrix;
+  }
+  const curbController = new AbortController();
+  const abortCurb = () => curbController.abort();
+  signal.addEventListener("abort", abortCurb);
+  if (signal.aborted) abortCurb();
+  const curbTimeout = setTimeout(abortCurb, 4000);
+  const curbRead = readMatrix("duration", curbController.signal, matrixPoints
+    .map(point => point.id === "yard-start" || point.id === "yard-finish" ? "unrestricted" : "curb")
+    .join(";")).catch(() => undefined);
+  let result: RoadMatrix;
+  let curb: RoadMatrix | undefined;
+  try {
+    [result, curb] = await Promise.all([readMatrix("duration,distance", signal), curbRead]);
+  } finally {
+    clearTimeout(curbTimeout);
+    abortCurb();
+    signal.removeEventListener("abort", abortCurb);
+  }
   function travelSeconds(from: string, to: string) {
     const row = indices.get(from);
     const column = indices.get(to);
@@ -79,17 +102,29 @@ export async function suggestTodayRoute(
 
   const finishId = lastStop?.id ?? yardFinish?.id;
   const movable = stops.filter(stop => stop.id !== fixedFirst?.id && stop.id !== lastStop?.id);
-  const exact = exactRouteOrder(movable.map(({ id }) => id), sequencingStartId, finishId, travelSeconds);
-  const roadOrder = exact ?? (() => {
+  const movableIds = movable.map(stop => stop.id);
+  function findOrder(cost: typeof travelSeconds) {
+    const exact = exactRouteOrder(movableIds, sequencingStartId, finishId, cost);
+    if (exact) return { ...exact, exact: true };
     const { proposedIds, proposedSeconds } = compareSharedSequences({
-      stops: movable.map(({ id }) => ({ id, roadKey: "" })),
+      stops: movableIds.map(id => ({ id, roadKey: "" })),
       startId: sequencingStartId,
       finishId,
       areaKey: "",
-      travelSeconds,
+      travelSeconds: cost,
     }, []);
-    return { ids: proposedIds, seconds: proposedSeconds };
-  })();
+    return { ids: proposedIds, seconds: proposedSeconds, exact: false };
+  }
+  function curbCost(from: string, to: string) {
+    const seconds = travelSeconds(from, to);
+    const curbSeconds = curb?.durations?.[indices.get(from)!]?.[indices.get(to)!];
+    return typeof curbSeconds === "number" && Number.isFinite(curbSeconds) && Number.isFinite(seconds)
+      ? seconds + Math.min(20, Math.max(0, curbSeconds - seconds))
+      : seconds;
+  }
+  const solverOrders = await readOrToolsOrders(sequencingStartId, movableIds, finishId,
+    travelSeconds, curb?.durations ? curbCost : undefined, signal, solverAccessToken);
+  const roadOrder = solverOrders?.road ?? findOrder(travelSeconds);
   const fixedPrefix = fixedFirst ? [fixedFirst] : [];
   const fixedSuffix = lastStop ? [lastStop] : [];
   const originalOrder = [...fixedPrefix, ...movable, ...fixedSuffix];
@@ -102,13 +137,27 @@ export async function suggestTodayRoute(
     ...roadOrder.ids.map(id => deliveryById.get(id)!),
     ...fixedSuffix,
   ];
-  // Keep the current order when the predicted driving times are effectively tied.
-  const baseline = roadOrder.seconds < originalSeconds - 0.01 ? proposedOrder : originalOrder;
-  // Evaluate each matching preference against the same road-time baseline.
+  const fastest = roadOrder.seconds < originalSeconds - 0.01 ? proposedOrder : originalOrder;
+  function scoreOrder(order: TodayRouteStop[], cost: typeof travelSeconds) {
+    const ids = [...order.filter(stop => stop.id !== fixedFirst?.id).map(stop => stop.id),
+      ...(yardFinish ? [yardFinish.id] : [])];
+    return ids.reduce((sum, id, index) => sum + cost(ids[index - 1] ?? sequencingStartId, id), 0);
+  }
+  // Curbside routing gives a road-based signal for easier turns. Cap each penalty
+  // and the total drive-time tradeoff so it can only influence a close decision.
+  const curbOrder = curb?.durations ? solverOrders?.curbside ?? findOrder(curbCost) : undefined;
+  const curbCandidate = curbOrder
+    ? [...fixedPrefix, ...curbOrder.ids.map(id => deliveryById.get(id)!), ...fixedSuffix]
+    : fastest;
+  const preferredCurbside = scoreOrder(curbCandidate, travelSeconds) <= scoreOrder(fastest, travelSeconds) + 60 &&
+    scoreOrder(curbCandidate, curbCost) < scoreOrder(fastest, curbCost) - 0.01;
+  const baseline = preferredCurbside ? curbCandidate : fastest;
+  // Evaluate each matching preference against the proposed order, while keeping
+  // its detour limit relative to the fastest road-time order.
   // Apply at most one, so independently reviewed rules cannot stack detours.
   const guidance = !activeStopId && fixedFirst ? preferences
     .filter(rule => inLearningBounds(fixedFirst, rule.entryBounds))
-    .map(rule => compareSharedSequences({
+    .map(rule => ({ rule, result: compareSharedSequences({
       stops: movable.map((stop) => ({ id: stop.id, roadKey: learningRoadGroup(stop, rule) })),
       startId: sequencingStartId,
       finishId,
@@ -116,8 +165,10 @@ export async function suggestTodayRoute(
       direction: rule.direction,
       baselineIds: baseline.filter(stop => stop.id !== fixedFirst.id && stop.id !== lastStop?.id).map(stop => stop.id),
       travelSeconds,
-    }, [rule]))
-    .filter(result => result.appliedPreferences.length > 0)
+    }, [rule]) }))
+    .filter(({ rule, result }) => result.appliedPreferences.length > 0 &&
+      result.proposedSeconds <= scoreOrder(fastest, travelSeconds) + rule.maxExtraSeconds)
+    .map(({ result }) => result)
     .sort((first, second) => first.proposedSeconds - second.proposedSeconds ||
       first.appliedPreferences[0].id.localeCompare(second.appliedPreferences[0].id))[0] : undefined;
   const appliedPreferences = guidance?.appliedPreferences ?? [];
@@ -145,12 +196,14 @@ export async function suggestTodayRoute(
   const legs = routeLegs(order);
   return {
     order,
+    originalOrder,
     estimatedSeconds: legs.reduce((sum, leg) => sum + leg.seconds, 0),
     estimatedMeters: distanceMeters(legs),
     originalSeconds: originalSeconds + (start.id === sequencingStartId ? 0 : travelSeconds(start.id, sequencingStartId)),
     originalMeters: distanceMeters(routeLegs(originalOrder)),
     legs,
-    exact: Boolean(exact),
+    exact: roadOrder.exact,
+    preferredCurbside: preferredCurbside && !guidance,
     appliedPreferences,
     startLabel: startYard?.label ?? fixedFirst?.name,
     startsAtDelivery: !startYard,

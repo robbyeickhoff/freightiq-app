@@ -296,6 +296,26 @@ test('photo uncertainty explains the confirmation action before any saved-stop s
  assert.doesNotMatch(message,/No matching|not found/i);
 });
 
+test('a confidently read address can surface a truncated-name match for confirmation',()=>{
+ const stop=m.groupManifestPages([page('name-review',[shipment({
+   consigneeName:'Fortenberry & Ricks Constructi',consigneeReviewState:'needs_review',
+ })])])[0];
+ const saved={id:'saved',name:'Fortenberry and Ricks Construction',address:'120 N Main St, Ouray, CO 81427',lat:38,lng:-108,freightIqStop:true};
+ const candidates=[saved,{...saved,id:'other',name:'Different Construction'},
+   {...saved,id:'unit',address:'120 N Main St Unit 2, Ouray, CO 81427'},
+   {...saved,id:'private',freightIqStop:false}];
+ assert.equal(m.manifestNeedsReview(stop),true);
+ assert.equal(m.manifestCanLookUpLocation(stop),true);
+ assert.deepEqual(Array.from(m.manifestChoicesForStop({...stop,candidates}),c=>c.id),['saved']);
+ assert.equal(m.selectManifestMatch(stop,candidates),undefined);
+ const confirmed={...stop,reviewed:true,confirmedSavedStop:saved};
+ assert.equal(m.selectManifestMatch(confirmed,candidates).id,'saved');
+ for(const incomplete of [{...stop,city:''},{...stop,shipments:stop.shipments.map(s=>({...s,addressReviewState:'needs_review'}))}]) {
+   assert.equal(m.manifestCanLookUpLocation(incomplete),false);
+   assert.equal(m.manifestChoicesForStop({...incomplete,candidates}).length,0);
+ }
+});
+
 test('manifest replacement resets only the route, deduplicates new entries and rejects unsafe replacement',()=>{
  const now=new Date('2026-12-01T12:00:00Z');
  const input={id:'old',name:'Old stop',address:'1 Main St, Ouray, CO',lat:38,lng:-108,freightIqStop:true};

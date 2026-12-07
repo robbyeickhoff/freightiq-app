@@ -59,14 +59,16 @@
       "extends": "production-road-restriction-test",
       "env": {
         "EXPO_PUBLIC_MANIFEST_INTAKE": "1",
-        "EXPO_PUBLIC_ROUTE_LEARNING_PILOT": "1"
+        "EXPO_PUBLIC_ROUTE_LEARNING_PILOT": "1",
+        "EXPO_PUBLIC_ROUTE_SOLVER_URL": "https://route-solver.vercel.app/sequence"
       }
     },
     "production-owner-manifest-android": {
       "extends": "production-android-navigation",
       "env": {
         "EXPO_PUBLIC_MANIFEST_INTAKE": "1",
-        "EXPO_PUBLIC_ROUTE_LEARNING_PILOT": "1"
+        "EXPO_PUBLIC_ROUTE_LEARNING_PILOT": "1",
+        "EXPO_PUBLIC_ROUTE_SOLVER_URL": "https://route-solver.vercel.app/sequence"
       }
     }
   },

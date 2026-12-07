@@ -45,6 +45,7 @@ app-example
 # Separate workspaces and local native backups that are not part of the mobile app
 /freightiq-site
 /routing-lab
+/route-solver
 /android.backup-before-prebuild
 
 # Social-media exports are not mobile application build inputs

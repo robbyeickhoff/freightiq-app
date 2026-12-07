@@ -160,6 +160,12 @@ export function manifestNeedsReview(stop: ManifestStop): boolean {
     )
   );
 }
+export function manifestCanLookUpLocation(stop: ManifestStop): boolean {
+  return !manifestNeedsReview(stop) || (
+    Boolean(stop.street.trim() && stop.city.trim() && stop.state.trim()) &&
+    stop.shipments.every(shipment => shipment.addressReviewState === "confident")
+  );
+}
 export function manifestReviewMessage(stop: ManifestStop): string | undefined {
   if (stop.excluded) return;
   if (manifestNeedsReview(stop)) return "Some details read from the photo need your confirmation. Tap Review Details, then Save and Find Location to search for a saved stop.";
@@ -485,6 +491,19 @@ export function manifestSavedStopQueries(stop: ManifestStop): string[] {
   ];
 }
 export function manifestChoicesForStop(stop: ManifestStop): ManifestCandidate[] {
+  if (manifestNeedsReview(stop)) {
+    if (!manifestCanLookUpLocation(stop)) return [];
+    const words = manifestNameWords(stop.name);
+    const name = words.join(" ");
+    const lastWord = words[words.length - 1];
+    return manifestLocationChoices(stop.candidates.filter(candidate => {
+      if (!candidate.freightIqStop || !manifestSameDeliveryAddress(stop, candidate) ||
+          manifestUnit(stop.street) !== manifestUnit(manifestCandidateAddress(candidate)?.displayStreet ?? ""))
+        return false;
+      return manifestNamesCompatible(stop.name, candidate.name) ||
+        (words.length >= 3 && lastWord.length >= 5 && manifestNameWords(candidate.name).join(" ").startsWith(name));
+    }));
+  }
   const choices = manifestLocationChoices(
     stop.candidates.filter((candidate) => manifestSameDeliveryAddress(stop, candidate, true) || manifestPossibleSavedMatch(stop, candidate) ||
       (candidate.freightIqStop && manifestNamesCompatible(stop.name, candidate.name) && manifestIncompleteBusinessMatch(stop, candidate))),

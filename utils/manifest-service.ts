@@ -4,6 +4,7 @@ import {
   manifestChoicesForStop,
   manifestSavedStopQueries,
   manifestNeedsReview,
+  manifestCanLookUpLocation,
   manifestSameDeliveryAddress,
   manifestPossibleSavedMatch,
   selectManifestMatch,
@@ -49,7 +50,7 @@ export async function resolveManifestStop(
   signal: AbortSignal,
   refreshSaved = false,
 ): Promise<ManifestStop> {
-  if (manifestNeedsReview(stop))
+  if (!manifestCanLookUpLocation(stop))
     return {
       ...stop,
       resolution: undefined,
@@ -142,8 +143,9 @@ export async function resolveManifestStop(
   }
   const saved = [...found.values()];
   const candidates = [...saved, ...addresses];
-  const choices = manifestChoicesForStop({ ...stop, candidates });
   const context = { ...stop, candidates };
+  if (manifestNeedsReview(stop)) return { ...context, resolution: undefined, issue: undefined };
+  const choices = manifestChoicesForStop(context);
   const exact = selectManifestMatch(context, saved);
   if (exact) return { ...stop, resolution: exact, candidates, issue: undefined };
   // Only precise, component-consistent geocoding can be automatically accepted.

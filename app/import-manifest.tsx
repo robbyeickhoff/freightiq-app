@@ -43,6 +43,7 @@ import {
   manifestPossibleSavedMatch,
   manifestSavedStopComparison,
   manifestNeedsReview,
+  manifestCanLookUpLocation,
   manifestReviewMessage,
   mergeSelectedManifestStops,
   splitManifestStop,
@@ -366,11 +367,11 @@ export default function ImportManifest() {
       }
       const stops = [...d.stops, ...groupManifestPages(unprocessedManifestPages(d))];
       d = { ...d, stops };
-      setPendingMatchIds(new Set(stops.filter(stop => !stop.excluded && !stop.resolution && !manifestNeedsReview(stop)).map(stop => stop.id)));
+      setPendingMatchIds(new Set(stops.filter(stop => !stop.excluded && !stop.resolution && manifestCanLookUpLocation(stop)).map(stop => stop.id)));
       await commit(d, g);
       for (const stop of d.stops) {
         if (signal.aborted || g !== generation.current) return;
-        if (stop.excluded || stop.resolution || manifestNeedsReview(stop)) continue;
+        if (stop.excluded || stop.resolution || !manifestCanLookUpLocation(stop)) continue;
         setBusy("Finding saved stops and addresses…");
         try {
           const resolved = await resolveManifestStop(stop, signal);
@@ -392,7 +393,7 @@ export default function ImportManifest() {
   async function refreshSavedStops() {
     await run("Rechecking stop list…", async (g, signal) => {
       let d = current.current!;
-      const pending = d.stops.filter(s => !s.excluded && !manifestNeedsReview(s));
+      const pending = d.stops.filter(s => !s.excluded && manifestCanLookUpLocation(s));
       setPendingMatchIds(new Set(pending.map(stop => stop.id)));
       let failures = 0;
       for (const [index, stop] of pending.entries()) {
@@ -761,7 +762,7 @@ export default function ImportManifest() {
                     <Text style={muted}>{manifestStreetSummary(s.street) || "Street address missing"}</Text>
                     {s.shipments.length > 1 ? <Text style={[styles.summaryStatus, { color: colors.accentStrong }]}>{s.shipments.length} shipments combined · 1 stop</Text> : null}
                     <Text style={[styles.summaryStatus, { color: pendingMatchIds.has(s.id) ? colors.textSecondary : !s.excluded && (!s.resolution || manifestNeedsReview(s)) ? colors.accentStrong : s.resolution?.freightIqStop ? colors.success : colors.textSecondary }]}>
-                      {s.excluded ? "Excluded" : pendingMatchIds.has(s.id) ? "Looking for a match…" : manifestNeedsReview(s) ? "Check photo details" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && manifestChoicesForStop(s).some(c => c.freightIqStop) ? "Needs attention · Possible saved stop match" : !s.resolution ? "Needs attention · Choose location" : "Address located"}
+                      {s.excluded ? "Excluded" : pendingMatchIds.has(s.id) ? "Looking for a match…" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && manifestChoicesForStop(s).some(c => c.freightIqStop) ? "Needs attention · Possible saved stop match" : manifestNeedsReview(s) ? "Review stop details" : !s.resolution ? "Needs attention · Choose location" : "Address located"}
                     </Text>
                   </View>
                   <AppIcon name="chevronRight" color={colors.textSecondary} size={22}
@@ -778,7 +779,7 @@ export default function ImportManifest() {
                     {s.resolution?.freightIqStop ? (
                       <Text style={[muted, { fontWeight: "600" }]}>Saved stop: {s.resolution.name}</Text>
                     ) : null}
-                    {pendingMatchIds.has(s.id) ? null : !s.resolution && !s.excluded && !manifestNeedsReview(s) && manifestChoicesForStop(s).some(c => c.freightIqStop)
+                    {pendingMatchIds.has(s.id) ? null : !s.resolution && !s.excluded && manifestChoicesForStop(s).some(c => c.freightIqStop)
                       ? <Text style={[text, { fontWeight: "600" }]}>Possible Match</Text>
                       : manifestReviewMessage(s) ? <Text style={muted}>{manifestReviewMessage(s)}</Text> : null}
                     {!s.resolution && !s.excluded
@@ -786,7 +787,7 @@ export default function ImportManifest() {
                           <AppButton
                             key={c.id}
                             variant="secondary"
-                            disabled={!!busy || manifestNeedsReview(s)}
+                            disabled={!!busy}
                             onPress={() => {
                               if (c.freightIqStop) {
                                 setSavedMatch({ draftId: draft.id, userId: draft.userId, stopId: s.id, candidateId: c.id });
@@ -1032,7 +1033,7 @@ export default function ImportManifest() {
                     if (busy || !savedMatch || !matchStop || !matchCandidate ||
                       current.current?.id !== savedMatch.draftId || current.current.userId !== savedMatch.userId) return;
                     const { id, name, address } = matchCandidate;
-                    void updateStop({ ...matchStop, resolution: matchCandidate, issue: undefined,
+                    void updateStop({ ...matchStop, reviewed: true, resolution: matchCandidate, issue: undefined,
                       confirmedSavedStop: { id, name, address } });
                   }}>Use Saved Stop</AppButton>
                 </View>
