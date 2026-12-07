@@ -9,6 +9,11 @@ import {
   useState,
 } from "react";
 
+import {
+  hasRouteCorrection, sameDeliveryOrder, updateRouteCorrection, type RouteCorrectionReason,
+} from "@/utils/route-correction-evidence";
+import { routeLearningPilotEnabled } from "@/utils/route-learning-pilot";
+import { archiveCorrectionReview } from "@/utils/route-correction-review";
 import { clearManifestDraft } from "@/utils/manifest-storage";
 import { supabase } from "@/utils/supabase";
 import { stopRouteDrivingAlerts } from "@/utils/operations-driving-alerts";
@@ -55,7 +60,8 @@ type TodayRouteContextValue = {
   moveStop: (stopId: string, offset: -1 | 1) => Promise<void>;
   removeStop: (stopId: string) => Promise<void>;
   refreshStops: (stops: RouteStopInput[]) => Promise<void>;
-  reorderStops: (stops: TodayRouteStop[]) => Promise<void>;
+  reorderStops: (stops: TodayRouteStop[], suggestedFrom?: string[]) => Promise<void>;
+  saveCorrectionReason: (chosenIds: string[], reasons: RouteCorrectionReason[]) => Promise<void>;
   route: TodayRoute;
   startFresh: () => Promise<void>;
   userId: string | null;
@@ -205,14 +211,58 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
     async (stopId: string) => enqueue(() => persist(removeRouteStop(routeRef.current, stopId))),
     [enqueue, persist],
   );
+  const persistReorder = useCallback(async (before: TodayRoute, after: TodayRoute, suggestedFrom?: string[]) => {
+    if (after === before) {
+      if (suggestedFrom) throw new Error("The route changed. Preview a new suggestion.");
+      return;
+    }
+    if (!__DEV__ && !routeLearningPilotEnabled) return persist(after);
+    const beforeIds = before.stops.filter(stop => stop.status === "upcoming").map(stop => stop.id);
+    const afterIds = after.stops.filter(stop => stop.status === "upcoming").map(stop => stop.id);
+    if (suggestedFrom && !sameDeliveryOrder(suggestedFrom, beforeIds)) {
+      throw new Error("The route changed. Preview a new suggestion.");
+    }
+    const evidence = suggestedFrom
+      ? { suggestedIds: afterIds, chosenIds: afterIds, reason: null }
+      : updateRouteCorrection(before.correctionEvidence, beforeIds, afterIds);
+    await persist(evidence ? { ...after, correctionEvidence: evidence } : after);
+  }, [persist]);
+
   const moveStop = useCallback(
     async (stopId: string, offset: -1 | 1) =>
-      enqueue(() => persist(moveUpcomingStop(routeRef.current, stopId, offset))),
-    [enqueue, persist],
+      enqueue(() => persistReorder(routeRef.current, moveUpcomingStop(routeRef.current, stopId, offset))),
+    [enqueue, persistReorder],
   );
   const reorderStops = useCallback(
-    async (stops: TodayRouteStop[]) =>
-      enqueue(() => persist(reorderUpcomingStops(routeRef.current, stops))),
+    async (stops: TodayRouteStop[], suggestedFrom?: string[]) =>
+      enqueue(() => persistReorder(routeRef.current, reorderUpcomingStops(routeRef.current, stops), suggestedFrom)),
+    [enqueue, persistReorder],
+  );
+  const saveCorrectionReason = useCallback(
+    async (chosenIds: string[], reasons: RouteCorrectionReason[]) =>
+      enqueue(async () => {
+        const current = routeRef.current;
+        const evidence = current.correctionEvidence;
+        if ((!__DEV__ && !routeLearningPilotEnabled) || !evidence || !hasRouteCorrection(evidence) ||
+            !sameDeliveryOrder(evidence.chosenIds, chosenIds) ||
+            !sameDeliveryOrder(chosenIds, current.stops.filter(stop => stop.status === "upcoming").map(stop => stop.id))) {
+          throw new Error("The route changed. Review the current order.");
+        }
+        const userId = userIdRef.current;
+        if (!userId) throw new Error("Sign in to save your correction.");
+        const [reason, ...additionalReasons] = [...new Set(reasons)];
+        if (!reason) throw new Error("Select a correction reason.");
+        const correctionEvidence = { ...evidence, reason, additionalReasons };
+        await archiveCorrectionReview(userId, {
+          ...correctionEvidence,
+          routeKey: `${current.date}:${current.createdAt}`,
+          recordedAt: new Date().toISOString(),
+          stops: current.stops.filter(stop => chosenIds.includes(stop.id)).map(({ id, address, lat, lng }) =>
+            ({ id, address, lat, lng })),
+        });
+        if (userId !== userIdRef.current) throw new Error("Route account changed. Please try again.");
+        await persist({ ...current, correctionEvidence });
+      }),
     [enqueue, persist],
   );
   const refreshStops = useCallback(
@@ -277,6 +327,7 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
       removeStop,
       refreshStops,
       reorderStops,
+      saveCorrectionReason,
       route,
       startFresh,
       userId,
@@ -297,6 +348,7 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
       removeStop,
       refreshStops,
       reorderStops,
+      saveCorrectionReason,
       route,
       startFresh,
       userId,

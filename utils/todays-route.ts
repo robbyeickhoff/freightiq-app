@@ -1,3 +1,4 @@
+import { parseRouteCorrectionEvidence, type RouteCorrectionEvidence } from "./route-correction-evidence";
 import { normalizeAddressText } from "./address-identity";
 import { manifestDeliveryKey } from "./manifest-identity";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -20,6 +21,7 @@ export type TodayRouteStop = {
 };
 
 export type TodayRoute = {
+  correctionEvidence?: RouteCorrectionEvidence;
   execution: RouteExecution;
   createdAt: string;
   date: string;
@@ -155,7 +157,9 @@ export function parseTodayRoute(value: string | null): TodayRoute | null {
     const uniqueIds = new Set(stops.map((stop) => stop!.id));
     if (uniqueIds.size !== stops.length || stops.length > TODAY_ROUTE_MAX_STOPS) return null;
 
+    const correctionEvidence = parseRouteCorrectionEvidence(parsed.correctionEvidence);
     return {
+      ...(correctionEvidence ? { correctionEvidence } : {}),
       execution: restoreExecution(parsed.execution, stops as TodayRouteStop[]),
       createdAt: parsed.createdAt,
       date: parsed.date,

@@ -5,6 +5,7 @@ import EndOfRouteReview from './components/EndOfRouteReview'
 import type { ReviewStage, SandboxLesson } from './components/EndOfRouteReview'
 import ManifestIntake from './components/ManifestIntake'
 import ManifestRouteSetup from './components/ManifestRouteSetup'
+import SharedRoadFlowPreview from './components/SharedRoadFlowPreview'
 import ManifestRouteProposalReview from './components/ManifestRouteProposalReview'
 import ManifestRouteExecution from './components/ManifestRouteExecution'
 import ManifestRouteHistory from './components/ManifestRouteHistory'
@@ -1007,6 +1008,9 @@ function App() {
           </button>
         </section>
       ) : null}
+
+      {import.meta.env.DEV && import.meta.env.VITE_ROUTING_LAB_ROAD_FLOW_TEST === 'true' &&
+        <SharedRoadFlowPreview accessToken={session.access_token} />}
 
       <section className="mode-banner" aria-label="Current environment">
         <span className="status-dot" aria-hidden="true" />

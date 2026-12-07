@@ -667,7 +667,7 @@ export default function ImportManifest() {
                         {p.result.status === "partial"
                           ? p.reviewedPartial
                             ? "Page reviewed."
-                            : "The scan flagged this photo for review. If every delivery is listed, confirm below."
+                            : "The scan flagged this photo for review. If every delivery is listed, verify below."
                           : "This page could not be read. Replace it with a clearer photo or remove it."}
                       </Text>
                     ) : null}

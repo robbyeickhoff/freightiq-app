@@ -21,6 +21,31 @@ const distance = (a: { lat: number; lng: number }, b: { lat: number; lng: number
   return 6371000 * 2 * Math.asin(Math.sqrt(Math.sin((a.lat - b.lat) * r / 2) ** 2 +
     Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin((a.lng - b.lng) * r / 2) ** 2));
 };
+const usHighwayStates = `Alabama:AL|Alaska:AK|Arizona:AZ|Arkansas:AR|California:CA|Colorado:CO|Connecticut:CT|Delaware:DE|District of Columbia:DC|Florida:FL|Georgia:GA|Hawaii:HI|Idaho:ID|Illinois:IL|Indiana:IN|Iowa:IA|Kansas:KS|Kentucky:KY|Louisiana:LA|Maine:ME|Maryland:MD|Massachusetts:MA|Michigan:MI|Minnesota:MN|Mississippi:MS|Missouri:MO|Montana:MT|Nebraska:NE|Nevada:NV|New Hampshire:NH|New Jersey:NJ|New Mexico:NM|New York:NY|North Carolina:NC|North Dakota:ND|Ohio:OH|Oklahoma:OK|Oregon:OR|Pennsylvania:PA|Rhode Island:RI|South Carolina:SC|South Dakota:SD|Tennessee:TN|Texas:TX|Utah:UT|Vermont:VT|Virginia:VA|Washington:WA|West Virginia:WV|Wisconsin:WI|Wyoming:WY`.split("|").map(pair => pair.split(":"));
+
+function numberedHighway(street: string, region: string) {
+  const state = usHighwayStates.find(([name, code]) =>
+    [name.toLowerCase(), code.toLowerCase()].includes(region.trim().toLowerCase()));
+  if (!state) return;
+  const [name, code] = state;
+  const [base, ...unit] = normalizeStreet(street).split(" unit ");
+  const match = base.match(/^(\d+[a-z]?) (.+?) (\d+[a-z]?)(?: (n|s|e|w|ne|nw|se|sw))?$/);
+  if (!match) return;
+  const [, house, label, number, direction = ""] = match;
+  const stateName = normalizeStreet(name);
+  const stateCode = code.toLowerCase();
+  let family: string;
+  if (/^(?:us|u s|united states)(?: hwy| rte)?$/.test(label)) family = "US Highway";
+  else if (/^(?:i|interstate)(?: hwy| rte)?$/.test(label)) family = "Interstate";
+  else if (/^(?:cr|county (?:rd|hwy|rte))$/.test(label)) family = "County Road";
+  else if (["sh", "sr", "state hwy", "state rte", "hwy", "rte", stateCode, stateName,
+    stateCode + " hwy", stateCode + " rte", stateName + " hwy", stateName + " rte"].includes(label)) {
+    family = name + " Highway";
+  } else return;
+  return { house, family, number, direction, unit: unit.join(" unit "),
+    expanded: [house, family, number, direction, ...unit.flatMap(value => ["unit", value])].filter(Boolean).join(" ") };
+}
+
 export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
   const postal = a.postalCode.trim().toUpperCase();
   const usRegions = new Set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR VI GU AS MP".split(" "));
@@ -44,6 +69,7 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
     return Array.isArray(data.features) ? data.features.slice(0, 5) : [];
   }
   const structured = { address_line1: a.street, place: a.city, region: a.state, postcode: postal, types: "address,secondary_address" };
+  const highway = country === "US" ? numberedHighway(a.street, a.state) : undefined;
   let features = await request(structured);
   let postalCenter: { lat: number; lng: number } | undefined;
   function core(f: Feature) {
@@ -53,16 +79,27 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
     const base = text(p.context?.address?.name) || text(p.name);
     const unit = text(p.context?.secondary_address?.identifier);
     const street = unit ? `${base} unit ${unit}` : base;
-    if (!sameGeocodedStreet(a.street, street)) return;
+    const mappedHighway = highway ? numberedHighway(street, a.state) : undefined;
+    const sameHighway = highway && mappedHighway && highway.house === mappedHighway.house &&
+      highway.family === mappedHighway.family && highway.number === mappedHighway.number &&
+      (!highway.direction || !mappedHighway.direction || highway.direction === mappedHighway.direction) &&
+      (!highway.unit || !mappedHighway.unit || highway.unit === mappedHighway.unit);
+    if (highway ? !sameHighway : !sameGeocodedStreet(a.street, street)) return;
     // A supplied house number must be present and match; never accept a street centroid.
     if (p.match_code?.address_number !== "matched") return;
-    return { p, point, street };
+    // Keep the verified input alias for existing app builds' street check.
+    // The display address still uses the provider's full address.
+    return { p, point, street: sameHighway ? a.street : street, identityStreet: mappedHighway?.expanded ?? street };
   }
   function local(f: Feature) {
     const c = core(f);
     return c && (c.p.match_code?.place === "matched" ||
       (!!postal && c.p.match_code?.postcode === "matched") ||
       (postalCenter && distance(c.point, postalCenter) <= 25000)) ? c : undefined;
+  }
+  if (!features.some(local) && highway &&
+      highway.expanded.toLowerCase() !== a.street.trim().toLowerCase()) {
+    features = [...features, ...await request({ ...structured, address_line1: highway.expanded })];
   }
   // Postal towns/ZIPs can straddle delivery localities. Verify the supplied postal
   // area before accepting a precise neighboring address, never an arbitrary distant result.
@@ -89,16 +126,19 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
     }
   }
   const candidates: GeocodedCandidate[] = [], preciseIds: string[] = [];
+  const candidateStreets: string[] = [];
   for (const feature of features) {
     const c = local(feature);
     if (!c) continue;
-    const { p, point, street } = c;
+    const { p, point, street, identityStreet } = c;
     // A nearby match with two conflicting locality components needs a driver choice.
     const localityReviewRequired = !!postal &&
       p.match_code?.place !== "matched" && p.match_code?.postcode !== "matched";
-    if (candidates.some(prior => normalizeStreet(prior.street) === normalizeStreet(street) && distance(prior, point) < 20)) continue;
+    const streetKey = normalizeStreet(identityStreet);
+    if (candidates.some((prior, index) => candidateStreets[index] === streetKey && distance(prior, point) < 20)) continue;
     if (candidates.length >= 5) break;
     const id = `geocode:${text(p.mapbox_id) || candidates.length}`;
+    candidateStreets.push(streetKey);
     candidates.push({ id, name: p.full_address, address: p.full_address, street,
       city: text(p.context?.place?.name), state_code: text(p.context?.region?.region_code) || a.state,
       country_code: text(p.context?.country?.country_code).toUpperCase(), postal_code: text(p.context?.postcode?.name),

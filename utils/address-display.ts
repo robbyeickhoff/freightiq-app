@@ -1,3 +1,5 @@
+import { normalizeManifestRegion } from "./manifest-identity";
+
 // Presentation only. Never use abbreviated text for storage, search or routing.
 export const ROAD_TYPE_ABBREVIATIONS: Record<string, string> = {
   avenue: "Ave", boulevard: "Blvd", circle: "Cir", court: "Ct", crescent: "Cres",
@@ -28,6 +30,17 @@ export function abbreviateAddress(value: string): string {
 }
 export function displayStopName(value: string): string {
   return /^\d+[a-z]?(?:-\d+)?\s/i.test(value) ? abbreviateAddress(value) : value;
+}
+
+export function displayRouteEndpointAddress(address: string): string {
+  const short = abbreviateAddress(address).replace(/,\s*United States(?: of America)?\.?\s*$/i, "").trim();
+  return short.replace(
+    /(,\s*)([a-z][a-z ]*?)(?=\s+(?:\d{5}(?:-\d{4})?|[a-z]\d[a-z]\s?\d[a-z]\d)(?:\s*$|,)|\s*$)/i,
+    (original, separator: string, region: string) => {
+      const code = normalizeManifestRegion(region);
+      return /^[a-z]{2}$/.test(code) ? separator + code.toUpperCase() : original;
+    },
+  );
 }
 
 export function displayRouteStreet(address: string): string {

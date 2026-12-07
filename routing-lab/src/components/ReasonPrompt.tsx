@@ -1,14 +1,6 @@
-const reasonOptions = [
-  'Better road flow',
-  'Better setup for previous or next stop',
-  'Right-turn advantage',
-  'Trailer access',
-  'Time constraint',
-  'Pickup',
-  'Customer-specific reason',
-  'Vehicle positioning',
-  'Other',
-] as const
+import { routeCorrectionReasons } from '../../../utils/route-correction-evidence'
+
+const reasonOptions = Object.values(routeCorrectionReasons)
 
 type ReasonPromptProps = {
   description: string

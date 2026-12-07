@@ -72,3 +72,40 @@ test('a .00 road label matches its compact number and keeps the locality review'
 test('state codes disambiguate country even when postal code is omitted',async()=>{
  const r=await run({...input,postalCode:''},()=>[feature()]);assert.equal(r.urls[0].searchParams.get('country'),'US');
 });
+
+test('numbered highway aliases use the expanded lookup for any supported state and route number', async () => {
+  for (const [region, alias, expanded] of [
+    ['CO', '120 CO-145', '120 Colorado Highway 145'],
+    ['CO', '120 SH-62', '120 Colorado Highway 62'],
+    ['CO', '120 Hwy 62', '120 Colorado Highway 62'],
+    ['CO', '120 CO 62', '120 Colorado Highway 62'],
+    ['UT', '120 SR 24', '120 Utah Highway 24'],
+    ['CO', '120 US-50', '120 US Highway 50'],
+    ['CO', '120 I-70', '120 Interstate 70'],
+    ['CO', '120 CR-10', '120 County Road 10'],
+  ]) {
+    const candidate = feature({ name: expanded });
+    candidate.properties.context.address.name = expanded;
+    candidate.properties.context.region.region_code = region;
+    const result = await run({ ...input, state: region, street: alias }, url =>
+      url.searchParams.get('address_line1') === expanded ? [candidate] : []);
+    assert.equal(result.requests, 2, alias);
+    assert.equal(result.reservations, 2, alias);
+    assert.equal(result.result.precise, true, alias);
+    assert.equal(result.result.candidates[0].street, alias, alias);
+  }
+});
+
+test('numbered highway aliases keep house, route family, number, direction and unit checks', async () => {
+  for (const street of [
+    '121 Colorado Highway 62 N Unit 2', '120 US Highway 62 N Unit 2',
+    '120 County Road 62 N Unit 2', '120 Colorado Highway 63 N Unit 2',
+    '120 Colorado Highway 62 S Unit 2', '120 Colorado Highway 62 N Unit 3',
+    '120 Utah Highway 62 N Unit 2',
+  ]) {
+    const candidate = feature({ name: street });
+    candidate.properties.context.address.name = street;
+    const result = await run({ ...input, street: '120 SH-62 N Unit 2' }, () => [candidate]);
+    assert.equal(result.result.candidates.length, 0, street);
+  }
+});

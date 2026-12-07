@@ -13,6 +13,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { Radius, Sizes, Spacing, Typography } from "@/constants/theme";
 import { useNavigationPreference } from "@/context/navigation-preference-context";
+import { useTodayRoute } from "@/context/todays-route-context";
+import { useRouteLearningPilotAccess } from "@/utils/use-route-learning-pilot-access";
 import { useAppTheme } from "@/context/theme-context";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon, type AppIconName } from "@/components/ui/app-icon";
@@ -90,6 +92,8 @@ function SettingsRow({
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const { userId: routeUserId } = useTodayRoute();
+  const canUseLearningPilot = useRouteLearningPilotAccess(routeUserId);
   const { colors, themeMode } = useAppTheme();
   const { navigationPreference } = useNavigationPreference();
   const appearanceValue =
@@ -149,6 +153,13 @@ export default function SettingsScreen() {
             value={appearanceValue}
           />
           <View style={[styles.rowDivider, { backgroundColor: colors.border }]} />
+          {(__DEV__ || canUseLearningPilot) ? (
+            <>
+              <SettingsRow icon="location" label="Home Base"
+                onPress={() => router.push("/(tabs)/profile/home-base")} />
+              <View style={[styles.rowDivider, { backgroundColor: colors.border }]} />
+            </>
+          ) : null}
           <SettingsRow
             accessibilityHint="Opens navigation preference choices"
             icon="navigation"

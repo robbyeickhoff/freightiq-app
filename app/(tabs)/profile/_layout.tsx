@@ -19,6 +19,7 @@ export default function ProfileLayout() {
       }}
     >
       <Stack.Screen name="index" />
+      <Stack.Screen name="home-base" options={{ headerShown: true, title: "Home Base" }} />
       <Stack.Screen name="settings" options={{ headerShown: true, title: "Settings" }} />
       <Stack.Screen
         name="driving-alerts"

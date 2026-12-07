@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { roadFlowDevPreview } from './scripts/road-flow-dev-preview.ts'
 import { fileURLToPath, URL } from 'node:url'
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), roadFlowDevPreview()],
   server: {
     fs: {
       allow: [
