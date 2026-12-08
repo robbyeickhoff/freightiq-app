@@ -71,3 +71,20 @@ export function correctionPositionSummary(evidence: RouteCorrectionEvidence) {
     chosenOrder: evidence.chosenIds.map(id => positions.get(id)),
   };
 }
+
+export function scopeCorrectionOrder(before: string[], after: string[], selected: string[]) {
+  if (!parseRouteCorrectionEvidence({ suggestedIds: before, chosenIds: after, reason: null })) return;
+  const picked = new Set(selected);
+  if (!picked.size || selected.some(id => !before.includes(id))) return;
+  const untouched = before.filter(id => !picked.has(id));
+  let next = 0;
+  const scoped = after.map(id => picked.has(id) ? id : untouched[next++]);
+  return sameDeliveryOrder(before, scoped) ? undefined : scoped;
+}
+
+export function correctionPairs(before: string[], after: string[]) {
+  const newPosition = new Map(after.map((id, index) => [id, index]));
+  return before.flatMap((id, index) => before.slice(index + 1)
+    .filter(other => newPosition.get(other)! < newPosition.get(id)!)
+    .map(other => [other, id] as const));
+}

@@ -8,6 +8,7 @@ import { AppIcon } from "@/components/ui/app-icon";
 import { SequenceChoiceRow, SequenceRowDivider } from "@/components/sequence-choice-row";
 import { YardAddressSearch } from "@/components/yard-address-search";
 import { supabase } from "@/utils/supabase";
+import { readCorrectionReviews } from "@/utils/route-correction-review";
 import { readPilotPreferences } from "@/utils/route-learning-pilot";
 import { readHomeBaseYard, type YardLocation } from "@/utils/home-base-yard";
 import { AppButton } from "@/components/ui/app-button";
@@ -33,7 +34,7 @@ function RouteOrderCard({ label, stops, seconds, meters, note }: {
 
   return (
     <AppCard clipContent>
-      <SequenceChoiceRow label={label} detail={detail} expanded={expanded}
+      <SequenceChoiceRow large label={label} detail={detail} expanded={expanded}
         onPress={() => setExpanded(value => !value)} />
       {expanded ? (
         <>
@@ -45,7 +46,7 @@ function RouteOrderCard({ label, stops, seconds, meters, note }: {
           {stops.map((stop, index) => (
             <View key={stop.id}>
               <SequenceRowDivider />
-              <SequenceChoiceRow label={`${index + 1} · ${displayStopName(stop.name)}`} />
+              <SequenceChoiceRow large label={`${index + 1} · ${displayStopName(stop.name)}`} />
             </View>
           ))}
         </>
@@ -144,13 +145,14 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
     setMessage("");
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      const [preferences, accessToken] = await Promise.all([
+      const [preferences, accessToken, personal] = await Promise.all([
         readPilotPreferences(controller.signal).catch(() => []),
         process.env.EXPO_PUBLIC_ROUTE_SOLVER_URL?.startsWith("https://")
           ? supabase.auth.getSession().then(({ data }) => data.session?.access_token).catch(() => undefined)
           : undefined,
+        userId ? readCorrectionReviews(userId).catch(() => []) : [],
       ]);
-      const result = await suggestTodayRoute(stops, activeStopId, controller.signal, finish, startAddress, firstStopId || undefined, preferences, accessToken);
+      const result = await suggestTodayRoute(stops, activeStopId, controller.signal, finish, startAddress, firstStopId || undefined, preferences, accessToken, personal.filter(record => record.scope === "personal"));
       if (request.current === controller && !controller.signal.aborted) setSuggestion(result);
     } catch (error) {
       if (request.current === controller) {
@@ -189,9 +191,10 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
   }
   return (
     <>
-      <AppButton size="compact" variant="secondary" onPress={() => { setExpanded(null); setOpen(true); }}>
+      <AppButton size="compact" variant="secondary" style={{ borderColor: colors.accentStrong, borderRadius: 22 }}
+        onPress={() => { setExpanded(null); setOpen(true); }}>
         <AppIcon name="route" size={17} color={colors.accentStrong} />
-        <Text style={{ ...text, fontWeight: "700" }}>Suggest Order</Text>
+        <Text style={{ ...text, color: colors.accentStrong, fontWeight: "700" }}>Smart Sequence</Text>
       </AppButton>
       <Modal visible={open} animationType="slide" onRequestClose={homeBaseSetup ? closeHomeBaseSetup : close}>
         <SafeAreaProvider>
@@ -199,7 +202,7 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
             {homeBaseSetup ? (
               <>
                 <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: Spacing.md, gap: Spacing.sm }}>
-                  <AppButton size="icon" variant="tertiary" accessibilityLabel="Back to Suggest Order" onPress={closeHomeBaseSetup}>
+                  <AppButton size="icon" variant="tertiary" accessibilityLabel="Back to Smart Sequence" onPress={closeHomeBaseSetup}>
                     <AppIcon name="backIn" size={24} color={colors.textPrimary} />
                   </AppButton>
                   <Text accessibilityRole="header" style={{ ...text, fontWeight: "700" }}>Home Base</Text>
@@ -209,18 +212,22 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
             ) : (
             <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
               <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: Spacing.md, gap: Spacing.sm }}>
-                <Text accessibilityRole="header" style={{ ...text, fontWeight: "700" }}>
-                  {suggestion ? "Suggested Order" : "Suggest Order"}
+                <Text accessibilityRole="header" style={{ ...Typography.screenTitle, color: colors.textPrimary }}>
+                  {suggestion ? "Suggested Order" : "Smart Sequence"}
                 </Text>
                 {suggestion ? (
                   <>
                     <AppCard clipContent>
-                      <SequenceChoiceRow label="Start from" detail={suggestion.startLabel && (suggestion.startsAtDelivery ? displayStopName(suggestion.startLabel) : displayRouteEndpointAddress(suggestion.startLabel))} />
+                      <SequenceChoiceRow large label="Start from" detail={startAddress ? "Home Base" : suggestion.startLabel && displayStopName(suggestion.startLabel)} />
                       {!suggestion.startsAtDelivery && suggestion.firstDeliveryLabel ? (
-                        <><SequenceRowDivider /><SequenceChoiceRow label="First delivery" detail={displayStopName(suggestion.firstDeliveryLabel)} /></>
+                        <><SequenceRowDivider /><SequenceChoiceRow large label="First delivery" detail={displayStopName(suggestion.firstDeliveryLabel)} /></>
                       ) : null}
                       <SequenceRowDivider />
-                      <SequenceChoiceRow label="Finish at" detail={suggestion.finishLabel ? (finishKind === "yard" ? displayRouteEndpointAddress(suggestion.finishLabel) : displayStopName(suggestion.finishLabel)) : "No fixed finish"} />
+                      <SequenceChoiceRow large label="Finish at" detail={
+                        finishKind === "yard" && useHomeBase ? "Home Base" : suggestion.finishLabel
+                          ? (finishKind === "yard" ? displayRouteEndpointAddress(suggestion.finishLabel) : displayStopName(suggestion.finishLabel))
+                          : "No fixed finish"
+                      } />
                     </AppCard>
                     <Text style={{ ...text, color: colors.textSecondary }}>
                       Estimated driving with the same start, finish, and any first or last delivery you chose.
@@ -229,7 +236,20 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                       seconds={suggestion.originalSeconds} meters={suggestion.originalMeters} />
                     <RouteOrderCard label="Suggested Order" stops={suggestion.order}
                       seconds={suggestion.estimatedSeconds} meters={suggestion.estimatedMeters}
-                      note={suggestion.preferredCurbside ? "Favors easier curbside approaches." : suggestion.appliedPreferences.map(rule => rule.explanation).join(" ")} />
+                      note={suggestion.usedPersonalPreference ? "Uses a preference you saved on this phone." : suggestion.preferredCurbside ? "Favors easier curbside approaches." : suggestion.appliedPreferences.map(rule => rule.explanation).join(" ")} />
+                    {unchanged ? <Text style={text}>This matches your current stop order.</Text> : null}
+                    <AppButton size="compact" style={{ alignSelf: "center" }} disabled={applying} onPress={async () => {
+                      if (applying) return;
+                      setApplying(true);
+                      try {
+                        if (await onApply(suggestion.order)) {
+                          setOpen(false);
+                          backToFinish();
+                        }
+                      } finally {
+                        setApplying(false);
+                      }
+                    }}>{unchanged ? "Use This Order" : "Apply Order"}</AppButton>
                     <AppButton size="compact" variant="secondary" style={{ alignSelf: "center" }}
                       accessibilityState={{ expanded: showLegs }} onPress={() => {
                         setExpandedLeg(null);
@@ -257,19 +277,6 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                         })}
                       </AppCard>
                     ) : null}
-                    {unchanged ? <Text style={text}>This matches your current stop order.</Text> : null}
-                    <AppButton size="compact" style={{ alignSelf: "center" }} disabled={applying} onPress={async () => {
-                      if (applying) return;
-                      setApplying(true);
-                      try {
-                        if (await onApply(suggestion.order)) {
-                          setOpen(false);
-                          backToFinish();
-                        }
-                      } finally {
-                        setApplying(false);
-                      }
-                    }}>{unchanged ? "Use This Order" : "Apply Order"}</AppButton>
                     <AppButton size="compact" style={{ alignSelf: "center" }} disabled={applying} variant="secondary" onPress={backToFinish}>Edit Route Choices</AppButton>
                   </>
                 ) : (

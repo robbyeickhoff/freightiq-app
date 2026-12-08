@@ -9,7 +9,6 @@ import {
   Alert,
   Modal,
   ScrollView,
-  Share,
   Platform,
   Pressable,
   StyleSheet,
@@ -27,10 +26,12 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { useRouteLearningPilotAccess } from "@/utils/use-route-learning-pilot-access";
 import { readCorrectionReviews } from "@/utils/route-correction-review";
 import { submitPilotCorrection } from "@/utils/route-learning-pilot";
-import { correctionPositionSummary, correctionReasons, hasRouteCorrection, routeCorrectionReasons, sameDeliveryOrder, type RouteCorrectionReason } from "@/utils/route-correction-evidence";
+import { correctionReasons, hasRouteCorrection, routeCorrectionReasons, sameDeliveryOrder, type RouteCorrectionReason } from "@/utils/route-correction-evidence";
 import { SequenceChoiceRow, SequenceRowDivider } from "@/components/sequence-choice-row";
+import { SequenceCorrectionPrompt } from "@/components/sequence-correction-prompt";
 import { TodayRouteSuggestion } from "@/components/today-route-suggestion";
 import { MAX_SUGGESTION_STOPS } from "@/utils/today-route-suggestion";
+import { HomeBaseNavigationShortcut } from "@/components/home-base-navigation-shortcut";
 import { NavigationAppPicker } from "@/components/navigation-app-picker";
 import { OperationsDrivingAlertControl } from "@/components/operations-driving-alert-control";
 import {
@@ -244,9 +245,14 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   const [trackRouteMarkerChanges, setTrackRouteMarkerChanges] = useState(Platform.OS === "android");
   const [showRouteList, setShowRouteList] = useState(true);
   const [sequencing, setSequencing] = useState(false);
+  const sequenceStart = useRef<{ userId: string | null; routeKey: string; ids: string[] } | null>(null);
+  const [correctionPrompt, setCorrectionPrompt] = useState<{
+    userId: string; routeKey: string; before: string[]; stops: TodayRouteStop[];
+  } | null>(null);
   const [positionStopId, setPositionStopId] = useState<string | null>(null);
   const [sequenceSaving, setSequenceSaving] = useState(false);
   const [reasonPickerOpen, setReasonPickerOpen] = useState(false);
+  const [reasonsExpanded, setReasonsExpanded] = useState(false);
   const [selectedReasons, setSelectedReasons] = useState<RouteCorrectionReason[]>([]);
   const [navigationLaunching, setNavigationLaunching] = useState(false);
   const [routeAlertChoice, setRouteAlertChoice] = useState<{
@@ -334,10 +340,11 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     () => route.stops.filter((stop) => stop.status === "completed"),
     [route.stops],
   );
+  const routeComplete = completed.length > 0 && upcoming.length === 0;
   const savedReasonCount = correctionReasons(route.correctionEvidence).length;
   const correctionReasonLabel = savedReasonCount
     ? `${savedReasonCount} ${savedReasonCount === 1 ? "Reason" : "Reasons"} Saved`
-    : "Add Reason";
+    : "Add Reorder Reason";
   const nextStop = upcoming.find((stop) => stop.id === route.execution.activeStopId) ?? upcoming[0];
   const nextStopId = nextStop?.id ?? null;
   const [stopDisclosure, setStopDisclosure] = useState<{ nextId: string | null; openId: string | null }>();
@@ -622,6 +629,17 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     );
   }
 
+  function confirmClearRoute() {
+    Alert.alert("Clear Today’s Route?", "Remove all stops from Today’s Route on this phone?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Clear Route",
+        style: "destructive",
+        onPress: () => void clearRoute().catch(showSaveError),
+      },
+    ]);
+  }
+
   function showSaveError() {
     Alert.alert("Route not saved", "FreightIQ could not save that route change. Please try again.");
   }
@@ -653,11 +671,34 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     ]);
   }
 
+  function toggleSequencing() {
+    const routeKey = `${route.date}:${route.createdAt}`;
+    const ids = upcoming.map(stop => stop.id);
+    if (!sequencing) {
+      sequenceStart.current = { userId, routeKey, ids };
+      setSequencing(true);
+      return;
+    }
+    setReasonPickerOpen(false);
+    setSequencing(false);
+    const start = sequenceStart.current;
+    sequenceStart.current = null;
+    if (canSuggestOrder && userId && start?.userId === userId && start.routeKey === routeKey &&
+        ids.length >= 3 && ids.length <= MAX_SUGGESTION_STOPS && ids.length === start.ids.length &&
+        ids.every(id => start.ids.includes(id)) && !sameDeliveryOrder(start.ids, ids)) {
+      setCorrectionPrompt({ userId, routeKey, before: start.ids, stops: upcoming });
+    }
+  }
+
   async function saveSequence(stops: TodayRouteStop[], suggestedFrom?: string[]) {
     setSequenceSaving(true);
     try {
       const current = stops.find((stop) => stop.id === route.execution.activeStopId);
-      await reorderStops(current ? [current, ...stops.filter((stop) => stop.id !== current.id)] : stops, suggestedFrom);
+      const ordered = current ? [current, ...stops.filter((stop) => stop.id !== current.id)] : stops;
+      await reorderStops(ordered, suggestedFrom);
+      if (suggestedFrom && sequenceStart.current) {
+        sequenceStart.current.ids = ordered.map(stop => stop.id);
+      }
       return true;
     } catch {
       showSaveError();
@@ -667,53 +708,38 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     }
   }
 
-  async function saveSelectedCorrectionReasons() {
+  async function saveSelectedCorrectionReasons(scope: "personal" | "shared") {
     const evidence = route.correctionEvidence;
-    if (!evidence || sequenceSaving) return;
+    const [reason] = selectedReasons;
+    if (!userId || !evidence || !reason || sequenceSaving || (scope === "shared" && !canUseLearningPilot)) return;
     setSequenceSaving(true);
     try {
-      await saveCorrectionReason(evidence.chosenIds, selectedReasons);
-      setReasonPickerOpen(false);
-    } catch {
-      showSaveError();
-    } finally {
-      setSequenceSaving(false);
-    }
-  }
-
-  async function shareCorrection() {
-    const evidence = route.correctionEvidence;
-    const summary = evidence && correctionPositionSummary(evidence);
-    if (!summary) return;
-    await Share.share({ message: JSON.stringify(summary) }).catch(showSaveError);
-  }
-
-  async function sendCorrectionForReview() {
-    const evidence = route.correctionEvidence;
-    if (!userId || !evidence?.reason || sequenceSaving) return;
-    setSequenceSaving(true);
-    try {
-      const records = await readCorrectionReviews(userId);
-      const routeKey = `${route.date}:${route.createdAt}`;
-      const record = records.find(entry => entry.routeKey === routeKey &&
-        entry.reason === evidence.reason &&
-        sameDeliveryOrder(entry.suggestedIds, evidence.suggestedIds) &&
-        sameDeliveryOrder(entry.chosenIds, evidence.chosenIds));
-      if (!record) {
-        Alert.alert("Save the correction reason first");
+      await saveCorrectionReason(evidence.chosenIds, selectedReasons, scope === "personal" ? scope : undefined);
+      if (scope === "personal") {
+        setReasonPickerOpen(false);
         return;
       }
+
+      const records = await readCorrectionReviews(userId);
+      const routeKey = `${route.date}:${route.createdAt}`;
+      const record = records.find(entry => !entry.scope && entry.routeKey === routeKey &&
+        entry.reason === reason && sameDeliveryOrder(entry.suggestedIds, evidence.suggestedIds) &&
+        sameDeliveryOrder(entry.chosenIds, evidence.chosenIds));
+      if (!record) throw new Error("Saved correction missing.");
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8000);
       try {
-        const sent = await submitPilotCorrection(record, controller.signal);
-        Alert.alert(sent ? "Sent for review" : "Correction stays on this phone",
-          sent ? "Only approximate locations, order, and reason were sent." : "The change had no distinct area order to review.");
+        if (await submitPilotCorrection(record, controller.signal)) {
+          setReasonPickerOpen(false);
+          Alert.alert("Sent for review");
+        } else {
+          Alert.alert("Correction stays on this phone", "The change had no distinct area order to review.");
+        }
       } finally {
         clearTimeout(timeout);
       }
     } catch {
-      Alert.alert("Couldn’t send correction", "Your correction is saved on this phone. Try again when connected.");
+      Alert.alert("Couldn’t finish saving the correction", "Your stop order is saved. Please try again.");
     } finally {
       setSequenceSaving(false);
     }
@@ -1281,6 +1307,18 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
           keyExtractor={(item) => item.id}
           ListHeaderComponent={
             <View style={styles.listHeader}>
+              {routeComplete ? (
+                <AppCard contentStyle={{ gap: Spacing.xs }}>
+                  <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+                    Route Complete
+                  </Text>
+                  {userId && isReady ? <HomeBaseNavigationShortcut key={userId} userId={userId} /> : null}
+                  <AppButton size="compact" variant="secondary" disabled={!isReady}
+                    style={{ alignSelf: "flex-start" }} onPress={confirmClearRoute}>
+                    Clear Today’s Route
+                  </AppButton>
+                </AppCard>
+              ) : null}
               {nextStop ? (
                 <>
                   <View style={styles.sequenceHeading}>
@@ -1289,7 +1327,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                       <AppButton size="compact" variant="secondary" disabled={sequenceSaving}
                         style={[styles.sequenceButton, { backgroundColor: sequenceSaving ? colors.surface : colors.accentMuted }]}
                         accessibilityLabel={sequencing ? "Done" : "Sequence Stops"}
-                        onPress={() => setSequencing((value) => !value)}>
+                        onPress={toggleSequencing}>
                         <AppIcon name={sequencing ? "complete" : "route"} size={18} color={sequenceSaving ? colors.disabled : colors.accentStrong} />
                         <Text style={[styles.sequenceButtonLabel, { color: sequenceSaving ? colors.disabled : colors.accentStrong }]}>
                           {sequencing ? "Done" : "Sequence Stops"}
@@ -1310,12 +1348,13 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                       ) : null}
                       {route.correctionEvidence && hasRouteCorrection(route.correctionEvidence) &&
                         sameDeliveryOrder(route.correctionEvidence.chosenIds, upcoming.map(stop => stop.id)) ? (
-                        <AppButton size="compact" variant="secondary" disabled={sequenceSaving} onPress={() => {
+                          <AppButton size="compact" variant="secondary" disabled={sequenceSaving} onPress={() => {
                             setSelectedReasons(correctionReasons(route.correctionEvidence));
+                            setReasonsExpanded(false);
                             setReasonPickerOpen(true);
                           }}>
-                          {correctionReasonLabel}
-                        </AppButton>
+                            {correctionReasonLabel}
+                          </AppButton>
                       ) : null}
                     </View>
                   ) : null}
@@ -1354,47 +1393,38 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                         <Text style={[styles.completedName, { color: colors.textSecondary }]}>
                           {displayStopName(stop.name)}
                         </Text>
-                        <Text style={[styles.stopAddress, { color: colors.textSecondary }]}>
-                          {compactAddress(stop.address)}
-                        </Text>
                       </Pressable>
-                      <AppButton
-                        onPress={() => void completeStop(stop.id, false).catch(showSaveError)}
-                        size="compact"
-                        variant="secondary"
-                      >
-                        Undo Complete
-                      </AppButton>
-                      <AppButton
-                        accessibilityLabel={`Remove ${stop.name}`}
-                        onPress={() => confirmRemove(stop)}
-                        size="icon"
-                        variant="tertiary"
-                      >
-                        <AppIcon name="delete" color={colors.danger} />
-                      </AppButton>
+                      <View style={styles.completedActions}>
+                        <AppButton
+                          accessibilityLabel={`Undo completion of ${stop.name}`}
+                          onPress={() => void completeStop(stop.id, false).catch(showSaveError)}
+                          size="compact"
+                          variant="secondary"
+                          textStyle={Typography.supporting}
+                        >
+                          Undo
+                        </AppButton>
+                        <AppButton
+                          accessibilityLabel={`Remove ${stop.name}`}
+                          onPress={() => confirmRemove(stop)}
+                          size="icon"
+                          variant="tertiary"
+                        >
+                          <AppIcon name="delete" color={colors.danger} />
+                        </AppButton>
+                      </View>
                     </AppCard>
                   ))}
                 </>
               ) : null}
-              <AppButton
-                size="compact"
-                onPress={() =>
-                  Alert.alert("Clear route?", "Remove every stop from Today's Route?", [
-                    { text: "Cancel", style: "cancel" },
-                    {
-                      text: "Clear Route",
-                      style: "destructive",
-                      onPress: () => void clearRoute().catch(showSaveError),
-                    },
-                  ])
-                }
-                textStyle={{ color: colors.danger }}
-                style={{ alignSelf: "center", borderRadius: 22, borderColor: colors.danger }}
-                variant="secondary"
-              >
-                Clear Route
-              </AppButton>
+              {!routeComplete ? (
+                <AppButton size="compact" onPress={confirmClearRoute}
+                  textStyle={{ color: colors.danger }}
+                  style={{ alignSelf: "center", borderRadius: 22, borderColor: colors.danger }}
+                  variant="secondary">
+                  Clear Route
+                </AppButton>
+              ) : null}
             </View>
           }
           key={sequencing ? "sequence" : "route"}
@@ -1420,7 +1450,8 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
             </AppButton>
           </View>
         ) : null}
-        <OfflineRouteDownload stops={orderedNavigationStops(route)} enabled={isReady && !isStale} />
+        <OfflineRouteDownload stops={orderedNavigationStops(route)} enabled={isReady && !isStale}
+          showRemoveAction={isReady && (routeComplete || route.stops.length === 0)} />
       </View> : null}
 
       {!sequencing && upcoming.length > 0 ? <View style={[styles.executionBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
@@ -1472,39 +1503,52 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
           </AppCard>
         </View>
       </Modal>
+      {correctionPrompt && correctionPrompt.userId === userId &&
+        correctionPrompt.routeKey === `${route.date}:${route.createdAt}` &&
+        sameDeliveryOrder(correctionPrompt.stops.map(stop => stop.id), upcoming.map(stop => stop.id)) ? (
+          <SequenceCorrectionPrompt {...correctionPrompt} canShare={canUseLearningPilot}
+            onClose={() => setCorrectionPrompt(null)} />
+        ) : null}
       {canSuggestOrder ? (
         <Modal visible={reasonPickerOpen} animationType="slide" onRequestClose={() => !sequenceSaving && setReasonPickerOpen(false)}>
           <SafeAreaProvider>
             <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-              <ScrollView contentContainerStyle={{ padding: Spacing.md, gap: Spacing.sm }}>
-                <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+              <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: Spacing.md, gap: Spacing.sm }}>
+                <Text accessibilityRole="header" style={{ ...Typography.screenTitle, color: colors.textPrimary }}>
                   Why did you change the order?
                 </Text>
+                <Text style={{ ...Typography.body, color: colors.textSecondary }}>Choose all that apply.</Text>
                 <AppCard clipContent>
-                  {(Object.keys(routeCorrectionReasons) as RouteCorrectionReason[]).map((reason, index) => (
+                  <SequenceChoiceRow large label="Reasons" detail={`${selectedReasons.length} selected`}
+                    expanded={reasonsExpanded} onPress={() => setReasonsExpanded(value => !value)} />
+                  {reasonsExpanded ? (Object.keys(routeCorrectionReasons) as RouteCorrectionReason[]).map(reason => (
                     <View key={reason}>
-                      {index > 0 ? <SequenceRowDivider /> : null}
-                      <SequenceChoiceRow label={routeCorrectionReasons[reason]} disabled={sequenceSaving}
+                      <SequenceRowDivider />
+                      <SequenceChoiceRow large label={routeCorrectionReasons[reason]} disabled={sequenceSaving}
                         selected={selectedReasons.includes(reason)}
                         onPress={() => setSelectedReasons(current => current.includes(reason)
                           ? current.filter(item => item !== reason) : [...current, reason])} />
                     </View>
-                  ))}
+                  )) : null}
                 </AppCard>
-                <AppButton size="compact" style={{ alignSelf: "center" }} disabled={sequenceSaving || !selectedReasons.length}
-                  onPress={() => void saveSelectedCorrectionReasons()}>Save Reasons</AppButton>
-                {route.correctionEvidence?.reason ? (
-                  <AppButton size="compact" style={{ alignSelf: "flex-start" }} variant="secondary" disabled={sequenceSaving} onPress={() => void shareCorrection()}>
-                    Share Correction Summary
-                  </AppButton>
-                ) : null}
-                {canUseLearningPilot && route.correctionEvidence?.reason ? (
-                  <AppButton size="compact" style={{ alignSelf: "flex-start" }} variant="secondary" disabled={sequenceSaving} onPress={() => void sendCorrectionForReview()}>
-                    Send Correction for Review
-                  </AppButton>
-                ) : null}
-                <AppButton size="compact" style={{ alignSelf: "center" }} variant="tertiary" disabled={sequenceSaving} onPress={() => setReasonPickerOpen(false)}>Cancel</AppButton>
+                <AppCard clipContent>
+                  <SequenceChoiceRow label="Remember for Me" detail="Save a routing preference on this phone."
+                    disabled={sequenceSaving || !selectedReasons.length}
+                    onPress={() => void saveSelectedCorrectionReasons("personal")} />
+                  {canUseLearningPilot ? (
+                    <>
+                      <SequenceRowDivider />
+                      <SequenceChoiceRow label="Share with Other Drivers" detail="Send this correction to FreightIQ for review."
+                        disabled={sequenceSaving || !selectedReasons.length}
+                        onPress={() => void saveSelectedCorrectionReasons("shared")} />
+                    </>
+                  ) : null}
+                </AppCard>
               </ScrollView>
+              <View style={{ alignItems: "center", padding: Spacing.md }}>
+                <AppButton size="compact" variant="secondary" disabled={sequenceSaving}
+                  onPress={() => setReasonPickerOpen(false)}>Cancel</AppButton>
+              </View>
             </SafeAreaView>
           </SafeAreaProvider>
         </Modal>
@@ -1762,12 +1806,14 @@ const styles = StyleSheet.create({
   completedCard: {
     alignItems: "center",
     flexDirection: "row",
-    gap: Spacing.sm,
-    padding: Spacing.md,
+    gap: Spacing.xs,
+    paddingVertical: Spacing.xs,
+    paddingHorizontal: Spacing.sm,
   },
   completedCardStack: { alignItems: "stretch", flexDirection: "column" },
-  completedCopy: { flex: 1, gap: 2 },
-  completedName: { ...Typography.buttonLabel, textDecorationLine: "line-through" },
+  completedCopy: { flex: 1 },
+  completedActions: { alignItems: "center", flexDirection: "row", gap: Spacing.xs },
+  completedName: { ...Typography.supporting, fontWeight: "600" },
   allDone: { ...Typography.sectionTitle, textAlign: "center" },
   emptyState: {
     alignItems: "center",

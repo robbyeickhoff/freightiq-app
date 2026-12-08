@@ -6,12 +6,32 @@ function yardKey(userId: string) {
   return `freightiq:dev:route-yard:${userId}`;
 }
 
+function yardLocationKey(userId: string) {
+  return `${yardKey(userId)}:location`;
+}
+
 export async function readHomeBaseYard(userId: string) {
   return AsyncStorage.getItem(yardKey(userId));
 }
 
+export async function readHomeBaseDestination(userId: string): Promise<{
+  label: string; lat?: number; lng?: number;
+} | null> {
+  const [[, label], [, value]] = await AsyncStorage.multiGet([yardKey(userId), yardLocationKey(userId)]);
+  if (!label) return null;
+  if (value) {
+    try {
+      const yard = JSON.parse(value) as YardLocation | null;
+      if (yard?.label === label && Number.isFinite(yard.lat) && Number.isFinite(yard.lng)) return yard;
+    } catch {
+      // The saved label is still usable by address-based navigation apps.
+    }
+  }
+  return { label };
+}
+
 export async function clearHomeBaseYard(userId: string) {
-  await AsyncStorage.removeItem(yardKey(userId));
+  await AsyncStorage.multiRemove([yardKey(userId), yardLocationKey(userId)]);
 }
 
 export async function searchYardAddresses(address: string, signal: AbortSignal, options: {
@@ -46,7 +66,10 @@ export async function saveHomeBaseYard(userId: string, yard: YardLocation) {
   try {
     const [confirmed] = await searchYardAddresses(yard.label, controller.signal, { permanent: true });
     if (!confirmed || confirmed.label !== yard.label) throw new Error("Couldn’t verify this address for saving.");
-    await AsyncStorage.setItem(yardKey(userId), confirmed.label);
+    await AsyncStorage.multiSet([
+      [yardKey(userId), confirmed.label],
+      [yardLocationKey(userId), JSON.stringify(confirmed)],
+    ]);
   } finally {
     clearTimeout(timeout);
   }

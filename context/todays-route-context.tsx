@@ -61,7 +61,7 @@ type TodayRouteContextValue = {
   removeStop: (stopId: string) => Promise<void>;
   refreshStops: (stops: RouteStopInput[]) => Promise<void>;
   reorderStops: (stops: TodayRouteStop[], suggestedFrom?: string[]) => Promise<void>;
-  saveCorrectionReason: (chosenIds: string[], reasons: RouteCorrectionReason[]) => Promise<void>;
+  saveCorrectionReason: (chosenIds: string[], reasons: RouteCorrectionReason[], scope?: "personal") => Promise<void>;
   route: TodayRoute;
   startFresh: () => Promise<void>;
   userId: string | null;
@@ -239,7 +239,7 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
     [enqueue, persistReorder],
   );
   const saveCorrectionReason = useCallback(
-    async (chosenIds: string[], reasons: RouteCorrectionReason[]) =>
+    async (chosenIds: string[], reasons: RouteCorrectionReason[], scope?: "personal") =>
       enqueue(async () => {
         const current = routeRef.current;
         const evidence = current.correctionEvidence;
@@ -255,6 +255,7 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
         const correctionEvidence = { ...evidence, reason, additionalReasons };
         await archiveCorrectionReview(userId, {
           ...correctionEvidence,
+          scope,
           routeKey: `${current.date}:${current.createdAt}`,
           recordedAt: new Date().toISOString(),
           stops: current.stops.filter(stop => chosenIds.includes(stop.id)).map(({ id, address, lat, lng }) =>

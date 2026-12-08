@@ -4,9 +4,10 @@ import { AppIcon } from "@/components/ui/app-icon";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 
-export function SequenceChoiceRow({ label, detail, selected, expanded, disabled, onPress }: {
+export function SequenceChoiceRow({ label, detail, selected, expanded, disabled, onPress, large }: {
   label: string;
   detail?: string;
+  large?: boolean;
   selected?: boolean;
   expanded?: boolean;
   disabled?: boolean;
@@ -16,8 +17,8 @@ export function SequenceChoiceRow({ label, detail, selected, expanded, disabled,
   const content = (
     <>
       <View style={styles.copy}>
-        <Text style={[styles.label, { color: colors.textPrimary }]}>{label}</Text>
-        {detail ? <Text style={[Typography.supporting, { color: colors.textSecondary }]}>{detail}</Text> : null}
+        <Text style={[styles.label, large && styles.largeLabel, { color: colors.textPrimary }]}>{label}</Text>
+        {detail ? <Text style={[large ? Typography.body : Typography.supporting, { color: colors.textSecondary }]}>{detail}</Text> : null}
       </View>
       {expanded !== undefined ? (
         <View style={{ transform: [{ rotate: expanded ? "90deg" : "0deg" }] }}>
@@ -50,5 +51,6 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.sm, minHeight: 48 },
   copy: { flex: 1, gap: 2 },
   label: { ...Typography.supporting, fontWeight: "600" },
+  largeLabel: { ...Typography.sectionTitle },
   check: { width: 19, alignItems: "center" },
 });

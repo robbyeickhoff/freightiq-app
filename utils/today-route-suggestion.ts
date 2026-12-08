@@ -1,3 +1,5 @@
+import { applyPersonalRoutePreferences } from "./personal-route-preferences";
+import { sameDeliveryOrder, type RouteCorrectionEvidence } from "./route-correction-evidence";
 import { readOrToolsOrders } from "./ortools-route-sequence";
 import { exactRouteOrder } from "./exact-route-order";
 import { compareSharedSequences } from "./shared-route-sequence";
@@ -21,6 +23,7 @@ export async function suggestTodayRoute(
   firstStopId?: string,
   preferences: readonly ScopedRoadPreference[] = [],
   solverAccessToken?: string,
+  personalPreferences: readonly RouteCorrectionEvidence[] = [],
 ) {
   const token = process.env.EXPO_PUBLIC_MAPBOX_TOKEN?.trim();
   const selectedFirstId = activeStopId ?? firstStopId;
@@ -172,9 +175,16 @@ export async function suggestTodayRoute(
     .sort((first, second) => first.proposedSeconds - second.proposedSeconds ||
       first.appliedPreferences[0].id.localeCompare(second.appliedPreferences[0].id))[0] : undefined;
   const appliedPreferences = guidance?.appliedPreferences ?? [];
-  const order = guidance
+  const sharedOrder = guidance
     ? [...fixedPrefix, ...guidance.proposedIds.map(id => deliveryById.get(id)!), ...fixedSuffix]
     : baseline;
+  const sharedIds = sharedOrder.map(stop => stop.id);
+  const personalIds = guidance ? sharedIds : applyPersonalRoutePreferences(
+    sharedIds, personalPreferences, fixedFirst?.id, lastStop?.id,
+    ids => scoreOrder(ids.map(id => deliveryById.get(id)!), travelSeconds) <= scoreOrder(fastest, travelSeconds) + 120,
+  );
+  const usedPersonalPreference = !sameDeliveryOrder(personalIds, sharedIds);
+  const order = usedPersonalPreference ? personalIds.map(id => deliveryById.get(id)!) : sharedOrder;
   const labels = new Map(stops.map(stop => [stop.id, stop.name]));
   function routeLegs(deliveries: TodayRouteStop[]) {
     const ids = [start.id, ...deliveries.filter(stop => stop.id !== start.id).map(stop => stop.id)];
@@ -203,7 +213,8 @@ export async function suggestTodayRoute(
     originalMeters: distanceMeters(routeLegs(originalOrder)),
     legs,
     exact: roadOrder.exact,
-    preferredCurbside: preferredCurbside && !guidance,
+    preferredCurbside: preferredCurbside && !guidance && !usedPersonalPreference,
+    usedPersonalPreference,
     appliedPreferences,
     startLabel: startYard?.label ?? fixedFirst?.name,
     startsAtDelivery: !startYard,

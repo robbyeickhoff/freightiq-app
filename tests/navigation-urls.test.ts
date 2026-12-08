@@ -58,3 +58,10 @@ test("Waze keeps its documented coordinate-based navigation contract", () => {
     "waze://?ll=37.933223,-107.85148&navigate=yes&utm_source=freightiq",
   );
 });
+
+test("an existing Home Base address can open default navigation without saved coordinates", () => {
+  const home = { label: "Home Base", address: "788 22 Rd, Grand Junction, CO 81505" };
+  assert.match(buildNavigationUrl("default", home, "ios"), /daddr=788%2022%20Rd/);
+  assert.match(buildNavigationUrl("default", home, "android"), /destination=788%2022%20Rd/);
+  assert.throws(() => buildNavigationUrl("waze", home, "android"), /requires destination coordinates/);
+});

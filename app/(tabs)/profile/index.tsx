@@ -18,6 +18,8 @@ export default function ProfileScreen() {
   const [initialName, setInitialName] = useState("");
   const [initialTractorType, setInitialTractorType] = useState("");
   const [isInitialized, setIsInitialized] = useState(false);
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
+  const [profileRetry, setProfileRetry] = useState(0);
   const [hasExistingProfile, setHasExistingProfile] = useState(false);
   const router = useRouter();
   const { colors } = useAppTheme();
@@ -33,9 +35,14 @@ export default function ProfileScreen() {
   }, [routeTractorType]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    setIsInitialized(false);
+    setProfileLoadFailed(false);
+
     async function loadProfile() {
-      setIsInitialized(false);
-      const { data } = await supabase.auth.getSession();
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (controller.signal.aborted) return;
+      if (sessionError) throw sessionError;
 
       if (!data.session) {
         router.replace("/auth");
@@ -48,12 +55,11 @@ export default function ProfileScreen() {
         .from("profiles")
         .select("username, tractor_type")
         .eq("id", userId)
+        .abortSignal(controller.signal)
         .maybeSingle();
 
-      if (error) {
-        Alert.alert("Load failed", error.message);
-        return;
-      }
+      if (controller.signal.aborted) return;
+      if (error) throw error;
 
       if (profile) {
         setHasExistingProfile(true);
@@ -70,8 +76,19 @@ export default function ProfileScreen() {
       setIsInitialized(true);
     }
 
-    loadProfile();
-  }, [hasRouteTractorType, router]);
+    const timeout = setTimeout(() => {
+      setProfileLoadFailed(true);
+      controller.abort();
+    }, 15000);
+    void loadProfile().catch(() => {
+      if (!controller.signal.aborted) setProfileLoadFailed(true);
+    }).finally(() => clearTimeout(timeout));
+
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [hasRouteTractorType, profileRetry, router]);
 
   const hasChanges = name !== initialName || tractorType !== initialTractorType;
 
@@ -139,7 +156,7 @@ export default function ProfileScreen() {
           Keep your driver name and equipment information up to date.
         </Text>
 
-        <AppCard contentStyle={styles.formCard}>
+        {isInitialized ? <AppCard contentStyle={styles.formCard}>
           <ProfileForm
             name={name}
             onChangeName={setName}
@@ -152,7 +169,19 @@ export default function ProfileScreen() {
             }
             labelMarginTop={0}
           />
-        </AppCard>
+        </AppCard> : (
+          <AppCard contentStyle={styles.formCard}>
+            <Text accessibilityRole={profileLoadFailed ? "alert" : undefined}
+              style={[styles.body, { color: colors.textSecondary }]}>
+              {profileLoadFailed ? "Couldn’t load your driver profile." : "Loading your driver profile…"}
+            </Text>
+            {profileLoadFailed ? (
+              <AppButton size="compact" variant="secondary" onPress={() => setProfileRetry(value => value + 1)}>
+                Try Again
+              </AppButton>
+            ) : null}
+          </AppCard>
+        )}
 
         {isInitialized ? (
           <AppButton

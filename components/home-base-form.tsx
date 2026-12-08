@@ -5,6 +5,7 @@ import { AppButton } from "@/components/ui/app-button";
 import { YardAddressSearch } from "@/components/yard-address-search";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
+import { displayRouteEndpointAddress } from "@/utils/address-display";
 import { clearHomeBaseYard, readHomeBaseYard, saveHomeBaseYard, type YardLocation } from "@/utils/home-base-yard";
 
 export function HomeBaseForm({ userId, onChange }: {
@@ -50,11 +51,11 @@ export function HomeBaseForm({ userId, onChange }: {
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: Spacing.md, gap: Spacing.md }}>
-        <Text style={text}>Use your Home Base as the start or finish for suggested routes.</Text>
+        <Text style={text}>Use your Home Base for route planning and navigation.</Text>
         {saved ? (
           <View style={{ gap: Spacing.xs }}>
             <Text style={{ ...text, fontWeight: "700" }}>Saved address</Text>
-            <Text style={text}>{saved}</Text>
+            <Text style={text}>{displayRouteEndpointAddress(saved)}</Text>
           </View>
         ) : null}
         <YardAddressSearch key={saved} disabled={busy || !userId} onSelect={setSelected} />

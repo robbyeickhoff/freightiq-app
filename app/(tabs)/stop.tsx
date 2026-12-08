@@ -1,3 +1,4 @@
+import { rememberRecentStop } from "@/utils/recent-stops";
 import { loadStopChanges } from "@/utils/stop-sync-queue";
 import { PendingStopStatus } from "@/components/stop-sync-status";
 import { saveStopChange } from "@/utils/stop-sync";
@@ -786,6 +787,12 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
     return () => sub.subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (isFocused && params.lat != null && params.lng != null) {
+      rememberRecentStop(sessionUserId, { id: stopId, name, address, lat, lng });
+    }
+  }, [address, isFocused, lat, lng, name, params.lat, params.lng, sessionUserId, stopId, openedAt]);
 
   useEffect(() => {
     if (!isFocused || !stopId || !sessionUserId) return;

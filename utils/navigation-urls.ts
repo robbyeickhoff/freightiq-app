@@ -1,12 +1,10 @@
 export type NavigationProvider = "default" | "apple" | "google" | "waze";
 
 export type NavigationDestination = {
-  address?: string;
   label: string;
-  lat: number;
-  lng: number;
   stopId?: string;
-};
+} & ({ address?: string; lat: number; lng: number } |
+  { address: string; lat?: number; lng?: number });
 
 export function buildNavigationUrl(
   provider: NavigationProvider,
@@ -34,5 +32,6 @@ export function buildNavigationUrl(
       : `comgooglemaps://?daddr=${encodedDestination}&directionsmode=driving`;
   }
 
+  if (lat === undefined || lng === undefined) throw new Error("Waze requires destination coordinates.");
   return `waze://?ll=${lat},${lng}&navigate=yes&utm_source=freightiq`;
 }

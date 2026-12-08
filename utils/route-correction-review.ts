@@ -3,6 +3,7 @@ import { sameDeliveryOrder, type RouteCorrectionEvidence, type RouteCorrectionRe
 
 export type CorrectionReviewRecord = RouteCorrectionEvidence & {
   reason: RouteCorrectionReason;
+  scope?: "personal";
   routeKey: string;
   recordedAt: string;
   stops: { id: string; address: string; lat: number; lng: number }[];
@@ -24,6 +25,7 @@ export async function readCorrectionReviews(userId: string): Promise<CorrectionR
 export async function archiveCorrectionReview(userId: string, record: CorrectionReviewRecord) {
   const records = await readCorrectionReviews(userId);
   const sameCorrection = (existing: CorrectionReviewRecord) =>
+    existing.scope === record.scope &&
     existing.routeKey === record.routeKey &&
     sameDeliveryOrder(existing.suggestedIds, record.suggestedIds) &&
     sameDeliveryOrder(existing.chosenIds, record.chosenIds);

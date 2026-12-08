@@ -33,6 +33,7 @@ import {
 import MapView, { Marker, Region } from "react-native-maps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Supercluster from "supercluster";
+import { HomeBaseNavigationShortcut } from "@/components/home-base-navigation-shortcut";
 import { NavigationAppPicker } from "@/components/navigation-app-picker";
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
@@ -41,6 +42,7 @@ import { AppSegmentedControl } from "@/components/ui/app-segmented-control";
 import { Elevation, Typography } from "@/constants/theme";
 import { useNavigationPreference } from "@/context/navigation-preference-context";
 import { useAppTheme } from "@/context/theme-context";
+import { clearRecentStops, rememberRecentStop, removeRecentStop, useRecentStops } from "@/utils/recent-stops";
 import { useTodayRoute } from "@/context/todays-route-context";
 import { localDateKey } from "@/utils/todays-route";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
@@ -191,16 +193,6 @@ type GeoPoint = {
   type: "Feature";
   properties: ClusterProps & { cluster_id?: number };
   geometry: { type: "Point"; coordinates: [number, number] };
-};
-
-type RecentItem = {
-  id: string;
-  name: string;
-  address?: string;
-  lat: number;
-  lng: number;
-  updatedAt: string;
-  hasEntrance: boolean;
 };
 
 type ReportStats = {
@@ -449,17 +441,6 @@ function searchRadiusMetersFromRegion(region: Region) {
   );
 }
 
-function formatWhen(iso: string) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
 function feetBetween(lat1: number, lng1: number, lat2: number, lng2: number) {
   const toRad = (n: number) => (n * Math.PI) / 180;
   const R = 6371000;
@@ -557,7 +538,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const router = useRouter();
   const { colorScheme, colors } = useAppTheme();
   const { navigationPreference } = useNavigationPreference();
-  const { addStop, carryForward, route: todayRoute, startFresh } = useTodayRoute();
+  const { addStop, carryForward, route: todayRoute, startFresh, userId } = useTodayRoute();
   const { fontScale, height: windowHeight } = useWindowDimensions();
   const safeAreaInsets = useSafeAreaInsets();
   const reduceMotionEnabled = useReducedMotion();
@@ -613,8 +594,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   >("idle");
   const selectedReportStatsRequestIdRef = useRef(0);
 
-  const [recent, setRecent] = useState<RecentItem[]>([]);
-  const [recentCollapsed, setRecentCollapsed] = useState(false);
+  const recent = useRecentStops(userId);
 
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const [mergeSourceStopId, setMergeSourceStopId] = useState<string | null>(null);
@@ -709,17 +689,14 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
   const [query, setQuery] = useState("");
   const [searchInputHeight, setSearchInputHeight] = useState(48);
-  const [previewMapControlHeight, setPreviewMapControlHeight] = useState(64);
-  const previewMapControlTop = (routeAddMode ? 8 : MAP_SEARCH_TOP) + searchInputHeight + 8;
+  const previewSearchBottom = (routeAddMode ? 8 : MAP_SEARCH_TOP) + searchInputHeight + 8;
   const previewBottomInset = Platform.OS === "android" && routeAddMode ? 12 : 92;
   const androidPreviewMaxHeight = Math.max(0,
-    (mapLayout.height || windowHeight) - previewBottomInset - previewMapControlTop - previewMapControlHeight - 12,
+    (mapLayout.height || windowHeight) - previewBottomInset - previewSearchBottom - 12,
   );
   const accessibilityPreviewTop = Math.max(
     Math.max(safeAreaInsets.top, Platform.OS === "ios" ? 59 : 24) + 8,
-    Platform.OS === "android"
-      ? previewMapControlTop + previewMapControlHeight + 12
-      : MAP_SEARCH_TOP + searchInputHeight + 8,
+    previewSearchBottom,
   );
   const accessibilityPreviewMaxHeight = Math.max(
     0,
@@ -735,6 +712,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const [searchResultCenter, setSearchResultCenter] = useState({ latitude: region.latitude, longitude: region.longitude });
   const [searching, setSearching] = useState(false);
   const [searchScope, setSearchScope] = useState<SearchScope>("all");
+  const isHomeSearch = Boolean(userId && (searchScope === "all" || searchScope === "stops") &&
+    /^(home|home base)$/i.test(query.trim()));
   const [failedSearchSources, setFailedSearchSources] = useState<string[]>([]);
   const [searchReadMessage, setSearchReadMessage] = useState<string | null>(null);
   const [searchInputFocused, setSearchInputFocused] = useState(false);
@@ -798,7 +777,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         setSelectedStop(null);
         setSelectedStopId(null);
         setPreviewVisible(false);
-        setRecent([]);
       }
       account = next;
     });
@@ -924,7 +902,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       return next;
     });
 
-    setRecent((prev) => prev.filter((item) => item.id !== deletedStopId));
+    removeRecentStop(userId, deletedStopId);
 
     (async () => {
       try {
@@ -948,7 +926,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         await refreshOfflineStops();
       } catch {}
     })();
-  }, [params.deletedStopId, params.refreshAt]);
+  }, [params.deletedStopId, params.refreshAt, userId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -971,12 +949,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
           setTempSearchPin((previous) =>
             previous ? (savedPinsById.get(previous.id) ?? previous) : previous,
           );
-          setRecent((previous) =>
-            previous.map((item) => {
-              const savedPin = savedPinsById.get(item.id);
-              return savedPin ? { ...item, ...savedPin } : item;
-            }),
-          );
+
         }
 
         await refreshOfflineStops();
@@ -1190,7 +1163,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
         const intelFlags: Record<string, boolean> = {};
         const scores: Record<string, { up: number; down: number }> = {};
-        const recentItems: RecentItem[] = [];
 
         for (const [key, raw] of pairs) {
           const id = key.replace("mfi:stop:", "").replace(":v1", "");
@@ -1214,36 +1186,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
             const hasIntel = hasUsefulIntel(parsed);
             intelFlags[id] = hasIntel;
 
-            if (hasIntel) {
-              const updatedAt = parsed.updatedAt ?? "";
-              if (updatedAt) {
-                const hasEntrance =
-                  typeof parsed.entranceLat === "number" && typeof parsed.entranceLng === "number";
-
-                recentItems.push({
-                  id,
-                  name: pin.name,
-                  address: pin.address,
-                  lat: pin.lat,
-                  lng: pin.lng,
-                  updatedAt,
-                  hasEntrance,
-                });
-              }
-            }
           } catch {
             intelFlags[id] = false;
             scores[id] = { up: 0, down: 0 };
           }
         }
-
-        recentItems.sort((a, b) => {
-          const ta = new Date(a.updatedAt).getTime();
-          const tb = new Date(b.updatedAt).getTime();
-          return tb - ta;
-        });
-
-        recentItems.splice(10);
 
         confirmedDeliveryZoneStopIdsRef.current.forEach((stopId) => {
           if (pins.some((pin) => pin.id === stopId)) intelFlags[stopId] = true;
@@ -1251,7 +1198,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
         setIntelByStopId(intelFlags);
         setScoreByStopId(scores);
-        // setRecent(recentItems);
       } catch {}
     })();
   }, [pins, params.refreshAt]);
@@ -1602,34 +1548,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       console.log("Cluster recompute failed", e);
       setClusterPoints([]);
     }
-  }
-
-  function addToRecent(stop: {
-    id: string;
-    name: string;
-    address?: string;
-    lat: number;
-    lng: number;
-  }) {
-    setRecent((prev) => {
-      const wasEmpty = prev.length === 0;
-
-      const existing = prev.filter((r) => r.id !== stop.id);
-
-      const newItem = {
-        ...stop,
-        updatedAt: new Date().toISOString(),
-        hasEntrance: !!intelByStopId[stop.id],
-      };
-
-      const next = [newItem, ...existing].slice(0, 10);
-
-      if (wasEmpty) {
-        setRecentCollapsed(true);
-      }
-
-      return next;
-    });
   }
 
   useEffect(() => {
@@ -2031,6 +1949,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     setClusterPoints([]);
     selectedEntranceRequestIdRef.current += 1;
     setDeliveryZoneInspectionSource(source);
+    rememberRecentStop(userId, stop);
     setSelectedStopId(stop.id);
     setSelectedStop(stop);
     confirmedDeliveryZoneStopIdsRef.current.add(stop.id);
@@ -2218,6 +2137,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     const reportStatsRequestId = selectedReportStatsRequestIdRef.current + 1;
     selectedReportStatsRequestIdRef.current = reportStatsRequestId;
     setSelectedReportStatsStatus("loading");
+    rememberRecentStop(userId, p);
     setPreviewVisible(true);
 
     try {
@@ -2607,7 +2527,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
-    if (!scopedSearchIsReady(q, searchScope)) {
+    if (isHomeSearch || !scopedSearchIsReady(q, searchScope)) {
       endMapboxSearchSession();
       setFreightIqResults([]);
       setCityResults([]);
@@ -2849,7 +2769,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       }
       abortController.abort();
     };
-  }, [endMapboxSearchSession, getMapboxSearchSessionToken, query, region, searchScope, locationGranted]);
+  }, [endMapboxSearchSession, getMapboxSearchSessionToken, isHomeSearch, query, region, searchScope, locationGranted]);
 
   async function selectResult(r: PlaceResult) {
     lastRequestId.current += 1;
@@ -2962,7 +2882,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   }
 
   const resultLabel = useMemo(() => {
-    if (!query.trim()) return "";
+    if (isHomeSearch || !query.trim()) return "";
     if (!scopedSearchIsReady(query, searchScope)) return searchMinimumMessage(searchScope);
     if (searching) return "Searching…";
 
@@ -2981,6 +2901,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     driverResults.length,
     failedSearchSources.length,
     freightIqResults.length,
+    isHomeSearch,
     query,
     results.length,
     searchScope,
@@ -3329,13 +3250,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
     lastMarkerPressAtRef.current = Date.now();
     selectMapMarker(closest.pin);
-    addToRecent({
-      id: closest.pin.id,
-      name: closest.pin.name,
-      address: closest.pin.address,
-      lat: closest.pin.lat,
-      lng: closest.pin.lng,
-    });
     return true;
   }
 
@@ -3760,16 +3674,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                       onPress={() => {
                         lastMarkerPressAtRef.current = Date.now();
                         const p = pins.find((x) => x.id === stopId);
-                        if (p) {
-                          selectMapMarker(p);
-                          addToRecent({
-                            id: p.id,
-                            name: p.name,
-                            address: p.address,
-                            lat: p.lat,
-                            lng: p.lng,
-                          });
-                        }
+                        if (p) selectMapMarker(p);
                       }}
                     >
                       <StopMarkerVisual
@@ -3924,95 +3829,38 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
           </AppCard>
         ) : null}
 
-        {recent.length && !searchInputFocused && !query.trim() ? (
+        {isHomeSearch && userId ? <HomeBaseNavigationShortcut key={userId} userId={userId} searchResult /> : null}
+
+        {recent.length > 0 && searchInputFocused && !query.trim() &&
+          (searchScope === "all" || searchScope === "stops") ? (
           <AppCard contentStyle={styles.recentCard} elevation="floating">
             <View style={styles.recentHeader}>
-              <Pressable
-                accessibilityLabel={recentCollapsed ? "Show Recent Intel" : "Hide Recent Intel"}
-                accessibilityRole="button"
-                hitSlop={10}
-                onPress={() => setRecentCollapsed((v) => !v)}
-              >
-                <Text style={[styles.recentTitle, { color: colors.textPrimary }]}>
-                  Recent Intel
-                </Text>
-              </Pressable>
-
-              <View style={styles.recentHeaderActions}>
-                <AppButton onPress={() => setRecent([])} size="compact" variant="tertiary">
-                  Clear
-                </AppButton>
-
-                <AppButton
-                  accessibilityLabel={recentCollapsed ? "Show Recent Intel" : "Hide Recent Intel"}
-                  onPress={() => setRecentCollapsed((v) => !v)}
-                  size="compact"
-                  variant="tertiary"
-                >
-                  {recentCollapsed ? "Show" : "Hide"}
-                </AppButton>
-              </View>
+              <Text accessibilityRole="header" style={[styles.recentTitle, { color: colors.textPrimary }]}>Recents</Text>
+              <AppButton accessibilityLabel="Clear recent stops" onPress={() => clearRecentStops(userId)}
+                size="compact" variant="tertiary">Clear</AppButton>
             </View>
-
-            {!recentCollapsed ? (
-              <ScrollView style={{ maxHeight: 200 }} contentContainerStyle={{ gap: 8 }}>
-                {recent.map((r) => (
-                  <Pressable
-                    accessibilityRole="button"
-                    key={r.id}
+            <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 200 }}>
+              {recent.map(entry => {
+                const stop = pins.find(pin => pin.id === entry.id) ?? entry;
+                return (
+                  <Pressable accessibilityRole="button" key={stop.id}
                     style={[styles.recentRow, { borderTopColor: colors.border }]}
-                    onPress={() => {
-                      const p = pins.find((x) => x.id === r.id);
-                      if (p) jumpToStop(p);
-                    }}
-                  >
+                    onPress={() => selectFreightIqSearchResult(stop)}>
                     <View style={{ flex: 1, gap: 2 }}>
-                      <Text
-                        style={[styles.recentName, { color: colors.textPrimary }]}
-                        numberOfLines={1}
-                      >
-                        {r.name}
+                      <Text style={[styles.recentName, { color: colors.textPrimary }]} numberOfLines={1}>
+                        {displayStopName(stop.name)}
                       </Text>
-                      <Text
-                        style={[styles.recentMeta, { color: colors.textSecondary }]}
-                        numberOfLines={1}
-                      >
-                        {formatAddressForDisplay(r.address ?? "No address")} •{" "}
-                        {formatWhen(r.updatedAt)}
-                        {r.hasEntrance ? " • Delivery Zone ✅" : ""}
-                      </Text>
+                      {stop.address ? (
+                        <Text style={[styles.recentMeta, { color: colors.textSecondary }]} numberOfLines={1}>
+                          {formatAddressForDisplay(stop.address)}
+                        </Text>
+                      ) : null}
                     </View>
-
-                    <AppButton
-                      accessibilityLabel={`Open ${r.name}`}
-                      onPress={() => {
-                        addToRecent({
-                          id: r.id,
-                          name: r.name,
-                          address: r.address,
-                          lat: r.lat,
-                          lng: r.lng,
-                        });
-
-                        router.push({
-                          pathname: "/(tabs)/stop",
-                          params: {
-                            id: r.id,
-                            lat: String(r.lat),
-                            lng: String(r.lng),
-                            name: r.name,
-                            address: r.address ?? "",
-                          },
-                        });
-                      }}
-                      size="compact"
-                    >
-                      Open
-                    </AppButton>
+                    <AppIcon name="chevronRight" color={colors.textSecondary} size={18} />
                   </Pressable>
-                ))}
-              </ScrollView>
-            ) : null}
+                );
+              })}
+            </ScrollView>
           </AppCard>
         ) : null}
 
@@ -4208,30 +4056,47 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
             Elevation.sheet,
           ]}
         >
-          {routePreviewReturnView ? (
+          <View style={styles.previewToolbar}>
             <AppButton
-              accessibilityLabel={`Back to Route ${routePreviewReturnView === "list" ? "List" : "Map"}`}
-              onPress={dismissPreviewCard}
-              size="compact"
-              style={styles.routePreviewBackBtn}
-              variant="tertiary"
-            >
-              <Text style={[styles.routePreviewBackText, { color: colors.accentStrong }]}>
-                ‹ Route {routePreviewReturnView === "list" ? "List" : "Map"}
-              </Text>
-            </AppButton>
-          ) : (
-            <AppButton
-              accessibilityLabel="Close stop preview"
-              hitSlop={6}
+              accessibilityLabel={mapType === "standard" ? "Switch to satellite map" : "Switch to standard map"}
+              onPress={() => setMapType(previous => previous === "standard" ? "hybrid" : "standard")}
               size="icon"
-              style={styles.previewCloseBtn}
-              onPress={dismissPreviewCard}
               variant="secondary"
             >
-              <AppIcon name="close" color={colors.textSecondary} />
+              <AppIcon name={mapType === "standard" ? "satellite" : "map"} color={colors.textPrimary} />
             </AppButton>
-          )}
+            <View {...previewPanResponder.panHandlers} style={styles.previewGrabArea}>
+              <Pressable style={styles.previewDragGrabZone}
+                hitSlop={{ top: 8, bottom: 8 }} accessibilityRole="button"
+                accessibilityLabel={previewCollapsed ? "Expand stop preview" : "Collapse stop preview"}
+                onPress={previewCollapsed ? expandPreviewCard : collapsePreviewCard}>
+                <View style={[styles.previewHandle, { backgroundColor: colors.textSecondary }]} />
+              </Pressable>
+            </View>
+            {routePreviewReturnView ? (
+              <AppButton
+                accessibilityLabel={`Back to Route ${routePreviewReturnView === "list" ? "List" : "Map"}`}
+                onPress={dismissPreviewCard}
+                size="compact"
+                style={styles.routePreviewBackBtn}
+                variant="tertiary"
+              >
+                <Text style={[styles.routePreviewBackText, { color: colors.accentStrong }]}>
+                  ‹ Route {routePreviewReturnView === "list" ? "List" : "Map"}
+                </Text>
+              </AppButton>
+            ) : (
+              <AppButton
+                accessibilityLabel="Close stop preview"
+                hitSlop={6}
+                size="icon"
+                onPress={dismissPreviewCard}
+                variant="secondary"
+              >
+                <AppIcon name="close" color={colors.textSecondary} />
+              </AppButton>
+            )}
+          </View>
 
           <ScrollView
             bounces={usesAccessibilityLayout}
@@ -4245,13 +4110,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
             ]}
           >
             <View {...previewPanResponder.panHandlers} style={styles.previewDragArea}>
-              <Pressable style={styles.previewDragGrabZone}
-                hitSlop={{ top: 8, bottom: 8 }} accessibilityRole="button"
-                accessibilityLabel={previewCollapsed ? "Expand stop preview" : "Collapse stop preview"}
-                onPress={previewCollapsed ? expandPreviewCard : collapsePreviewCard}>
-                <View style={[styles.previewHandle, { backgroundColor: colors.textSecondary }]} />
-              </Pressable>
-
               <View style={styles.previewHeader}>
                 <Text
                   style={[styles.previewTitle, { color: colors.textPrimary }]}
@@ -4598,25 +4456,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
               Dismiss
             </AppButton>
           </View>
-        </View>
-      ) : null}
-
-      {showPreview ? (
-        <View
-          onLayout={event => setPreviewMapControlHeight(event.nativeEvent.layout.height)}
-          style={{ position: "absolute", top: Platform.OS === "android" ? previewMapControlTop : 150, right: 16 }}
-        >
-          <AppCard clipContent elevation="floating">
-            <AppButton
-              accessibilityLabel={mapType === "standard" ? "Switch to satellite map" : "Switch to standard map"}
-              onPress={() => setMapType((previous) => previous === "standard" ? "hybrid" : "standard")}
-              size="icon"
-              style={styles.mapControlIconButton}
-              variant="tertiary"
-            >
-              <AppIcon name={mapType === "standard" ? "satellite" : "map"} color={colors.textPrimary} size={26} />
-            </AppButton>
-          </AppCard>
         </View>
       ) : null}
 
@@ -5317,9 +5156,6 @@ const styles = StyleSheet.create({
   },
 
   recentTitle: { fontWeight: "900", fontSize: 16 },
-  recentHeaderActions: {
-    flexDirection: "row",
-  },
 
   recentRow: {
     flexDirection: "row",
@@ -5620,11 +5456,14 @@ const styles = StyleSheet.create({
     gap: 4,
   },
 
-  previewCloseBtn: {
-    position: "absolute",
-    top: 12,
-    right: 12,
-    zIndex: 2,
+  previewToolbar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+
+  previewGrabArea: {
+    flex: 1,
   },
 
   routePreviewBackBtn: {
@@ -5639,7 +5478,6 @@ const styles = StyleSheet.create({
   previewTitle: {
     fontSize: 18,
     fontWeight: "900",
-    paddingRight: 48,
   },
 
   previewAddress: {

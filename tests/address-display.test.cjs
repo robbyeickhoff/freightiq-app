@@ -1,5 +1,14 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),cp=require('node:child_process'),os=require('node:os'),path=require('node:path');
-const c={exports:{},RegExp};vm.runInNewContext(ts.transpileModule(fs.readFileSync('utils/address-display.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,c);
+function loadUtility(name) {
+ const context={exports:{},RegExp,require: dependency => loadUtility(dependency)};
+ const source=fs.readFileSync(path.join('utils',name+'.ts'),'utf8');
+ vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,context);
+ return context;
+}
+const c=loadUtility('address-display');
+test('Home Base display abbreviates the street and state and removes the country',()=>{
+ assert.equal(c.exports.displayRouteEndpointAddress('788 22 Road, Grand Junction, Colorado 81505, United States'),'788 22 Rd, Grand Junction, CO 81505');
+});
 const {abbreviateRoadText,abbreviateAddress,displayStopName,ROAD_TYPE_ABBREVIATIONS}=c.exports;
 test('collapsed route addresses omit towns after a street period or a unit', () => {
   const { displayRouteStreet } = c.exports;

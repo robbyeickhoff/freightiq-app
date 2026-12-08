@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Keyboard, Pressable, Text, TextInput, View } from "react-native";
 import * as Location from "expo-location";
 
+import { AppButton } from "@/components/ui/app-button";
+import { displayRouteEndpointAddress } from "@/utils/address-display";
 import { Spacing, Typography } from "@/constants/theme";
 import { useTodayRoute } from "@/context/todays-route-context";
 import { useAppTheme } from "@/context/theme-context";
@@ -53,18 +55,32 @@ export function YardAddressSearch({ onSelect, initialSelection, label = "Search 
 
   return (
     <View style={{ gap: Spacing.xs }}>
-      <TextInput accessibilityLabel={label} value={query} editable={!disabled}
+      {selected ? (
+        <View style={{ gap: Spacing.xs, padding: Spacing.sm, borderWidth: 1,
+          borderColor: colors.border, borderRadius: 10, backgroundColor: colors.surfaceElevated }}>
+          <Text style={{ ...Typography.supporting, color: colors.textPrimary }}>
+            {displayRouteEndpointAddress(query)}
+          </Text>
+          <AppButton size="compact" variant="secondary" style={{ alignSelf: "flex-start" }}
+            disabled={disabled} onPress={() => {
+              setSelected(false);
+              setQuery("");
+              onSelect(null);
+            }}>
+            Change Address
+          </AppButton>
+        </View>
+      ) : <TextInput accessibilityLabel={label} value={query} editable={!disabled}
         placeholder={label} placeholderTextColor={colors.textSecondary}
         autoCorrect={false} returnKeyType="done" onSubmitEditing={Keyboard.dismiss}
         onChangeText={value => {
           setQuery(value);
-          setSelected(false);
           setResults([]);
           setMessage("");
           onSelect(null);
         }}
         style={{ ...Typography.supporting, color: colors.textPrimary, padding: Spacing.sm,
-          borderWidth: 1, borderColor: colors.border, borderRadius: 10 }} />
+          borderWidth: 1, borderColor: colors.border, borderRadius: 10 }} />}
       {results.map(yard => (
         <Pressable key={`${yard.label}:${yard.lat}:${yard.lng}`} accessibilityRole="button"
           style={({ pressed }) => ({ padding: Spacing.sm, borderWidth: 1, borderColor: colors.border,
@@ -73,9 +89,10 @@ export function YardAddressSearch({ onSelect, initialSelection, label = "Search 
             setSelected(true);
             setQuery(yard.label);
             setResults([]);
+            setMessage("");
             Keyboard.dismiss();
             onSelect(yard);
-          }}><Text style={{ ...Typography.supporting, color: colors.textPrimary }}>{yard.label}</Text></Pressable>
+          }}><Text style={{ ...Typography.supporting, color: colors.textPrimary }}>{displayRouteEndpointAddress(yard.label)}</Text></Pressable>
       ))}
       {message ? <Text accessibilityLiveRegion="polite" style={{ ...Typography.supporting, color: colors.textSecondary }}>{message}</Text> : null}
     </View>

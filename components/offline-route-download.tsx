@@ -47,16 +47,16 @@ export async function isOfflineRouteReady(userId: string, stops: TodayRouteStop[
     routeIntelStops(stops).every((stop) => snapshots.some((snapshot) => snapshot.stopId === stop.id)));
 }
 
-export function OfflineRouteDownload({ stops, enabled }: { stops: TodayRouteStop[]; enabled: boolean }) {
+type OfflineRouteDownloadProps = { stops: TodayRouteStop[]; enabled: boolean; showRemoveAction?: boolean };
+
+export function OfflineRouteDownload({ stops, enabled, showRemoveAction }: OfflineRouteDownloadProps) {
   const { userId } = useTodayRoute();
   if (!navigation?.offlineRouteCoverage) return null;
-  return <OfflineRouteControl key={userId ?? "signed-out"} native={navigation} stops={stops} enabled={enabled} />;
+  return <OfflineRouteControl key={userId ?? "signed-out"} native={navigation} stops={stops} enabled={enabled} showRemoveAction={showRemoveAction} />;
 }
 
-function OfflineRouteControl({ native, stops, enabled }: {
+function OfflineRouteControl({ native, stops, enabled, showRemoveAction }: OfflineRouteDownloadProps & {
   native: OfflineNavigation;
-  stops: TodayRouteStop[];
-  enabled: boolean;
 }) {
   const { colors } = useAppTheme();
   const { userId } = useTodayRoute();
@@ -245,6 +245,13 @@ function OfflineRouteControl({ native, stops, enabled }: {
     }
   }
 
+  function confirmRemoveDownload() {
+    Alert.alert("Remove offline download?", "This removes downloaded road and map data from this phone.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Remove", style: "destructive", onPress: () => { setDetailsOpen(false); void remove(); } },
+    ]);
+  }
+
   if (!canDownload && !coverage && progress === null && !message) return null;
   const status = progress !== null
     ? cancelling ? "Cancelling…" : savingZones ? "Saving Delivery Zone maps…" : savingIntel ? "Saving stop Intel…" : progress === 0 ? "Preparing…" : `Downloading · ${progress}%`
@@ -267,6 +274,11 @@ function OfflineRouteControl({ native, stops, enabled }: {
         <Text style={{ ...Typography.supporting, color: ready && progress === null ? colors.success : colors.textPrimary, fontWeight: "600", flexShrink: 1 }}
           accessibilityLiveRegion="polite">{status}</Text>
       </AppButton>
+      {showRemoveAction && coverage && userId && progress === null ? (
+        <AppButton size="compact" variant="tertiary" disabled={busy} onPress={confirmRemoveDownload}>
+          Remove Download
+        </AppButton>
+      ) : null}
       {progress !== null ? (
         <AppButton size="compact" variant="tertiary" disabled={cancelling} onPress={() => {
           setCancelling(true);
@@ -323,10 +335,7 @@ function OfflineRouteControl({ native, stops, enabled }: {
           })}
           {coverage ? <AppButton size="compact" variant="secondary" disabled={busy || progress !== null}
             style={{ alignSelf: "center", borderRadius: 22, borderColor: colors.danger }} textStyle={{ color: colors.danger }}
-            onPress={() => Alert.alert("Remove offline download?", "This removes downloaded road and map data from this phone.", [
-              { text: "Cancel", style: "cancel" },
-              { text: "Remove", style: "destructive", onPress: () => { setDetailsOpen(false); void remove(); } },
-            ])}>Remove Download</AppButton> : null}
+            onPress={confirmRemoveDownload}>Remove Download</AppButton> : null}
         </ScrollView>
       </SafeAreaView></SafeAreaProvider>
     </Modal>

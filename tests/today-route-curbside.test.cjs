@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-async function preview({ curb = true, learned = false, expensive = false } = {}) {
+async function preview({ curb = true, learned = false, expensive = false, personal = [] } = {}) {
   const durations = [[0, 40, 40], [40, 0, 50], [40, expensive ? 130 : 55, 0]];
   const calls = [];
   function load(name) {
@@ -41,7 +41,7 @@ async function preview({ curb = true, learned = false, expensive = false } = {})
     explanation: 'Free up space for pickups',
   }] : [];
   const result = await load('today-route-suggestion').suggestTodayRoute(
-    stops, null, new AbortController().signal, { kind: 'open' }, undefined, 'first', preferences,
+    stops, null, new AbortController().signal, { kind: 'open' }, undefined, 'first', preferences, undefined, personal,
   );
   return { ...result, ids: Array.from(result.order, stop => stop.id), calls };
 }
@@ -67,4 +67,18 @@ test('unavailable curbside data and expensive alternatives preserve the road-tim
     assert.deepEqual(result.ids, ['first', 'inbound', 'town']);
     assert.equal(result.estimatedSeconds, 90);
   }
+});
+
+test('a personal preference can beat curbside while keeping the pinned first delivery', async () => {
+  const result = await preview({ personal: [{
+    suggestedIds: ['first', 'town', 'inbound'],
+    chosenIds: ['first', 'inbound', 'town'],
+    reason: 'pickup-space',
+  }, {
+    suggestedIds: ['first', 'inbound', 'town'],
+    chosenIds: ['inbound', 'first', 'town'],
+    reason: 'road-flow',
+  }] });
+  assert.deepEqual(result.ids, ['first', 'inbound', 'town']);
+  assert.equal(result.usedPersonalPreference, true);
 });
