@@ -1,7 +1,10 @@
 import { geocodeManifestAddress } from "./geocoding.ts";
 
 // Pure request handler: inject identity, quota and provider calls for local verification.
+type ManifestLookupAddress = { street: string; city: string; state: string; postalCode: string };
+
 export type ManifestDependencies = {
+  findSavedStops: (address: ManifestLookupAddress, signal: AbortSignal) => Promise<unknown[]>;
   identify: (authorization: string) => Promise<string | null>;
   ownerIds: string[];
   reserve: (userId: string, kind: "extract" | "geocode") => Promise<boolean>;
@@ -204,7 +207,7 @@ export function createManifestHandler(deps: ManifestDependencies) {
         if (!validExtraction(extracted)) return fail("No reliable page result was returned.", 502);
         return response({ ...(extracted as object), sourcePhotoId: photo.id });
       }
-      if (body.action === "geocode") {
+      if (body.action === "geocode" || body.action === "saved_stops") {
         const a = body.address;
         if (
           !object(a) ||
@@ -218,10 +221,15 @@ export function createManifestHandler(deps: ManifestDependencies) {
           a.postalCode.length > 20
         )
           return fail("Enter a complete street, city and state/region.");
+        const address = a as ManifestLookupAddress;
+        if (body.action === "saved_stops") {
+          if (!(await deps.reserve(userId, "geocode"))) return fail("Address lookup limit reached. Try again tomorrow.", 429);
+          return response({ candidates: await deps.findSavedStops(address, controller.signal) });
+        }
         if (!deps.mapboxToken || !deps.permanentGeocoding)
           return fail("Address lookup is not configured for saved route locations yet.", 503);
         try {
-          return response(await geocodeManifestAddress(a as { street: string; city: string; state: string; postalCode: string }, {
+          return response(await geocodeManifestAddress(address, {
             fetch: deps.fetch, token: deps.mapboxToken, signal: controller.signal,
             reserve: () => deps.reserve(userId, "geocode"),
           }));

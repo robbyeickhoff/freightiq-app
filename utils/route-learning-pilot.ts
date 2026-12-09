@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import type { ConfirmedSequenceRule } from "./confirmed-sequence-rules";
 import type { CorrectionReviewRecord } from "./route-correction-review";
 import { learningCell, type ScopedRoadPreference } from "./route-learning-scope";
 
@@ -18,7 +19,7 @@ export async function readPilotPreferences(signal: AbortSignal): Promise<ScopedR
   }));
 }
 
-export async function submitPilotCorrection(record: CorrectionReviewRecord, signal: AbortSignal) {
+export async function submitPilotCorrection(record: CorrectionReviewRecord, signal: AbortSignal, candidate?: ConfirmedSequenceRule) {
   if (!routeLearningPilotEnabled) return false;
   const byId = new Map(record.stops.map(stop => [stop.id, stop]));
   const cells = (ids: string[]) => ids.flatMap(id => {
@@ -32,6 +33,7 @@ export async function submitPilotCorrection(record: CorrectionReviewRecord, sign
   const { error } = await supabase.from("route_learning_reports").upsert({
     report_key: `${record.routeKey}:${record.recordedAt}`,
     reason: record.reason, additional_reasons: record.additionalReasons ?? [], before_cells: before, after_cells: after,
+    ...(candidate ? { candidate_cells: [...candidate.entry, ...candidate.earlier, ...candidate.later] } : {}),
   }, { ignoreDuplicates: true }).abortSignal(signal);
   if (error) throw error;
   return true;

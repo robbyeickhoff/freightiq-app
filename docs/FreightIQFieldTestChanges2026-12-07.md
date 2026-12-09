@@ -20,7 +20,11 @@
 - [ ] **Map toggle.** Open a stop preview on Add Stop and the main map. Check that the toggle and close button have separate space.
 - [ ] **Completed stops.** Check the compact name, Undo, and trash layout.
 - [ ] **Route Complete (Dec 8).** With an offline download, finish the last stop. Check Clear Today’s Route, Navigate to Home Base, and Remove Download. Clear the stop list and confirm Remove Download is still available until you remove it.
-- [ ] **Recents.** Open a stop from search or Today’s Route. Tap empty map search and check Recents under All or Stops. Reopen a stop to move it to the top, then try Clear.
+
+### Tomorrow morning · December 9
+
+- [ ] **Recents on iPhone.** On build 98, both a saved search result and a saved map pin opened successfully, but neither appeared in Recents. With the iPhone connected, open and close a saved stop from search, then check Recents under the empty search field with **All** or **Stops** selected. Repeat with a different saved stop from a map pin. If either entry is missing, check whether it was recorded and whether the search screen reads it back.
+- [ ] **Recents follow-up.** Once both paths pass, verify Today’s Route also adds a saved stop, reopening moves it to the top, and **Clear** empties the list.
 
 ## Manifest import
 

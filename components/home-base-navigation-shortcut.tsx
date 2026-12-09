@@ -1,31 +1,30 @@
-import { useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Alert, Keyboard, Modal, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { HomeBaseForm } from "@/components/home-base-form";
-import { NavigationAppPicker } from "@/components/navigation-app-picker";
 import { SequenceChoiceRow } from "@/components/sequence-choice-row";
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppIcon } from "@/components/ui/app-icon";
 import { Spacing, Typography } from "@/constants/theme";
-import { useNavigationPreference } from "@/context/navigation-preference-context";
 import { useAppTheme } from "@/context/theme-context";
+import { resolveHomeBaseDirectNavigation } from "@/utils/direct-navigation";
+import { hasEmbeddedNavigation } from "@/utils/embedded-navigation";
 import { displayRouteEndpointAddress } from "@/utils/address-display";
 import { readHomeBaseDestination, searchYardAddresses } from "@/utils/home-base-yard";
-import { availableNavigationProviders, openNavigationProvider, type NavigationProvider } from "@/utils/navigation-apps";
 
 export function HomeBaseNavigationShortcut({ userId, searchResult = false }: {
   userId: string;
   searchResult?: boolean;
 }) {
   const { colors } = useAppTheme();
-  const { navigationPreference } = useNavigationPreference();
+  const router = useRouter();
   const [address, setAddress] = useState<string | null>();
   const [showSetup, setShowSetup] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [providers, setProviders] = useState<NavigationProvider[]>([]);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -35,12 +34,10 @@ export function HomeBaseNavigationShortcut({ userId, searchResult = false }: {
     return () => { active = false; };
   }, [userId]));
 
-  async function navigate(provider?: NavigationProvider) {
+  async function navigate() {
     if (busy) return;
     Keyboard.dismiss();
     setBusy(true);
-    setProviders([]);
-    const choice = provider ?? navigationPreference;
     try {
       const yard = await readHomeBaseDestination(userId);
       if (!yard) {
@@ -48,31 +45,29 @@ export function HomeBaseNavigationShortcut({ userId, searchResult = false }: {
         setShowSetup(true);
         return;
       }
-      if (choice === "ask") {
-        setProviders(await availableNavigationProviders());
+      if (!hasEmbeddedNavigation) {
+        Alert.alert("Mapbox navigation unavailable", "This build doesn’t support navigation inside FreightIQ.");
         return;
       }
-      let destination = { label: "Home Base", address: yard.label, lat: yard.lat, lng: yard.lng };
-      if (choice === "waze" && (yard.lat === undefined || yard.lng === undefined)) {
+      const destination = await resolveHomeBaseDirectNavigation(yard, async () => {
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 5000);
         try {
-          const [resolved] = await searchYardAddresses(yard.label, controller.signal);
-          if (resolved?.label === yard.label) destination = { ...destination, lat: resolved.lat, lng: resolved.lng };
+          return await searchYardAddresses(yard.label, controller.signal);
         } finally {
           clearTimeout(timeout);
         }
+      });
+      if (!destination) {
+        Alert.alert("Couldn’t find Home Base", "Check your saved Home Base address and try again.");
+        return;
       }
-      await openNavigationProvider(choice, destination);
+      router.push({ pathname: "/active-navigation", params: {
+        direct: JSON.stringify(destination),
+        ...(searchResult ? {} : { returnTo: "route" }),
+      } });
     } catch {
-      if (choice === "default") {
-        Alert.alert("Couldn’t open Home Base", "Please try again.");
-      } else {
-        Alert.alert("Couldn’t open Home Base", "Try again or use your default navigation app.", [
-          { text: "Cancel", style: "cancel" },
-          { text: "Use Default", onPress: () => void navigate("default") },
-        ]);
-      }
+      Alert.alert("Couldn’t open Home Base", "Please try again.");
     } finally {
       setBusy(false);
     }
@@ -102,10 +97,8 @@ export function HomeBaseNavigationShortcut({ userId, searchResult = false }: {
       <Modal visible={showSetup} onRequestClose={closeSetup} animationType="slide">
         <SafeAreaProvider>
           <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-            <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: Spacing.md, gap: Spacing.sm }}>
-              <AppButton size="icon" variant="tertiary" accessibilityLabel="Back" onPress={closeSetup}>
-                <AppIcon name="backIn" size={24} color={colors.textPrimary} />
-              </AppButton>
+            <View style={{ paddingHorizontal: Spacing.md, gap: Spacing.xs }}>
+              <DestinationBackButton label={searchResult ? "Back to Map" : "Back to Route"} onPress={closeSetup} />
               <Text accessibilityRole="header" style={{ ...Typography.supporting, fontWeight: "700", color: colors.textPrimary }}>
                 Home Base
               </Text>
@@ -114,8 +107,6 @@ export function HomeBaseNavigationShortcut({ userId, searchResult = false }: {
           </SafeAreaView>
         </SafeAreaProvider>
       </Modal>
-      <NavigationAppPicker destinationLabel="Home Base" providers={providers} visible={providers.length > 0}
-        onClose={() => setProviders([])} onSelect={provider => void navigate(provider)} />
     </>
   );
 }

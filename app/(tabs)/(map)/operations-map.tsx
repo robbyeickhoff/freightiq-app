@@ -6,6 +6,7 @@ import MapView, { Marker, Region } from "react-native-maps";
 import { useFocusEffect, useLocalSearchParams, usePathname, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppIcon } from "@/components/ui/app-icon";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppButton } from "@/components/ui/app-button";
 import {
   categoryLabel,
@@ -269,32 +270,15 @@ export default function OperationsMapScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top, backgroundColor: colors.background }]}>
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
-        <AppButton
-          accessibilityLabel={
-            fromCompose
-              ? "Back to condition form"
-              : selectingLocation
-                ? "Cancel location selection"
-                : "Back to Operations board"
-          }
-          onPress={() =>
-            fromCompose
-              ? returnToCompose()
-              : selectingLocation
-                ? setSelectingLocation(false)
-                : router.dismissTo(paths.board)
-          }
-          size="icon"
-          variant="tertiary"
-        >
-          <AppIcon
-            name="chevronRight"
-            size={28}
-            color={colors.accentStrong}
-            style={{ transform: [{ rotate: "180deg" }] }}
-          />
-        </AppButton>
-        <View style={styles.headerCopy}>
+        <DestinationBackButton
+          label={fromCompose ? "Back to Condition Form" : selectingLocation ? "Cancel Location Selection" : "Back to Operations"}
+          onPress={() => {
+            if (fromCompose) returnToCompose();
+            else if (selectingLocation) setSelectingLocation(false);
+            else router.dismissTo(paths.board);
+          }}
+        />
+        <View>
           <Text style={[styles.heading, { color: colors.textPrimary }]}>
             {isPickingLocation ? "Set Location" : "Operations Map"}
           </Text>
@@ -483,13 +467,12 @@ export default function OperationsMapScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   header: {
-    alignItems: "center",
+    alignItems: "stretch",
     borderBottomWidth: Borders.thin,
-    flexDirection: "row",
+    flexDirection: "column",
     minHeight: 64,
     paddingHorizontal: Spacing.sm,
   },
-  headerCopy: { flex: 1, paddingRight: 48 },
   heading: { ...Typography.sectionTitle, textAlign: "center" },
   subtitle: { ...Typography.supporting, textAlign: "center" },
   mapContainer: { flex: 1 },

@@ -106,3 +106,22 @@ test('more street letters remove unrelated nearby fuzzy matches before distance 
   [{mapbox_id:'nearby-but-wrong',name:'240 South Avenue',full_address:'240 South Avenue, Grand Junction Colorado'}]:[candidate],async()=>null);
  assert.equal(results.length,1);assert.equal(results[0].mapbox_id,'mahoney');
 });
+
+test('address search cleans extra commas and office text, then retries an equivalent numbered street', async () => {
+  const calls = [];
+  const result = await searchAddressVariations('125 3rd Ave,, OFC, Montrose CO 81401', async query => {
+    calls.push(query);
+    return /third/i.test(query) ? [
+      {mapbox_id:'match', full_address:'125 Third Avenue, Montrose, Colorado 81401, United States', context:{region:{region_code:'CO'}}},
+      {mapbox_id:'wrong', full_address:'126 Third Avenue, Montrose, Colorado 81401, United States', context:{region:{region_code:'CO'}}},
+    ] : [];
+  });
+  assert.equal(calls.join('|'), '125 3rd Ave, Montrose CO 81401|125 third Ave, Montrose CO 81401');
+  assert.equal(result.map(row => row.mapbox_id).join(','), 'match');
+});
+
+test('moderate street misspelling keeps a plausible nearby provider match', async () => {
+  const match = {mapbox_id:'lane', full_address:'101 Campbell Lane, Ridgway, CO 81432'};
+  const result = await searchAddressVariations('101 Campbel Ln, Ridgway CO 81432', async () => [match]);
+  assert.equal(result[0], match);
+});

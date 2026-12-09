@@ -12,6 +12,7 @@ import { NavigationStopIntel } from "@/components/navigation-stop-intel";
 import { RouteMetrics } from "@/components/route-metrics";
 import { AppIcon, type AppIconName } from "@/components/ui/app-icon";
 import { AppButton } from "@/components/ui/app-button";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { useTodayRoute } from "@/context/todays-route-context";
 import { useAppTheme } from "@/context/theme-context";
 import { QUICK_OPERATIONS_REPORTS } from "@/utils/operations-board";
@@ -39,13 +40,16 @@ const NavigationView = hasEmbeddedNavigation
 
 export default function ActiveNavigationScreen() {
   const router = useRouter();
-  const { fromLiveActivity, previewStart, direct } = useLocalSearchParams<{ fromLiveActivity?: string; previewStart?: string; direct?: string }>();
+  const { fromLiveActivity, previewStart, direct, returnTo } =
+    useLocalSearchParams<{ fromLiveActivity?: string; previewStart?: string; direct?: string; returnTo?: string }>();
   const directDestination = useMemo(() => readDirectNavigation(direct), [direct]);
   const directStop = useMemo<TodayRouteStop | null>(() => directDestination ? {
     ...directDestination, status: "upcoming", completedAt: null,
   } : null, [directDestination]);
   const [directArrived, setDirectArrived] = useState(false);
-  const backLabel = directDestination ? "Back to Map" : "Back to Route";
+  const backLabel = directDestination && returnTo !== "route" ? "Back to Map" : "Back to Route";
+  const missingDestinationMessage = returnTo === "route"
+    ? "Return to Today’s Route and try again." : "Return to the map and select the destination again.";
   // The Live Activity should focus an existing screen. If it creates one,
   // there is no live screen to resume.
   const [openedByStaleActivity] = useState(() => fromLiveActivity === "1");
@@ -244,7 +248,7 @@ export default function ActiveNavigationScreen() {
         {!isReady ? <ActivityIndicator style={styles.emptyState} color={colors.textPrimary} /> : null}
         {isReady && !active ? <View style={styles.emptyState}>
           <Text style={[styles.title, { color: colors.textPrimary }]}>{direct !== undefined && !directDestination ? "Destination unavailable" : "No active stop"}</Text>
-          <Text style={{ color: colors.textSecondary }}>{direct !== undefined && !directDestination ? "Return to the map and select the destination again." : "Navigation has ended."}</Text>
+          <Text style={{ color: colors.textSecondary }}>{direct !== undefined && !directDestination ? missingDestinationMessage : "Navigation has ended."}</Text>
         </View> : null}
         {!NavigationView && active ? <Text style={{ color: colors.textPrimary }}>Embedded navigation needs the new iPhone development build.</Text> : null}
         {!guidanceStarted && !routeChoice && choices.length > 0 && request && active ? (
@@ -438,10 +442,13 @@ function RoutePreview({ choices, previewStops, starting, backLabel, onCancel, on
             </View>
           );
         })}
-        <AppButton disabled={starting} onPress={() => onStart(selected)}>
-          {starting ? "Starting Navigation…" : "Start Navigation"}
-        </AppButton>
-        <Pressable accessibilityRole="button" onPress={onCancel} style={styles.previewBack}><Text style={{ color: colors.accentStrong, fontSize: 16, fontWeight: "600" }}>{backLabel}</Text></Pressable>
+        <View style={styles.previewActions}>
+          <AppButton size="compact" disabled={starting} onPress={() => onStart(selected)}>
+            {starting ? "Starting Navigation…" : "Start Navigation"}
+          </AppButton>
+          <DestinationBackButton label={backLabel} onPress={onCancel}
+            style={{ borderColor: colors.accentStrong, backgroundColor: colors.surface }} />
+        </View>
       </View>
       <Modal transparent visible={stepsOpen} animationType="slide" onRequestClose={() => setStepsOpen(false)}>
         <View style={[styles.stepsBackdrop, { paddingTop: insets.top + 12 }]}>
@@ -523,7 +530,7 @@ const styles = StyleSheet.create({
   routeSelection: { flex: 1, padding: 14, gap: 4, justifyContent: "center" },
   previewDuration: { fontSize: 23, fontWeight: "700" },
   stepsAction: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 44, paddingHorizontal: 14 },
-  previewBack: { minHeight: 44, alignItems: "center", justifyContent: "center" },
+  previewActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 },
   stepsBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.3)", justifyContent: "flex-end" },
   stepsSheet: { flex: 1, borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: "hidden" },
   stepsHeader: { flexDirection: "row", alignItems: "center", gap: 12, padding: 20 },

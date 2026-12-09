@@ -1,6 +1,6 @@
 // Keep provider variations visible as candidates; never invent a destination or coordinates.
 import { ADDRESS_TERMS } from "./address-terms";
-import { normalizeAddressText } from "./address-identity";
+import { alternateNumberedStreet, cleanLocationSearchQuery, normalizeAddressText, sameStreetAddress } from "./address-identity";
 const expandedTerms: Record<string, string> = {};
 for (const [word, canonical] of Object.entries(ADDRESS_TERMS)) {
   expandedTerms[canonical] ??= word;
@@ -41,7 +41,7 @@ export function addressVariations(query: string): string[] {
   const variants = parts.partial
     ? (fragment.length >= 3 && fragment !== expanded ? [withoutDirection, expanded] : [expanded])
     : [expanded, withoutDirection];
-  return [...new Set(variants.map(street => street + parts.locality))]
+  return [...new Set([alternateNumberedStreet(query), ...variants.map(street => street + parts.locality)])]
     .filter(value => value.toLowerCase() !== query.trim().toLowerCase()).slice(0, 2);
 }
 export type AddressSuggestion = {
@@ -60,7 +60,7 @@ function matches(query: string, result: AddressSuggestion, partialVariation = fa
   const actualStreet = normalize(actual.street);
   if (expected.partial
     ? !actualStreet.startsWith(expectedStreet)
-    : expectedStreet !== actualStreet) return false;
+    : !sameStreetAddress(expectedStreet, actualStreet, true)) return false;
   const resultWords = new Set(normalize([
     result.full_address, result.place_formatted, result.context?.region?.region_code,
     result.context?.country?.country_code,
@@ -73,6 +73,7 @@ export async function searchAddressVariations(
   suggest: (query: string) => Promise<AddressSuggestion[]>,
   signal?: AbortSignal,
 ): Promise<AddressSuggestion[]> {
+  query = cleanLocationSearchQuery(query);
   const parts = addressParts(query);
   const expandedQuery = parts?.partial ? normalize(parts.street) + parts.locality : query;
   // A standalone S is otherwise often interpreted as "Street" by the provider.

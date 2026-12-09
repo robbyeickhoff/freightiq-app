@@ -358,3 +358,65 @@ test('saved stop confirmation highlights unit and locality changes instead of ad
   assert.match(explicitUnit.manifest.street, /\b(?:Road|Rd) A$/);
   assert.equal(explicitUnit.manifest.unit, '2');
 });
+
+test('handwritten street and office annotation offer saved stops for confirmation', () => {
+ const base=m.groupManifestPages([page('annotated',[shipment()])])[0];
+ for(const [street,name,savedAddress,savedName,state] of [
+   ['110 Prospect Creek','TSG Ski and Golf','110 Prospect Creek Dr, Telluride, CO 81435','Telluride Ski and Golf','handwritten_correction'],
+   ['457 Mountain Village Blvd, OFC','Mountain Lodge/Telluride','457 Mountain Village Blvd, Mountain Village, CO 81435','Mountain Lodge','confident'],
+ ]) {
+   const saved={id:'saved',name:savedName,address:savedAddress,lat:38,lng:-108,freightIqStop:true};
+   const wrong={...saved,id:'wrong',address:savedAddress.replace(/^\d+/, '999')};
+   const stop={...base,name,street,city:'Telluride',state:'CO',postalCode:'81435-9415',
+     shipments:base.shipments.map(s=>({...s,addressReviewState:state})),candidates:[saved,wrong]};
+   assert.equal(m.manifestCanLookUpLocation(stop),true);
+   assert.deepEqual(Array.from(m.manifestChoicesForStop(stop),c=>c.id),['saved']);
+   assert.equal(m.selectManifestMatch(stop,[saved]),undefined);
+   assert.equal(m.selectManifestMatch({...stop,reviewed:true,confirmedSavedStop:saved},[saved]).id,'saved');
+ }
+});
+
+test('short saved street spelling with the same nearby business is offered for confirmation', () => {
+ const base=m.groupManifestPages([page('prospect',[shipment()])])[0];
+ const saved={id:'saved',name:'Telluride Ski and Golf',address:'110 Prospect Dr, Telluride, CO 81435',lat:38,lng:-108,freightIqStop:true};
+ const point={...saved,id:'provider',address:'110 Prospect Creek Dr, Telluride, CO 81435',freightIqStop:false};
+ const stop={...base,name:'TSG Ski and Golf',street:'110 Prospect Creek Dr',city:'Telluride',state:'CO',postalCode:'81435',
+   reviewed:true,candidates:[saved,point,{...saved,id:'other',name:'Other Business'}]};
+ assert.ok(m.manifestSavedStopQueries(stop).includes('110 prospect'));
+ assert.deepEqual(Array.from(m.manifestChoicesForStop(stop),c=>c.id),['saved']);
+ assert.equal(m.selectManifestMatch(stop,[saved]),undefined);
+ assert.equal(m.selectManifestMatch({...stop,confirmedSavedStop:saved},[saved]).id,'saved');
+});
+
+test('actual TSG warehouse address matches handwriting and a retry with Dr for confirmation', () => {
+ const base=m.groupManifestPages([page('warehouse',[shipment()])])[0];
+ const saved={id:'warehouse',name:'Telluride Ski & Golf Warehouse',address:'110 Prospect Creek',
+   city:'Telluride',state_code:'CO',lat:38,lng:-108,freightIqStop:true};
+ const handwritten={...base,name:'TSG Ski and Golf',street:'110 Prospect Creek',city:'Telluride',state:'CO',postalCode:'81435',
+   shipments:base.shipments.map(s=>({...s,addressReviewState:'handwritten_correction'})),candidates:[saved]};
+ const edited={...handwritten,street:'110 Prospect Creek Dr',reviewed:true};
+ for(const stop of [handwritten,edited]) {
+   assert.equal(m.manifestCanLookUpLocation(stop),true);
+   assert.deepEqual(Array.from(m.manifestChoicesForStop(stop),c=>c.id),['warehouse']);
+   assert.equal(m.selectManifestMatch(stop,[saved]),undefined);
+ }
+});
+
+test('edit lookup stays disabled for unchanged located deliveries and enables for meaningful edits', () => {
+  const base = m.groupManifestPages([page('edit', [shipment()])])[0];
+  const candidate = { id:'saved', name:'Acme', address:'120 N Main St, Ouray, CO 81427',
+    lat:38, lng:-108, freightIqStop:true };
+  const saved = { ...base, reviewed:true, candidates:[candidate], resolution:candidate };
+  assert.equal(m.canSaveManifestDelivery(saved, { ...saved }), false);
+  assert.equal(m.canSaveManifestDelivery(saved, { ...saved, street:'  '+saved.street+' ' }), false);
+  for (const [field,value] of [['street','121 N Main St'], ['city','Ridgway'],
+    ['state','UT'], ['postalCode','81428'], ['name','Acme Warehouse']]) {
+    assert.equal(m.canSaveManifestDelivery(saved, { ...saved, [field]:value }), true);
+  }
+  assert.equal(m.canSaveManifestDelivery(saved, { ...saved, street:'' }), false);
+  const pending = { ...saved, resolution:undefined };
+  assert.equal(m.canSaveManifestDelivery(pending,pending), false);
+  assert.equal(m.canSaveManifestDelivery(base,base), true);
+  const needsReview = { ...pending, reviewed:false, shipments:[shipment({addressReviewState:'handwritten_correction'})] };
+  assert.equal(m.canSaveManifestDelivery(needsReview,needsReview), true);
+});

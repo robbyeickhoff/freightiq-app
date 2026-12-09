@@ -1,4 +1,5 @@
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
+import { searchAddressVariations } from "@/utils/address-search";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import { useEffect, useRef, useState } from "react";
@@ -130,15 +131,17 @@ export function MoveStopEditor({ stopId, name, onCancel, onBusyChange, onSaved }
     const id = ++request.current;
     session.current ??= Crypto.randomUUID();
     try {
-      const response = await fetch(
-        `https://api.mapbox.com/search/searchbox/v1/suggest?q=${encodeURIComponent(query.trim())}&access_token=${encodeURIComponent(token)}&session_token=${session.current}&country=US,CA&language=en&limit=5&types=address,poi`,
-      );
-      if (!response.ok) throw new Error();
-      const data = await response.json();
+      const suggestions = await searchAddressVariations(query, async searchQuery => {
+        const response = await fetch(
+          `https://api.mapbox.com/search/searchbox/v1/suggest?q=${encodeURIComponent(searchQuery)}&access_token=${encodeURIComponent(token)}&session_token=${session.current}&country=US,CA&language=en&limit=5&types=address,poi`,
+        );
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        return Array.isArray(data.suggestions)
+          ? data.suggestions.filter((s: Suggestion | null) => typeof s?.mapbox_id === "string")
+          : [];
+      }) as Suggestion[];
       if (!active.current || id !== request.current) return;
-      const suggestions = Array.isArray(data.suggestions)
-        ? data.suggestions.filter((s: Suggestion) => typeof s.mapbox_id === "string")
-        : [];
       setResults(suggestions);
       if (!suggestions.length)
         setMessage("No matching address found. Try a more complete address.");

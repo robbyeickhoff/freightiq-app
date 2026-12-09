@@ -26,7 +26,9 @@ import { NavigationStopIntel } from "@/components/navigation-stop-intel";
 import type { TodayRouteStop } from "@/utils/todays-route";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon } from "@/components/ui/app-icon";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppButton } from "@/components/ui/app-button";
+import { Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { useTodayRoute } from "@/context/todays-route-context";
 import { abbreviateAddress } from "@/utils/address-display";
@@ -36,6 +38,8 @@ import {
   coalesceManifestStops,
   refreshManifestSavedMatches,
   manifestChoicesForStop,
+  manifestDeliveryFields,
+  canSaveManifestDelivery,
   manifestCandidateTownNote,
   manifestAddress,
   manifestUnit,
@@ -102,6 +106,8 @@ export default function ImportManifest() {
   const [error, setError] = useState("");
   const [openRetry, setOpenRetry] = useState(0);
   const [editing, setEditing] = useState<ManifestStop | null>(null);
+  const savedDelivery = editing ? draft?.stops.find(stop => stop.id === editing.id) : undefined;
+  const canSaveDelivery = Boolean(!busy && editing && savedDelivery && canSaveManifestDelivery(savedDelivery, editing));
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const isEditing = editing !== null;
   useEffect(() => {
@@ -400,7 +406,7 @@ export default function ImportManifest() {
         if (signal.aborted || g !== generation.current) return;
         setBusy(`Finding saved stops and addresses… ${index + 1} of ${pending.length}`);
         let resolved: ManifestStop;
-        try { resolved = await resolveManifestStop(stop, signal, true); }
+        try { resolved = await resolveManifestStop(stop, signal); }
         catch {
           if (signal.aborted || g !== generation.current) return;
           failures++;
@@ -436,7 +442,7 @@ export default function ImportManifest() {
       }
       if (find) {
         setPendingMatchIds(new Set([nextStop.id]));
-        const resolved = await resolveManifestStop(nextStop, signal, true);
+        const resolved = await resolveManifestStop(nextStop, signal);
         if (signal.aborted || g !== generation.current) return;
         d = current.current!;
         await commit({ ...d, stops: d.stops.map((s) => (s.id === nextStop.id ? resolved : s)) }, g);
@@ -752,7 +758,7 @@ export default function ImportManifest() {
               >
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`${index + 1}. ${s.name || "Delivery"}, ${abbreviateAddress(s.street)}${s.excluded ? ", excluded" : pendingMatchIds.has(s.id) ? ", looking for a match" : !s.resolution || manifestNeedsReview(s) ? ", needs attention" : ""}`}
+                  accessibilityLabel={`${index + 1}. ${s.name || "Delivery"}, ${abbreviateAddress(s.street)}${s.excluded ? ", removed" : pendingMatchIds.has(s.id) ? ", looking for a match" : !s.resolution || manifestNeedsReview(s) ? ", needs attention" : ""}`}
                   accessibilityState={{ expanded: expandedStop === s.id }}
                   onPress={() => setExpandedStop(expandedStop === s.id ? null : s.id)}
                   style={({ pressed }) => [styles.cardSummary, { opacity: pressed ? 0.65 : 1 }]}
@@ -762,7 +768,7 @@ export default function ImportManifest() {
                     <Text style={muted}>{manifestStreetSummary(s.street) || "Street address missing"}</Text>
                     {s.shipments.length > 1 ? <Text style={[styles.summaryStatus, { color: colors.accentStrong }]}>{s.shipments.length} shipments combined · 1 stop</Text> : null}
                     <Text style={[styles.summaryStatus, { color: pendingMatchIds.has(s.id) ? colors.textSecondary : !s.excluded && (!s.resolution || manifestNeedsReview(s)) ? colors.accentStrong : s.resolution?.freightIqStop ? colors.success : colors.textSecondary }]}>
-                      {s.excluded ? "Excluded" : pendingMatchIds.has(s.id) ? "Looking for a match…" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && manifestChoicesForStop(s).some(c => c.freightIqStop) ? "Needs attention · Possible saved stop match" : manifestNeedsReview(s) ? "Review stop details" : !s.resolution ? "Needs attention · Choose location" : "Address located"}
+                      {s.excluded ? "Removed" : pendingMatchIds.has(s.id) ? "Looking for a match…" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && manifestChoicesForStop(s).some(c => c.freightIqStop) ? "Needs attention · Possible saved stop match" : manifestNeedsReview(s) ? "Review stop details" : !s.resolution ? "Needs attention · Choose location" : "Address located"}
                     </Text>
                   </View>
                   <AppIcon name="chevronRight" color={colors.textSecondary} size={22}
@@ -770,18 +776,12 @@ export default function ImportManifest() {
                 </Pressable>
                 {expandedStop === s.id ? (
                   <View style={[styles.cardDetails, { borderTopColor: colors.border }]}>
-                    <Text style={muted}>{abbreviateAddress(manifestAddress(s))}</Text>
-                    <Text style={[styles.status, { color: colors.textSecondary, backgroundColor: colors.surfaceElevated }]}>
-                      {s.excluded ? "Excluded" : pendingMatchIds.has(s.id) ? "Looking for a match…" : s.resolution && !manifestNeedsReview(s)
-                        ? s.resolution.freightIqStop ? "Saved FreightIQ stop" : "Address located"
-                        : "Needs attention"}
-                    </Text>
                     {s.resolution?.freightIqStop ? (
                       <Text style={[muted, { fontWeight: "600" }]}>Saved stop: {s.resolution.name}</Text>
                     ) : null}
-                    {pendingMatchIds.has(s.id) ? null : !s.resolution && !s.excluded && manifestChoicesForStop(s).some(c => c.freightIqStop)
-                      ? <Text style={[text, { fontWeight: "600" }]}>Possible Match</Text>
-                      : manifestReviewMessage(s) ? <Text style={muted}>{manifestReviewMessage(s)}</Text> : null}
+                    {!s.excluded && !pendingMatchIds.has(s.id) &&
+                      (s.resolution || !manifestChoicesForStop(s).some(c => c.freightIqStop)) &&
+                      manifestReviewMessage(s) ? <Text style={muted}>{manifestReviewMessage(s)}</Text> : null}
                     {!s.resolution && !s.excluded
                       ? manifestChoicesForStop(s).map((c) => (
                           <AppButton
@@ -795,7 +795,7 @@ export default function ImportManifest() {
                                 void updateStop({ ...s, resolution: c, issue: undefined, confirmedSavedStop: undefined });
                               }
                             }}
-                            style={{ paddingVertical: 12, justifyContent: "flex-start" }}
+                            style={[styles.matchAction, !busy && { borderColor: colors.accentStrong }]}
                           >
                             <View style={{ flex: 1, gap: 4 }}>
                               <Text style={[text, { fontWeight: "600" }]}>
@@ -807,103 +807,84 @@ export default function ImportManifest() {
                                 <Text style={muted}>{manifestCandidateTownNote(s, c)}</Text>
                               ) : null}
                             </View>
+                            <AppIcon name="chevronRight" size={18} color={busy ? colors.disabled : colors.accentStrong} />
                           </AppButton>
                         ))
                       : null}
                     <View style={styles.actions}>
-                      <AppButton
-                        size="compact"
-                        variant="secondary"
-                        disabled={!!busy}
-                        onPress={() => setEditing({ ...s })}
-                      >
+                      <AppButton size="compact" variant="secondary" disabled={!!busy}
+                        style={[styles.stopAction, !busy && { borderColor: colors.accentStrong, backgroundColor: colors.accentMuted }]}
+                        textStyle={[styles.stopActionLabel, !busy && { color: colors.accentStrong }]}
+                        onPress={() => setEditing({ ...s })}>
                         {manifestNeedsReview(s) && !s.excluded ? "Review Details" : "Edit"}
                       </AppButton>
-                      <AppButton
-                        size="compact"
-                        variant="secondary"
-                        disabled={!!busy}
-                        onPress={() => {
-                          void updateStop({ ...s, excluded: !s.excluded });
-                        }}
-                      >
-                        {s.excluded ? "Include" : "Exclude"}
-                      </AppButton>
-                      {draft.photos.some(p => s.shipments.some(shipment => shipment.sourcePhotoId === p.id)) ? (
-                        <AppButton
-                          size="compact"
-                          variant="secondary"
-                          onPress={() => setSource(
-                            draft.photos.find(p => s.shipments.some(shipment => shipment.sourcePhotoId === p.id))?.uri ?? null,
-                          )}
-                        >
-                          Source photo
-                        </AppButton>
-                      ) : null}
-                      {s.resolution && !s.excluded ? (
-                        <AppButton
-                          size="compact"
-                          variant="secondary"
-                          disabled={!!busy}
-                          onPress={() => {
-                            setMapStop(s);
-                          }}
-                        >
-                          View on Map
-                        </AppButton>
-                      ) : null}
-                      {s.resolution?.freightIqStop && !s.excluded ? (
-                        <AppButton size="compact" variant="secondary" disabled={!!busy}
-                          onPress={() => {
-                            const location = s.resolution!;
-                            setIntelStop({ id: location.id, name: location.name, address: location.address,
-                              lat: location.lat, lng: location.lng, freightIqStop: true,
-                              status: "upcoming", completedAt: null });
-                          }}>
-                          View Stop Intel
-                        </AppButton>
-                      ) : null}
                       {!s.resolution && !s.excluded && !manifestNeedsReview(s) ? (
-                        <AppButton
-                          size="compact"
-                          variant="secondary"
-                          disabled={!!busy}
-                          onPress={() => {
-                            void updateStop(s, true);
-                          }}
-                        >
-                          Retry lookup
+                        <AppButton size="compact" variant="secondary" disabled={!!busy}
+                          style={[styles.stopAction, !busy && { borderColor: colors.textSecondary }]} textStyle={styles.stopActionLabel}
+                          onPress={() => void updateStop(s, true)}>
+                          Retry Lookup
                         </AppButton>
                       ) : null}
-                    </View>
-                    <View style={styles.actions}>
-                      <AppButton
-                        size="compact"
-                        variant="secondary"
-                        disabled={!!busy || s.excluded || !draft.stops.some(other => other.id !== s.id && !other.excluded)}
-                        onPress={() => setMergeSourceId(s.id)}
-                      >
-                        Merge
-                      </AppButton>
-                      {s.shipments.length > 1 ? (
-                        <AppButton
-                          size="compact"
-                          variant="secondary"
-                          disabled={!!busy}
-                          onPress={() => {
-                            void run("Separating…", async (g) => {
-                              const d = current.current!;
-                              const stops = d.stops.flatMap(stop =>
-                                stop.id === s.id ? splitManifestStop(stop) : [stop],
-                              );
-                              await commit({ ...d, stops }, g);
-                            });
-                          }}
-                        >
-                          {`Separate ${s.shipments.length} shipments`}
+                      {!s.excluded && draft.stops.some(other => other.id !== s.id && !other.excluded) ? (
+                        <AppButton size="compact" variant="secondary" disabled={!!busy}
+                          style={[styles.stopAction, !busy && { borderColor: colors.textSecondary }]} textStyle={styles.stopActionLabel}
+                          onPress={() => setMergeSourceId(s.id)}>
+                          Merge
                         </AppButton>
                       ) : null}
+                      {s.excluded ? (
+                        <AppButton size="compact" variant="secondary" disabled={!!busy}
+                          style={[styles.stopAction, !busy && { borderColor: colors.textSecondary }]} textStyle={styles.stopActionLabel}
+                          onPress={() => void updateStop({ ...s, excluded: false })}>
+                          Restore
+                        </AppButton>
+                      ) : (
+                        <AppButton size="icon" variant="secondary" disabled={!!busy}
+                          style={[styles.stopActionOutline, !busy && { borderColor: colors.danger }]}
+                          accessibilityLabel={`Remove ${s.name || "delivery"} from manifest`}
+                          onPress={() => void updateStop({ ...s, excluded: true })}>
+                          <AppIcon name="delete" size={21} color={busy ? colors.disabled : colors.danger} />
+                        </AppButton>
+                      )}
                     </View>
+                    {!s.excluded && (s.resolution || s.shipments.length > 1) ? (
+                      <View style={styles.actions}>
+                        {s.resolution ? (
+                          <AppButton size="compact" variant="secondary" disabled={!!busy}
+                            style={[styles.stopAction, !busy && { borderColor: colors.textSecondary }]} textStyle={styles.stopActionLabel}
+                            onPress={() => setMapStop(s)}>
+                            View on Map
+                          </AppButton>
+                        ) : null}
+                        {s.resolution?.freightIqStop ? (
+                          <AppButton size="compact" variant="secondary" disabled={!!busy}
+                            style={[styles.stopAction, !busy && { borderColor: colors.textSecondary }]} textStyle={styles.stopActionLabel}
+                            onPress={() => {
+                              const location = s.resolution!;
+                              setIntelStop({ id: location.id, name: location.name, address: location.address,
+                                lat: location.lat, lng: location.lng, freightIqStop: true,
+                                status: "upcoming", completedAt: null });
+                            }}>
+                            View Stop Intel
+                          </AppButton>
+                        ) : null}
+                        {s.shipments.length > 1 ? (
+                          <AppButton size="compact" variant="secondary" disabled={!!busy}
+                            style={[styles.stopAction, !busy && { borderColor: colors.textSecondary }]} textStyle={styles.stopActionLabel}
+                            onPress={() => {
+                              void run("Separating…", async g => {
+                                const d = current.current!;
+                                const stops = d.stops.flatMap(stop =>
+                                  stop.id === s.id ? splitManifestStop(stop) : [stop],
+                                );
+                                await commit({ ...d, stops }, g);
+                              });
+                            }}>
+                            {`Separate ${s.shipments.length} shipments`}
+                          </AppButton>
+                        ) : null}
+                      </View>
+                    ) : null}
                   </View>
                 ) : null}
               </View>
@@ -1126,9 +1107,7 @@ export default function ImportManifest() {
             onAccessibilityEscape={() => setMapStop(null)}
           >
             <View style={[styles.photoHeader, { borderBottomColor: colors.border, flexDirection: "column", alignItems: "flex-start" }]}>
-              <AppButton variant="secondary" onPress={() => setMapStop(null)}>
-                Back to Manifest
-              </AppButton>
+              <DestinationBackButton label="Back to Manifest" onPress={() => setMapStop(null)} />
               <Text style={[styles.name, text]}>Delivery location</Text>
             </View>
             {mapStop?.resolution ? (
@@ -1230,7 +1209,7 @@ export default function ImportManifest() {
             </View>
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
               {editing
-                ? (["name", "street", "city", "state", "postalCode"] as const).map((field) => (
+                ? manifestDeliveryFields.map((field) => (
                     <View key={field}>
                       <Text style={muted}>
                         {
@@ -1256,10 +1235,11 @@ export default function ImportManifest() {
                     </View>
                   ))
                 : null}
-              <AppButton
-                disabled={!editing?.street.trim() || !editing?.city.trim() || !editing?.state.trim()}
-                onPress={() => {
-                  if (editing) {
+              <View style={styles.actions}>
+                <AppButton size="compact" disabled={!canSaveDelivery}
+                  style={styles.stopAction} textStyle={styles.stopActionLabel}
+                  onPress={() => {
+                    if (!editing || !canSaveDelivery) return;
                     const next = {
                       ...editing,
                       reviewed: true,
@@ -1271,14 +1251,16 @@ export default function ImportManifest() {
                     Keyboard.dismiss();
                     setEditing(null);
                     void updateStop(next, true);
-                  }
-                }}
-              >
-                Save and find location
-              </AppButton>
-              <AppButton variant="tertiary" onPress={() => { Keyboard.dismiss(); setEditing(null); }}>
-                Cancel
-              </AppButton>
+                  }}>
+                  Save and find location
+                </AppButton>
+                <AppButton size="compact" variant="secondary"
+                  style={[styles.stopAction, { borderColor: colors.textSecondary }]}
+                  textStyle={styles.stopActionLabel}
+                  onPress={() => { Keyboard.dismiss(); setEditing(null); }}>
+                  Cancel
+                </AppButton>
+              </View>
             </ScrollView>
           </SafeAreaView>
         </SafeAreaProvider>
@@ -1323,6 +1305,10 @@ const styles = StyleSheet.create({
   photoCard: { padding: 12, gap: 8 },
   photoRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   thumb: { width: 100, height: 130, borderRadius: 8 },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
+  stopActionOutline: { borderWidth: 1 },
+  stopAction: { paddingHorizontal: 10, borderWidth: 1 },
+  matchAction: { paddingVertical: 12, justifyContent: "flex-start", borderWidth: 1 },
+  stopActionLabel: { ...Typography.supporting, fontWeight: "700" },
   input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 18, marginTop: 6 },
 });

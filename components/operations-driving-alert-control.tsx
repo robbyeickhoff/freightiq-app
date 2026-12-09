@@ -16,6 +16,7 @@ import { useFocusEffect } from "expo-router";
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon } from "@/components/ui/app-icon";
+import { Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { OPERATIONS_CATEGORIES, type OperationsCategory } from "@/utils/operations-board";
 import {
@@ -253,8 +254,13 @@ export function OperationsDrivingAlertControl({
   );
   if (!menuOnly) return content;
   return <>
-    <AppButton size="compact" variant="tertiary" onPress={() => setMenuOpen(true)} accessibilityLabel={`Driving alerts ${status}`}>
-      {active ? "Alerts On" : "Alerts Off"}
+    <AppButton size="compact" variant="secondary"
+      style={{ borderRadius: 22, maxWidth: "100%", borderColor: active ? colors.accentStrong : colors.textSecondary }}
+      onPress={() => setMenuOpen(true)} accessibilityLabel={`Driving alerts ${status}`}>
+      <AppIcon name="drivingAlerts" active={active} color={active ? colors.accentStrong : colors.textSecondary} size={18} />
+      <Text style={[styles.menuLabel, { color: active ? colors.accentStrong : colors.textPrimary }]}>
+        {active ? "Alerts On" : "Alerts Off"}
+      </Text>
     </AppButton>
     <Modal visible={menuOpen} transparent animationType="slide" onRequestClose={() => setMenuOpen(false)}>
       <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "#0008" }}>
@@ -277,6 +283,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
+  menuLabel: { ...Typography.buttonLabel, flexShrink: 1 },
   navigationLabel: { fontSize: 17, fontWeight: "500" },
   navigationCommand: { maxWidth: "42%", textAlign: "right", fontSize: 15, fontWeight: "600" },
   card: { padding: 14, gap: 12 },

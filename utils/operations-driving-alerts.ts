@@ -344,7 +344,7 @@ async function channelsReady() {
   return !!channel && channel.importance !== Notifications.AndroidImportance.NONE;
 }
 
-export async function drivingAlertStatus(id: string): Promise<{ label: string; active: boolean; expired?: boolean }> {
+export async function drivingAlertStatus(id: string): Promise<{ label: string; active: boolean; expired?: boolean; endsAt?: number }> {
   const state = await readDrivingAlerts(id);
   if (!state.session) return { label: state.failure ?? "Off", active: false, expired: state.failure === END_LABEL };
   const owner = await AsyncStorage.getItem(POINTER);
@@ -385,6 +385,7 @@ export async function drivingAlertStatus(id: string): Promise<{ label: string; a
       snapshotCurrent(state.snapshot?.refreshedAt ?? null, Date.now()) ? "" : " · Waiting for updated conditions"
     }`,
     active: true,
+    endsAt,
   };
 }
 

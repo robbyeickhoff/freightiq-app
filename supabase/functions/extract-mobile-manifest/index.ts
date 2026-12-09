@@ -38,6 +38,18 @@ Deno.serve(
       if (error) throw new Error("Usage check unavailable");
       return data === true;
     },
+    findSavedStops: async (address, signal) => {
+      if (!serviceKey || !url) throw new Error("Saved-stop lookup unavailable");
+      const admin = createClient(url, serviceKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data, error } = await admin.rpc("lookup_manifest_saved_stops", {
+        p_street: address.street, p_city: address.city,
+        p_state: address.state, p_postal: address.postalCode.trim(),
+      }).abortSignal(signal);
+      if (error || !Array.isArray(data)) throw new Error("Saved-stop lookup unavailable");
+      return data;
+    },
     fetch,
   }),
 );

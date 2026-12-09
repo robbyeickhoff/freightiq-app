@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
 import * as Location from "expo-location";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, Modal, Platform, ScrollView, Text, View } from "react-native";
 
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -47,15 +47,21 @@ export async function isOfflineRouteReady(userId: string, stops: TodayRouteStop[
     routeIntelStops(stops).every((stop) => snapshots.some((snapshot) => snapshot.stopId === stop.id)));
 }
 
-type OfflineRouteDownloadProps = { stops: TodayRouteStop[]; enabled: boolean; showRemoveAction?: boolean };
+type OfflineRouteDownloadProps = {
+  stops: TodayRouteStop[];
+  enabled: boolean;
+  showRemoveAction?: boolean;
+  completed?: boolean;
+  children: (action: ReactNode) => ReactNode;
+};
 
-export function OfflineRouteDownload({ stops, enabled, showRemoveAction }: OfflineRouteDownloadProps) {
+export function OfflineRouteDownload(props: OfflineRouteDownloadProps) {
   const { userId } = useTodayRoute();
-  if (!navigation?.offlineRouteCoverage) return null;
-  return <OfflineRouteControl key={userId ?? "signed-out"} native={navigation} stops={stops} enabled={enabled} showRemoveAction={showRemoveAction} />;
+  if (!navigation?.offlineRouteCoverage) return <>{props.children(null)}</>;
+  return <OfflineRouteControl key={userId ?? "signed-out"} native={navigation} {...props} />;
 }
 
-function OfflineRouteControl({ native, stops, enabled, showRemoveAction }: OfflineRouteDownloadProps & {
+function OfflineRouteControl({ native, stops, enabled, showRemoveAction, completed, children }: OfflineRouteDownloadProps & {
   native: OfflineNavigation;
 }) {
   const { colors } = useAppTheme();
@@ -77,7 +83,7 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction }: Offli
   const mapsReady = enabled && stops.length > 0 && coverage && stops.every((stop) => containsOfflinePoint(coverage, { latitude: stop.lat, longitude: stop.lng }));
   const intelReady = Boolean(userId) && routeIntelStops(stops).every((stop) => snapshots.some((item) => item.stopId === stop.id));
   const ready = mapsReady && intelReady && !downloadIncomplete;
-  const canDownload = enabled && stops.length > 0;
+  const canDownload = !completed && enabled && stops.length > 0;
   const reviewStops = coverage ? stops.map((stop, index) => {
     const mapsSaved = containsOfflinePoint(coverage, { latitude: stop.lat, longitude: stop.lng });
     const addressOnly = stop.freightIqStop === false;
@@ -252,7 +258,7 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction }: Offli
     ]);
   }
 
-  if (!canDownload && !coverage && progress === null && !message) return null;
+  if (!canDownload && !coverage && progress === null && !message) return <>{children(null)}</>;
   const status = progress !== null
     ? cancelling ? "Cancelling…" : savingZones ? "Saving Delivery Zone maps…" : savingIntel ? "Saving stop Intel…" : progress === 0 ? "Preparing…" : `Downloading · ${progress}%`
     : ready ? "Offline Ready" : !canDownload && coverage ? "Offline Route Saved"
@@ -260,33 +266,49 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction }: Offli
   const buttonLabel = coverage && progress === null
     ? ready || !canDownload ? `View offline download. ${status}` : "Offline Update Needed"
     : status;
-  return <View style={{ flex: 1, minWidth: 130, alignItems: "center", gap: 4 }}>
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 4 }}>
-      <AppButton size="compact" variant="secondary" disabled={busy || progress !== null || !userId}
-        style={{ paddingHorizontal: 8, borderRadius: 22, flexShrink: 1 }}
-        accessibilityLabel={buttonLabel}
-        onPress={() => {
-          if (coverage) setDetailsOpen(true);
-          else void download();
-        }}>
-        <AppIcon name={ready && progress === null ? "complete" : "download"} size={20}
-          color={ready && progress === null ? colors.success : colors.accentStrong} />
-        <Text style={{ ...Typography.supporting, color: ready && progress === null ? colors.success : colors.textPrimary, fontWeight: "600", flexShrink: 1 }}
-          accessibilityLiveRegion="polite">{status}</Text>
-      </AppButton>
-      {showRemoveAction && coverage && userId && progress === null ? (
-        <AppButton size="compact" variant="tertiary" disabled={busy} onPress={confirmRemoveDownload}>
-          Remove Download
+  const removeAction = coverage && userId && progress === null ? (
+    <AppButton size="compact" variant="secondary" disabled={busy} onPress={confirmRemoveDownload}
+      style={{ alignSelf: "flex-start", maxWidth: "100%", borderRadius: 22, borderColor: colors.danger }}
+      textStyle={{ ...Typography.supporting, fontWeight: "700", color: colors.danger }}>
+      Remove Download
+    </AppButton>
+  ) : null;
+  const action = completed && progress === null ? (
+    <>
+      {removeAction}
+      {message ? <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>{message}</Text> : null}
+    </>
+  ) : (
+    <View style={completed ? { alignSelf: "flex-start", gap: 4 } : {
+      flex: 1, minWidth: 130, alignItems: "center", gap: 4,
+    }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 4 }}>
+        <AppButton size="compact" variant="secondary" disabled={busy || progress !== null || !userId}
+          style={{ paddingHorizontal: 8, borderRadius: 22, flexShrink: 1 }}
+          accessibilityLabel={buttonLabel}
+          onPress={() => {
+            if (coverage) setDetailsOpen(true);
+            else void download();
+          }}>
+          <AppIcon name={ready && progress === null ? "complete" : "download"} size={20}
+            color={ready && progress === null ? colors.success : colors.accentStrong} />
+          <Text style={{ ...Typography.supporting, color: ready && progress === null ? colors.success : colors.textPrimary, fontWeight: "600", flexShrink: 1 }}
+            accessibilityLiveRegion="polite">{status}</Text>
         </AppButton>
-      ) : null}
-      {progress !== null ? (
-        <AppButton size="compact" variant="tertiary" disabled={cancelling} onPress={() => {
-          setCancelling(true);
-          operation.current?.abort();
-          void native.cancelOfflineRouteDownload().catch(() => {});
-        }}>Cancel</AppButton>
-      ) : null}
+        {showRemoveAction ? removeAction : null}
+        {progress !== null ? (
+          <AppButton size="compact" variant="tertiary" disabled={cancelling} onPress={() => {
+            setCancelling(true);
+            operation.current?.abort();
+            void native.cancelOfflineRouteDownload().catch(() => {});
+          }}>Cancel</AppButton>
+        ) : null}
+      </View>
+      {message ? <Text accessibilityRole="alert" style={{ color: colors.textSecondary, textAlign: "center" }}>{message}</Text> : null}
     </View>
+  );
+  return <>
+    {children(action)}
     <Modal visible={detailsOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setDetailsOpen(false)}>
       <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, gap: 12 }}>
@@ -339,6 +361,5 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction }: Offli
         </ScrollView>
       </SafeAreaView></SafeAreaProvider>
     </Modal>
-    {message ? <Text accessibilityRole="alert" style={{ color: colors.textSecondary, textAlign: "center" }}>{message}</Text> : null}
-  </View>;
+  </>;
 }

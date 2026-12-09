@@ -36,6 +36,7 @@ import { MoveStopEditor } from "../../components/move-stop-editor";
 import { useTodayRoute } from "../../context/todays-route-context";
 import { replaceMovedPin, replaceMovedDz, type StopDestination } from "../../utils/stop-relocation";
 import { QuickIntelSheet, type QuickIntelSectionKey } from "../../components/quick-intel-sheet";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppButton } from "../../components/ui/app-button";
 import { AppCard } from "../../components/ui/app-card";
 import { AppIcon } from "../../components/ui/app-icon";
@@ -347,12 +348,11 @@ function fitDeliveryZonePreviewMap(
   );
 }
 
-export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMap, embeddedMapOpen = false, embeddedReturnLabel = "Back to Navigation" }: {
+export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMap, embeddedMapOpen = false }: {
   embeddedStop?: { id: string; name: string; address: string; lat: number; lng: number };
   onEmbeddedClose?: () => void;
   onEmbeddedMap?: (stopLatitude: number, stopLongitude: number, zoneLatitude: number, zoneLongitude: number, offline: boolean) => void;
   embeddedMapOpen?: boolean;
-  embeddedReturnLabel?: string;
 } = {}) {
   const scrollViewRef = useRef<ScrollView | null>(null);
   const additionalIntelScrollRef = useRef<ScrollView | null>(null);
@@ -2301,6 +2301,14 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <View style={{ flex: 1 }}>
+          {!embeddedStop ? (
+            <DestinationBackButton label="Back to Map" style={{ marginHorizontal: Spacing.md }}
+              onPress={() => {
+                setShowManageStop(false);
+                setReportsExpanded(false);
+                returnToMap({ includeMergeState: true });
+              }} />
+          ) : null}
           <ScrollView
             ref={scrollViewRef}
             style={{ flex: 1, backgroundColor: colors.background }}
@@ -3053,27 +3061,6 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
               ) : null}
             </AppCard>
 
-            <View style={styles.actions}>
-              <AppButton
-                fullWidth={Boolean(onEmbeddedClose) || !returnToPreviewRequested}
-                size={!onEmbeddedClose && returnToPreviewRequested ? "compact" : "standard"}
-                style={!onEmbeddedClose && returnToPreviewRequested
-                  ? { alignSelf: "center", borderRadius: 24, paddingHorizontal: 20 }
-                  : undefined}
-                maxFontSizeMultiplier={
-                  usesAccessibilityLayout ? STOP_DISCLOSURE_MAX_FONT_MULTIPLIER : undefined
-                }
-                variant="secondary"
-                onPress={() => {
-                  setShowManageStop(false);
-                  setReportsExpanded(false);
-                  returnToMap({ includeMergeState: true });
-                }}
-              >
-                {onEmbeddedClose ? embeddedReturnLabel : returnToPreviewRequested ? "Back to Stop" : "Back to Map"}
-              </AppButton>
-            </View>
-
             {myReportId ? (
               <AppButton
                 disabled={deletingReport || Boolean(offlineSavedAt)}
@@ -3093,8 +3080,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
           {offlineZoneOpen && typeof entranceLat === "number" && typeof entranceLng === "number" ? (
             <Modal visible onRequestClose={() => setOfflineZoneOpen(false)}>
               <ModalSafeAreaScreen style={{ flex: 1, backgroundColor: colors.background }}>
-                <AppButton size="compact" variant="tertiary" style={{ alignSelf: "flex-start" }}
-                  onPress={() => setOfflineZoneOpen(false)}>Back to Intel</AppButton>
+                <DestinationBackButton label="Back to Intel" onPress={() => setOfflineZoneOpen(false)} />
                 <NavigationDeliveryZone
                   stop={{ latitude: previewStopLat, longitude: previewStopLng }}
                   zone={{ latitude: entranceLat, longitude: entranceLng }}
@@ -3131,12 +3117,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                     ) : null}
                   </View>
 
-                  <Pressable
-                    style={intelStyles.secondaryBtn}
-                    onPress={() => setAdditionalIntelOpen(false)}
-                  >
-                    <Text style={intelStyles.secondaryBtnText}>← Back to Essentials</Text>
-                  </Pressable>
+                  <DestinationBackButton label="Back to Essentials" onPress={() => setAdditionalIntelOpen(false)} />
 
                   <View style={intelStyles.card}>
                     <Text style={intelStyles.sectionLabel}>Deliver From</Text>
@@ -3687,9 +3668,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                           ) : null}
                         </View>
 
-                        <Pressable style={styles.secondaryBtn} onPress={closeManageStop}>
-                          <Text style={styles.secondaryBtnText}>← Back to Intel</Text>
-                        </Pressable>
+                        <DestinationBackButton label="Back to Intel" onPress={closeManageStop} />
 
                         <View style={styles.card}>
                           <Pressable
@@ -3785,9 +3764,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                           ) : null}
                         </View>
 
-                        <Pressable style={styles.secondaryBtn} onPress={returnToManageStopMenu}>
-                          <Text style={styles.secondaryBtnText}>← Back to Manage Stop</Text>
-                        </Pressable>
+                        <DestinationBackButton label="Back to Manage Stop" onPress={returnToManageStopMenu} />
 
                         <View style={styles.card}>
                           <Text style={styles.sectionLabel}>Business Name</Text>
@@ -3826,9 +3803,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                           ) : null}
                         </View>
 
-                        <Pressable style={styles.secondaryBtn} onPress={returnToManageStopMenu}>
-                          <Text style={styles.secondaryBtnText}>← Back to Manage Stop</Text>
-                        </Pressable>
+                        <DestinationBackButton label="Back to Manage Stop" onPress={returnToManageStopMenu} />
 
                         <View style={styles.card}>
                           <Text style={styles.sectionLabel}>Address</Text>
@@ -4771,9 +4746,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
 
-  actions: {
-    alignSelf: "stretch",
-  },
   btn: {
     flex: 1,
     backgroundColor: "black",

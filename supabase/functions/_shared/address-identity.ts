@@ -432,12 +432,53 @@ export const ADDRESS_TERMS: Readonly<Record<string, string>> = {
 };
 
 
+const NUMBERED_STREET_ORDINALS: Record<string, string> = {
+  first: "1st", second: "2nd", third: "3rd", fourth: "4th", fifth: "5th",
+  sixth: "6th", seventh: "7th", eighth: "8th", ninth: "9th", tenth: "10th",
+  eleventh: "11th", twelfth: "12th", thirteenth: "13th", fourteenth: "14th",
+  fifteenth: "15th", sixteenth: "16th", seventeenth: "17th",
+  eighteenth: "18th", nineteenth: "19th", twentieth: "20th",
+};
+
+const numberedStreetPattern = /^(\d+[a-z]?\s+(?:(?:n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest)\s+)?)([a-z]+|\d+(?:st|nd|rd|th))(?=\s+(?:ave(?:nue)?|st(?:reet)?|rd|road|dr(?:ive)?|blvd|boulevard|ln|lane|ct|court|cir(?:cle)?|pl(?:ace)?|ter(?:race)?|way|pkwy|parkway|trl|trail)\b)/i;
+
+export function cleanLocationSearchQuery(value: string): string {
+  const query = value.trim();
+  const search = /^\d+[a-z]?\s/i.test(query)
+    ? query.replace(/,\s*(?:ofc\.?|office)(?=\s*(?:,|$))/gi, "") : query;
+  return search
+    .replace(/^(\d+[a-z]?\s+)(\d+)(rd|road|st|street|ave|avenue|ln|lane|dr|drive|ct|court)\b/i,
+      (match, house: string, road: string, type: string) => {
+        const last = Number(road.at(-1));
+        const teens = Number(road.slice(-2)) >= 11 && Number(road.slice(-2)) <= 13;
+        if (!teens && ((last === 1 && /^st$/i.test(type)) || (last === 3 && /^rd$/i.test(type)))) return match;
+        return `${house}${road} ${type}`;
+      })
+    .replace(/(?:\s*,\s*)+/g, ", ")
+    .replace(/^, |, $/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+export function alternateNumberedStreet(value: string): string {
+  return value.replace(numberedStreetPattern, (match, prefix: string, token: string) => {
+    const word = token.toLowerCase();
+    const alternate = Object.hasOwn(NUMBERED_STREET_ORDINALS, word)
+      ? NUMBERED_STREET_ORDINALS[word]
+      : Object.keys(NUMBERED_STREET_ORDINALS).find(key => NUMBERED_STREET_ORDINALS[key] === word);
+    return alternate ? prefix + alternate : match;
+  });
+}
+
 // Identity/search keys only. Never replace the original display or stored address.
 export function normalizeAddressText(value: string): string {
   return value.replace(/[¼½¾]/g, part => ({ "¼": " 1/4", "½": " 1/2", "¾": " 3/4" })[part]!)
     .normalize("NFKC").toLowerCase().replace(/⁄/g, "/")
     .replace(/#/g, " unit ").replace(/[^a-z0-9/]+/g, " ").trim()
-    .split(/\s+/).map(word => ADDRESS_TERMS[word] ?? word).join(" ");
+    .split(/\s+/).map(word => ADDRESS_TERMS[word] ?? word).join(" ")
+    .replace(/^(\d+[a-z]? (?:(?:n|s|e|w|ne|nw|se|sw) )?)([a-z]+)(?= (?:ave|st|rd|dr|blvd|ln|ct|cir|pl|ter|way|pkwy|trl)\b)/,
+      (match, prefix: string, word: string) => Object.hasOwn(NUMBERED_STREET_ORDINALS, word)
+        ? prefix + NUMBERED_STREET_ORDINALS[word] : match);
 }
 export function normalizeStreet(value: string): string {
   const street = value.trim();
@@ -486,14 +527,6 @@ export function sameStreetAddress(a: string, b: string, allowTypo = false): bool
       slightWordTypo(word, other) && ++typos <= 1;
   });
 }
-
-const NUMBERED_STREET_ORDINALS: Record<string, string> = {
-  first: "1st", second: "2nd", third: "3rd", fourth: "4th", fifth: "5th",
-  sixth: "6th", seventh: "7th", eighth: "8th", ninth: "9th", tenth: "10th",
-  eleventh: "11th", twelfth: "12th", thirteenth: "13th", fourteenth: "14th",
-  fifteenth: "15th", sixteenth: "16th", seventeenth: "17th",
-  eighteenth: "18th", nineteenth: "19th", twentieth: "20th",
-};
 
 // Provider datasets can omit a direction or supply an omitted street suffix. This
 // is candidate identity only; never swap opposite directions or explicit road types.

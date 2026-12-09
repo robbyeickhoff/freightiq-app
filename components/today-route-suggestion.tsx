@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from "react-native";
+import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { HomeBaseForm } from "@/components/home-base-form";
@@ -11,11 +11,16 @@ import { supabase } from "@/utils/supabase";
 import { readCorrectionReviews } from "@/utils/route-correction-review";
 import { readPilotPreferences } from "@/utils/route-learning-pilot";
 import { readHomeBaseYard, type YardLocation } from "@/utils/home-base-yard";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppButton } from "@/components/ui/app-button";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { displayRouteEndpointAddress, displayStopName } from "@/utils/address-display";
 import { MAX_SUGGESTION_STOPS, suggestTodayRoute, type RouteSuggestionFinish } from "@/utils/today-route-suggestion";
+import type { ConfirmedSequenceRule } from "@/utils/confirmed-sequence-rules";
+import { deleteConfirmedSequenceRule, readConfirmedSequenceRules, setConfirmedSequenceRuleEnabled } from "@/utils/confirmed-sequence-rule-storage";
+import { requestSequenceReview, sequenceAIEnabled } from "@/utils/sequence-ai-client";
+import { refreshSequenceStopPins } from "@/utils/sequence-stop-pins";
 import { drivingDistance, drivingTime } from "@/utils/route-plan";
 import type { TodayRouteStop } from "@/utils/todays-route";
 
@@ -73,7 +78,11 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
   const [yard, setYard] = useState<YardLocation | null>(null);
   const [startAtHomeBase, setStartAtHomeBase] = useState(true);
   const [useHomeBase, setUseHomeBase] = useState(false);
-  const [suggestion, setSuggestion] = useState<Awaited<ReturnType<typeof suggestTodayRoute>>>();
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [rules, setRules] = useState<ConfirmedSequenceRule[]>([]);
+  const [ruleBusy, setRuleBusy] = useState(false);
+  const [preview, setPreview] = useState<{ choicesKey: string; result: Awaited<ReturnType<typeof suggestTodayRoute>> }>();
+  const [compareOpen, setCompareOpen] = useState(false);
   const [showLegs, setShowLegs] = useState(false);
   const [expandedLeg, setExpandedLeg] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -85,7 +94,15 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
   const usesSameYard = Boolean(startAddress && yardAddress === startAddress);
   const routePointCount = stops.length + Number(Boolean(startAddress))
     + Number(finishKind === "yard" && !usesSameYard);
+  const finish: RouteSuggestionFinish = finishKind === "yard"
+    ? { kind: "yard", address: yardAddress ?? "", location: useHomeBase ? undefined : yard ?? undefined }
+    : finishKind === "stop" ? { kind: "stop", stopId: lastStopId } : { kind: "open" };
+  const choicesKey = JSON.stringify([startAddress, firstStopId, finish, activeStopId]);
+  const suggestion = preview?.choicesKey === choicesKey ? preview.result : undefined;
   const unchanged = suggestion?.order.every((stop, index) => stop.id === stops[index]?.id);
+  const invalidChoices = (finishKind === "stop" && (!lastStopId || lastStopId === startingStopId))
+    || (finishKind === "yard" && !yardAddress) || routePointCount > MAX_SUGGESTION_STOPS;
+  const choicesDisabled = loading || applying;
 
   useEffect(() => {
     return () => {
@@ -107,13 +124,15 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
   }, [open, userId]);
 
   function close() {
+    setRulesOpen(false);
     if (applying) return;
     const controller = request.current;
     request.current = null;
     controller?.abort();
     setLoading(false);
     setMessage("");
-    setSuggestion(undefined);
+    setPreview(undefined);
+    setCompareOpen(false);
     setShowLegs(false);
     setExpandedLeg(null);
     setOpen(false);
@@ -134,26 +153,53 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
     }
   }
 
+  async function editRules(change?: () => Promise<void>) {
+    if (!userId || ruleBusy) return;
+    setRuleBusy(true);
+    try {
+      if (change) await change();
+      setRules(await readConfirmedSequenceRules(userId));
+      setRulesOpen(true);
+    } catch {
+      setMessage("Couldn’t update your routing rules. Try again.");
+    } finally {
+      setRuleBusy(false);
+    }
+  }
+
   async function loadSuggestion() {
-    if (request.current || (finishKind === "yard" && !yardAddress)) return;
-    const finish: RouteSuggestionFinish = finishKind === "yard"
-      ? { kind: "yard", address: yardAddress ?? "", location: useHomeBase ? undefined : yard ?? undefined }
-      : finishKind === "stop" ? { kind: "stop", stopId: lastStopId } : { kind: "open" };
+    if (request.current || invalidChoices) return;
     const controller = new AbortController();
     request.current = controller;
     setLoading(true);
     setMessage("");
+    const startedAt = Date.now();
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      const [preferences, accessToken, personal] = await Promise.all([
+      const [preferences, accessToken, personal, verifiedStops, confirmedRules] = await Promise.all([
         readPilotPreferences(controller.signal).catch(() => []),
         process.env.EXPO_PUBLIC_ROUTE_SOLVER_URL?.startsWith("https://")
           ? supabase.auth.getSession().then(({ data }) => data.session?.access_token).catch(() => undefined)
           : undefined,
         userId ? readCorrectionReviews(userId).catch(() => []) : [],
+        refreshSequenceStopPins(stops, controller.signal),
+        sequenceAIEnabled && userId ? readConfirmedSequenceRules(userId).catch(() => []) : [],
       ]);
-      const result = await suggestTodayRoute(stops, activeStopId, controller.signal, finish, startAddress, firstStopId || undefined, preferences, accessToken, personal.filter(record => record.scope === "personal"));
-      if (request.current === controller && !controller.signal.aborted) setSuggestion(result);
+      if (controller.signal.aborted) return;
+      const result = await suggestTodayRoute(
+        verifiedStops, activeStopId, controller.signal, finish, startAddress, firstStopId || undefined,
+        preferences, accessToken, personal.filter(record => record.scope === "personal"),
+        sequenceAIEnabled && userId ? (input, signal) => Date.now() - startedAt < 10000
+          ? requestSequenceReview(input, signal) : Promise.resolve(undefined) : undefined,
+        confirmedRules,
+      );
+      if (request.current === controller && !controller.signal.aborted) {
+        setPreview({ choicesKey, result });
+        setExpanded(null);
+        setCompareOpen(false);
+        setShowLegs(false);
+        setExpandedLeg(null);
+      }
     } catch (error) {
       if (request.current === controller) {
         setMessage(controller.signal.aborted ? "The lookup timed out. Try again."
@@ -169,20 +215,19 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
     }
   }
 
-  function backToFinish() {
-    setSuggestion(undefined);
-    setShowLegs(false);
-    setExpandedLeg(null);
-    setMessage("");
-  }
-
   const text = { ...Typography.supporting, color: colors.textPrimary };
-  const firstDelivery = stops.find(stop => stop.id === startingStopId);
+  const firstDelivery = stops.find(stop => stop.id === startingStopId) ?? suggestion?.order[0];
   const lastDelivery = stops.find(stop => stop.id === lastStopId);
   const finishDetail = finishKind === "open" ? "No fixed finish" : finishKind === "stop"
     ? lastDelivery ? displayStopName(lastDelivery.name) : "Choose a delivery"
-    : useHomeBase && homeBase ? `Home Base\n${displayRouteEndpointAddress(homeBase)}` : yard ? displayRouteEndpointAddress(yard.label) : "Search for an address";
-  const toggle = (section: NonNullable<typeof expanded>) => setExpanded(current => current === section ? null : section);
+    : useHomeBase && homeBase ? "Home Base" : yard ? displayRouteEndpointAddress(yard.label) : "Search for an address";
+  const toggle = (section: NonNullable<typeof expanded>) => {
+    setShowLegs(false);
+    setExpandedLeg(null);
+    setCompareOpen(false);
+    setMessage("");
+    setExpanded(current => current === section ? null : section);
+  };
   function setFinish(kind: RouteSuggestionFinish["kind"], useSavedBase = false) {
     setFinishKind(kind);
     setUseHomeBase(useSavedBase);
@@ -201,10 +246,8 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
           <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
             {homeBaseSetup ? (
               <>
-                <View style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: Spacing.md, gap: Spacing.sm }}>
-                  <AppButton size="icon" variant="tertiary" accessibilityLabel="Back to Smart Sequence" onPress={closeHomeBaseSetup}>
-                    <AppIcon name="backIn" size={24} color={colors.textPrimary} />
-                  </AppButton>
+                <View style={{ paddingHorizontal: Spacing.md, gap: Spacing.xs }}>
+                  <DestinationBackButton label="Back to Smart Sequence" onPress={closeHomeBaseSetup} />
                   <Text accessibilityRole="header" style={{ ...text, fontWeight: "700" }}>Home Base</Text>
                 </View>
                 <HomeBaseForm userId={userId} onChange={updateHomeBase} />
@@ -215,28 +258,100 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                 <Text accessibilityRole="header" style={{ ...Typography.screenTitle, color: colors.textPrimary }}>
                   {suggestion ? "Suggested Order" : "Smart Sequence"}
                 </Text>
+                {!suggestion ? (
+                  <Text accessibilityRole="header" style={{ ...Typography.supporting, color: colors.textSecondary, fontWeight: "600" }}>
+                    Route Setup
+                  </Text>
+                ) : null}
+                <AppCard clipContent>
+                  <SequenceChoiceRow large={!preview} roomy={!preview} label="Start from"
+                    detail={activeStopId ? "Active stop" : startAddress ? "Home Base" : "First delivery"}
+                    expanded={activeStopId ? undefined : expanded === "start"}
+                    disabled={choicesDisabled} onPress={activeStopId ? undefined : () => toggle("start")} />
+                  {expanded === "start" && !activeStopId ? (
+                    <>
+                      <SequenceRowDivider />
+                      {homeBase ? (
+                        <SequenceChoiceRow label="Home Base" detail={displayRouteEndpointAddress(homeBase)} selected={Boolean(startAddress)} disabled={choicesDisabled}
+                          onPress={() => { setStartAtHomeBase(true); setExpanded(null); }} />
+                      ) : (
+                        <SequenceChoiceRow label="Set Up Home Base" disabled={choicesDisabled} onPress={() => setHomeBaseSetup("start")} />
+                      )}
+                      <SequenceRowDivider />
+                      <SequenceChoiceRow label="First delivery" selected={!startAddress} disabled={choicesDisabled}
+                        onPress={() => {
+                          setStartAtHomeBase(false);
+                          if (lastStopId === (firstStopId || stops[0]?.id)) setLastStopId("");
+                          setExpanded(null);
+                        }} />
+                    </>
+                  ) : null}
+                  <SequenceRowDivider />
+                  <SequenceChoiceRow large={!preview} roomy={!preview} label="First delivery" detail={firstDelivery ? displayStopName(firstDelivery.name) : "Let FreightIQ choose"}
+                    expanded={activeStopId ? undefined : expanded === "first"} disabled={choicesDisabled}
+                    onPress={activeStopId ? undefined : () => toggle("first")} />
+                  {expanded === "first" && !activeStopId ? (
+                    <>
+                      {startAddress ? (
+                        <><SequenceRowDivider /><SequenceChoiceRow label="Let FreightIQ choose" selected={!firstStopId} disabled={choicesDisabled}
+                          onPress={() => { setFirstStopId(""); setExpanded(null); }} /></>
+                      ) : null}
+                      {stops.map(stop => (
+                        <View key={stop.id}>
+                          <SequenceRowDivider />
+                          <SequenceChoiceRow label={displayStopName(stop.name)} selected={startingStopId === stop.id} disabled={choicesDisabled}
+                            onPress={() => {
+                              setFirstStopId(stop.id);
+                              if (lastStopId === stop.id) setLastStopId("");
+                              setExpanded(null);
+                            }} />
+                        </View>
+                      ))}
+                    </>
+                  ) : null}
+                  <SequenceRowDivider />
+                  <SequenceChoiceRow large={!preview} roomy={!preview} label="Finish at" detail={finishDetail} expanded={expanded === "finish"}
+                    disabled={choicesDisabled} onPress={() => toggle("finish")} />
+                  {expanded === "finish" ? (
+                    <>
+                      <SequenceRowDivider />
+                      <SequenceChoiceRow label="No fixed finish" selected={finishKind === "open"} disabled={choicesDisabled}
+                        onPress={() => setFinish("open")} />
+                      {homeBase ? (
+                        <><SequenceRowDivider /><SequenceChoiceRow label="Home Base" detail={displayRouteEndpointAddress(homeBase)}
+                          selected={finishKind === "yard" && useHomeBase} disabled={choicesDisabled} onPress={() => setFinish("yard", true)} /></>
+                      ) : (
+                        <><SequenceRowDivider /><SequenceChoiceRow label="Set Up Home Base" disabled={choicesDisabled} onPress={() => setHomeBaseSetup("finish")} /></>
+                      )}
+                      <SequenceRowDivider />
+                      <SequenceChoiceRow label="Last delivery" selected={finishKind === "stop"} disabled={choicesDisabled}
+                        onPress={() => setFinish("stop")} />
+                      {finishKind === "stop" ? stops.filter(stop => stop.id !== startingStopId).map(stop => (
+                        <View key={stop.id} style={{ paddingLeft: Spacing.sm }}>
+                          <SequenceRowDivider />
+                          <SequenceChoiceRow label={displayStopName(stop.name)} selected={lastStopId === stop.id}
+                            disabled={choicesDisabled} onPress={() => { setLastStopId(stop.id); setExpanded(null); }} />
+                        </View>
+                      )) : null}
+                      <SequenceRowDivider />
+                      <SequenceChoiceRow label="Another address" selected={finishKind === "yard" && !useHomeBase}
+                        disabled={choicesDisabled} onPress={() => setFinish("yard")} />
+                      {finishKind === "yard" && !useHomeBase ? (
+                        <View style={{ padding: Spacing.sm }}>
+                          <YardAddressSearch label="Search finish address" initialSelection={yard} disabled={choicesDisabled} onSelect={location => {
+                            setYard(location);
+                            if (location) setExpanded(null);
+                          }} />
+                        </View>
+                      ) : null}
+                    </>
+                  ) : null}
+                </AppCard>
                 {suggestion ? (
                   <>
-                    <AppCard clipContent>
-                      <SequenceChoiceRow large label="Start from" detail={startAddress ? "Home Base" : suggestion.startLabel && displayStopName(suggestion.startLabel)} />
-                      {!suggestion.startsAtDelivery && suggestion.firstDeliveryLabel ? (
-                        <><SequenceRowDivider /><SequenceChoiceRow large label="First delivery" detail={displayStopName(suggestion.firstDeliveryLabel)} /></>
-                      ) : null}
-                      <SequenceRowDivider />
-                      <SequenceChoiceRow large label="Finish at" detail={
-                        finishKind === "yard" && useHomeBase ? "Home Base" : suggestion.finishLabel
-                          ? (finishKind === "yard" ? displayRouteEndpointAddress(suggestion.finishLabel) : displayStopName(suggestion.finishLabel))
-                          : "No fixed finish"
-                      } />
-                    </AppCard>
-                    <Text style={{ ...text, color: colors.textSecondary }}>
-                      Estimated driving with the same start, finish, and any first or last delivery you chose.
-                    </Text>
-                    <RouteOrderCard label="Current Order" stops={suggestion.originalOrder}
-                      seconds={suggestion.originalSeconds} meters={suggestion.originalMeters} />
                     <RouteOrderCard label="Suggested Order" stops={suggestion.order}
                       seconds={suggestion.estimatedSeconds} meters={suggestion.estimatedMeters}
-                      note={suggestion.usedPersonalPreference ? "Uses a preference you saved on this phone." : suggestion.preferredCurbside ? "Favors easier curbside approaches." : suggestion.appliedPreferences.map(rule => rule.explanation).join(" ")} />
+                      note={suggestion.confirmedRuleNote ?? suggestion.reviewNote ?? (suggestion.usedPersonalPreference ? "Uses a preference you saved on this phone." : suggestion.preferredCurbside ? "Favors easier curbside approaches." : suggestion.appliedPreferences.map(rule => rule.explanation).join(" "))} />
                     {unchanged ? <Text style={text}>This matches your current stop order.</Text> : null}
                     <AppButton size="compact" style={{ alignSelf: "center" }} disabled={applying} onPress={async () => {
                       if (applying) return;
@@ -244,12 +359,24 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                       try {
                         if (await onApply(suggestion.order)) {
                           setOpen(false);
-                          backToFinish();
+                          setPreview(undefined);
+                          setCompareOpen(false);
+                          setShowLegs(false);
+                          setExpandedLeg(null);
                         }
                       } finally {
                         setApplying(false);
                       }
                     }}>{unchanged ? "Use This Order" : "Apply Order"}</AppButton>
+                    <AppCard clipContent>
+                      <SequenceChoiceRow label="Compare with Current Order" expanded={compareOpen}
+                        disabled={applying} onPress={() => setCompareOpen(value => !value)} />
+                    </AppCard>
+                    {compareOpen ? (
+                      <RouteOrderCard label="Current Order" stops={suggestion.originalOrder}
+                        seconds={suggestion.originalSeconds} meters={suggestion.originalMeters}
+                        note="Both estimates use the same route choices." />
+                    ) : null}
                     <AppButton size="compact" variant="secondary" style={{ alignSelf: "center" }}
                       accessibilityState={{ expanded: showLegs }} onPress={() => {
                         setExpandedLeg(null);
@@ -277,105 +404,58 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                         })}
                       </AppCard>
                     ) : null}
-                    <AppButton size="compact" style={{ alignSelf: "center" }} disabled={applying} variant="secondary" onPress={backToFinish}>Edit Route Choices</AppButton>
                   </>
                 ) : (
                   <>
-                    <AppCard clipContent>
-                      <SequenceChoiceRow label="Start from"
-                        detail={activeStopId ? "Active stop" : startAddress ? `Home Base\n${displayRouteEndpointAddress(startAddress)}` : "First delivery"}
-                        expanded={activeStopId ? undefined : expanded === "start"}
-                        disabled={loading} onPress={activeStopId ? undefined : () => toggle("start")} />
-                      {expanded === "start" && !activeStopId ? (
-                        <>
-                          <SequenceRowDivider />
-                          {homeBase ? (
-                            <SequenceChoiceRow label="Home Base" detail={displayRouteEndpointAddress(homeBase)} selected={Boolean(startAddress)} disabled={loading}
-                              onPress={() => { setStartAtHomeBase(true); setExpanded(null); }} />
-                          ) : (
-                            <SequenceChoiceRow label="Set Up Home Base" disabled={loading} onPress={() => setHomeBaseSetup("start")} />
-                          )}
-                          <SequenceRowDivider />
-                          <SequenceChoiceRow label="First delivery" selected={!startAddress} disabled={loading}
-                            onPress={() => {
-                              setStartAtHomeBase(false);
-                              if (lastStopId === (firstStopId || stops[0]?.id)) setLastStopId("");
-                              setExpanded(null);
-                            }} />
-                        </>
-                      ) : null}
-                      <SequenceRowDivider />
-                      <SequenceChoiceRow label="First delivery" detail={firstDelivery ? displayStopName(firstDelivery.name) : "Let FreightIQ choose"}
-                        expanded={activeStopId ? undefined : expanded === "first"} disabled={loading}
-                        onPress={activeStopId ? undefined : () => toggle("first")} />
-                      {expanded === "first" && !activeStopId ? (
-                        <>
-                          {startAddress ? (
-                            <><SequenceRowDivider /><SequenceChoiceRow label="Let FreightIQ choose" selected={!firstStopId} disabled={loading}
-                              onPress={() => { setFirstStopId(""); setExpanded(null); }} /></>
-                          ) : null}
-                          {stops.map(stop => (
-                            <View key={stop.id}>
-                              <SequenceRowDivider />
-                              <SequenceChoiceRow label={displayStopName(stop.name)} selected={startingStopId === stop.id} disabled={loading}
-                                onPress={() => {
-                                  setFirstStopId(stop.id);
-                                  if (lastStopId === stop.id) setLastStopId("");
-                                  setExpanded(null);
-                                }} />
-                            </View>
-                          ))}
-                        </>
-                      ) : null}
-                      <SequenceRowDivider />
-                      <SequenceChoiceRow label="Finish at" detail={finishDetail} expanded={expanded === "finish"}
-                        disabled={loading} onPress={() => toggle("finish")} />
-                      {expanded === "finish" ? (
-                        <>
-                          <SequenceRowDivider />
-                          <SequenceChoiceRow label="No fixed finish" selected={finishKind === "open"} disabled={loading}
-                            onPress={() => setFinish("open")} />
-                          {homeBase ? (
-                            <><SequenceRowDivider /><SequenceChoiceRow label="Home Base" detail={displayRouteEndpointAddress(homeBase)}
-                              selected={finishKind === "yard" && useHomeBase} disabled={loading} onPress={() => setFinish("yard", true)} /></>
-                          ) : (
-                            <><SequenceRowDivider /><SequenceChoiceRow label="Set Up Home Base" disabled={loading} onPress={() => setHomeBaseSetup("finish")} /></>
-                          )}
-                          <SequenceRowDivider />
-                          <SequenceChoiceRow label="Last delivery" selected={finishKind === "stop"} disabled={loading}
-                            onPress={() => setFinish("stop")} />
-                          {finishKind === "stop" ? stops.filter(stop => stop.id !== startingStopId).map(stop => (
-                            <View key={stop.id} style={{ paddingLeft: Spacing.sm }}>
-                              <SequenceRowDivider />
-                              <SequenceChoiceRow label={displayStopName(stop.name)} selected={lastStopId === stop.id}
-                                disabled={loading} onPress={() => { setLastStopId(stop.id); setExpanded(null); }} />
-                            </View>
-                          )) : null}
-                          <SequenceRowDivider />
-                          <SequenceChoiceRow label="Another address" selected={finishKind === "yard" && !useHomeBase}
-                            disabled={loading} onPress={() => setFinish("yard")} />
-                          {finishKind === "yard" && !useHomeBase ? (
-                            <View style={{ padding: Spacing.sm }}>
-                              <YardAddressSearch label="Search finish address" initialSelection={yard} disabled={loading} onSelect={location => {
-                                setYard(location);
-                                if (location) setExpanded(null);
-                              }} />
-                            </View>
-                          ) : null}
-                        </>
-                      ) : null}
-                    </AppCard>
                     {routePointCount > MAX_SUGGESTION_STOPS
                       ? <Text style={text}>{`This start and finish support up to ${MAX_SUGGESTION_STOPS - (routePointCount - stops.length)} deliveries.`}</Text> : null}
-                    <AppButton size="compact" style={{ alignSelf: "center" }} loading={loading}
-                      disabled={(finishKind === "stop" && (!lastStopId || lastStopId === startingStopId))
-                        || (finishKind === "yard" && !yardAddress) || routePointCount > MAX_SUGGESTION_STOPS}
-                      onPress={() => void loadSuggestion()}>Preview Order</AppButton>
+                    {preview ? <Text style={{ ...text, color: colors.textSecondary }}>Route choices changed. Run Smart Sequence again to update the preview.</Text> : null}
+                    {!preview && sequenceAIEnabled && userId ? (
+                      <>
+                        <AppButton size="compact" variant="secondary" style={{ alignSelf: "center" }}
+                          disabled={loading || ruleBusy}
+                          onPress={() => rulesOpen ? setRulesOpen(false) : void editRules()}>
+                          {rulesOpen ? "Hide My Routing Rules" : "My Routing Rules"}
+                        </AppButton>
+                        {rulesOpen ? rules.length ? rules.map(rule => (
+                          <AppCard key={rule.id}>
+                            <View style={{ padding: Spacing.sm, gap: Spacing.sm }}>
+                              <Text style={text}>{rule.text}</Text>
+                              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: Spacing.sm }}>
+                                <AppButton size="compact" variant="secondary" disabled={ruleBusy || loading}
+                                  onPress={() => void editRules(() => setConfirmedSequenceRuleEnabled(userId, rule.id, !rule.enabled))}>
+                                  {rule.enabled ? "Disable" : "Enable"}
+                                </AppButton>
+                                <AppButton size="compact" variant="tertiary" disabled={ruleBusy || loading}
+                                  onPress={() => Alert.alert("Delete this rule?", "It will no longer affect your routes.", [
+                                    { text: "Cancel", style: "cancel" },
+                                    { text: "Delete", style: "destructive",
+                                      onPress: () => void editRules(() => deleteConfirmedSequenceRule(userId, rule.id)) },
+                                  ])}>Delete</AppButton>
+                              </View>
+                            </View>
+                          </AppCard>
+                        )) : <Text style={text}>You haven’t saved any routing rules.</Text> : null}
+                      </>
+                    ) : null}
                   </>
                 )}
                 {message ? <Text style={text} accessibilityLiveRegion="polite">{message}</Text> : null}
-                <AppButton size="compact" style={{ alignSelf: "center" }} variant="secondary" disabled={applying} onPress={close}>Cancel</AppButton>
+                {suggestion ? (
+                  <AppButton size="compact" style={{ alignSelf: "center" }} variant="secondary" disabled={applying} onPress={close}>Cancel</AppButton>
+                ) : null}
               </ScrollView>
+              {!suggestion ? (
+                <View style={{
+                  flexDirection: "row", flexWrap: "wrap", justifyContent: "center",
+                  gap: Spacing.sm, padding: Spacing.md, borderTopWidth: 1, borderTopColor: colors.border,
+                }}>
+                  <AppButton size="compact" loading={loading} disabled={invalidChoices} onPress={() => void loadSuggestion()}>
+                    {preview ? "Rerun Smart Sequence" : "Optimize My Route"}
+                  </AppButton>
+                  <AppButton size="compact" variant="secondary" onPress={close}>Cancel</AppButton>
+                </View>
+              ) : null}
             </KeyboardAvoidingView>
             )}
           </SafeAreaView>

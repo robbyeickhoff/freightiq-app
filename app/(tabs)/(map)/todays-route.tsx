@@ -4,7 +4,7 @@ import { abbreviateAddress, displayRouteStreet, displayStopName } from "@/utils/
 import { useLocalSearchParams, useRouter } from "expo-router";
 import type { BottomTabNavigationProp } from "expo-router/js-tabs";
 import { useNavigation, type ParamListBase } from "expo-router/react-navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   Alert,
   Modal,
@@ -24,10 +24,7 @@ import MapView, { Marker, type MapViewProps, type Region } from "react-native-ma
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { useRouteLearningPilotAccess } from "@/utils/use-route-learning-pilot-access";
-import { readCorrectionReviews } from "@/utils/route-correction-review";
-import { submitPilotCorrection } from "@/utils/route-learning-pilot";
-import { correctionReasons, hasRouteCorrection, routeCorrectionReasons, sameDeliveryOrder, type RouteCorrectionReason } from "@/utils/route-correction-evidence";
-import { SequenceChoiceRow, SequenceRowDivider } from "@/components/sequence-choice-row";
+import { sameDeliveryOrder } from "@/utils/route-correction-evidence";
 import { SequenceCorrectionPrompt } from "@/components/sequence-correction-prompt";
 import { TodayRouteSuggestion } from "@/components/today-route-suggestion";
 import { MAX_SUGGESTION_STOPS } from "@/utils/today-route-suggestion";
@@ -38,9 +35,11 @@ import {
   drivingAlertStatus,
   readDrivingAlerts,
   startDrivingAlerts,
+  stopDrivingAlerts,
   recordDrivingFailure,
 } from "@/utils/operations-driving-alerts";
 import { DRIVING_ALERT_DURATIONS, type DrivingAlertDuration } from "@/utils/operations-driving-alert-evaluation";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon, type AppIconName } from "@/components/ui/app-icon";
@@ -61,6 +60,7 @@ import {
 } from "@/utils/navigation-apps";
 import type { TodayRouteStop } from "@/utils/todays-route";
 import { hasEmbeddedNavigation } from "@/utils/embedded-navigation";
+import { SequenceChoiceRow } from "@/components/sequence-choice-row";
 import { OfflineRouteDownload } from "@/components/offline-route-download";
 import { orderedNavigationStops } from "@/utils/route-plan";
 import { RoutePlanSheet } from "@/components/route-plan-sheet";
@@ -227,7 +227,6 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     refreshStops,
     removeStop,
     reorderStops,
-    saveCorrectionReason,
     route,
     startFresh,
     userId,
@@ -245,19 +244,18 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   const [trackRouteMarkerChanges, setTrackRouteMarkerChanges] = useState(Platform.OS === "android");
   const [showRouteList, setShowRouteList] = useState(true);
   const [sequencing, setSequencing] = useState(false);
-  const sequenceStart = useRef<{ userId: string | null; routeKey: string; ids: string[] } | null>(null);
+  const sequenceStart = useRef<{ userId: string | null; routeKey: string; ids: string[]; movedIds: Set<string> } | null>(null);
   const [correctionPrompt, setCorrectionPrompt] = useState<{
-    userId: string; routeKey: string; before: string[]; stops: TodayRouteStop[];
+    userId: string; routeKey: string; before: string[]; stops: TodayRouteStop[]; movedIds: string[];
   } | null>(null);
   const [positionStopId, setPositionStopId] = useState<string | null>(null);
   const [sequenceSaving, setSequenceSaving] = useState(false);
-  const [reasonPickerOpen, setReasonPickerOpen] = useState(false);
-  const [reasonsExpanded, setReasonsExpanded] = useState(false);
-  const [selectedReasons, setSelectedReasons] = useState<RouteCorrectionReason[]>([]);
+  const [appliedSequence, setAppliedSequence] = useState<{ userId: string | null; routeKey: string; ids: string[] }>();
   const [navigationLaunching, setNavigationLaunching] = useState(false);
   const [routeAlertChoice, setRouteAlertChoice] = useState<{
     choose: (hours: DrivingAlertDuration) => void;
-    keepOff: () => void;
+    keepCurrent: () => void;
+    active: boolean;
   } | null>(null);
   const [routePlanOpen, setRoutePlanOpen] = useState(false);
   const [routePlanMode, setRoutePlanMode] = useState<"route" | "search">("route");
@@ -341,10 +339,17 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     [route.stops],
   );
   const routeComplete = completed.length > 0 && upcoming.length === 0;
-  const savedReasonCount = correctionReasons(route.correctionEvidence).length;
-  const correctionReasonLabel = savedReasonCount
-    ? `${savedReasonCount} ${savedReasonCount === 1 ? "Reason" : "Reasons"} Saved`
-    : "Add Reorder Reason";
+  const routeKey = `${route.date}:${route.createdAt}`;
+  const [completedDisclosure, setCompletedDisclosure] = useState<{ key: string; expanded: boolean }>();
+  const completedDisclosureKey = JSON.stringify([userId, routeKey, routeComplete]);
+  const completedExpanded = completedDisclosure?.key === completedDisclosureKey
+    ? completedDisclosure.expanded : !routeComplete;
+  const resetOrder = appliedSequence?.userId === userId && appliedSequence.routeKey === routeKey &&
+    appliedSequence.ids.length === upcoming.length &&
+    (!route.execution.activeStopId || appliedSequence.ids[0] === route.execution.activeStopId) &&
+    !sameDeliveryOrder(appliedSequence.ids, upcoming.map(stop => stop.id))
+    ? appliedSequence.ids.map(id => upcoming.find(stop => stop.id === id))
+    : undefined;
   const nextStop = upcoming.find((stop) => stop.id === route.execution.activeStopId) ?? upcoming[0];
   const nextStopId = nextStop?.id ?? null;
   const [stopDisclosure, setStopDisclosure] = useState<{ nextId: string | null; openId: string | null }>();
@@ -513,10 +518,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
       return;
     }
     try {
-      if ((await drivingAlertStatus(userId)).active) {
-        continueRoute();
-        return;
-      }
+      const status = await drivingAlertStatus(userId);
       const { defaultDurationHours } = await readDrivingAlerts(userId);
       const start = async (hours: DrivingAlertDuration) => {
         try {
@@ -527,23 +529,53 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
           await recordDrivingFailure(userId, reason);
           Alert.alert("Driving Alerts unavailable", reason, [
             { text: "Stay Here" },
-            { text: "Keep Off", onPress: continueRoute },
+            { text: "Continue", onPress: continueRoute },
           ]);
         }
       };
-      Alert.alert(
-        "Driving Alerts for this route?",
-        "Get nearby-condition notifications during navigation. Your location stays on this phone.",
-        [
-          { text: "Keep Off", style: "cancel", onPress: continueRoute },
+      const changeDuration = {
+        text: "Change Duration",
+        onPress: () => setRouteAlertChoice({
+          choose: (hours) => void start(hours),
+          keepCurrent: continueRoute,
+          active: status.active,
+        }),
+      };
+      if (status.active && status.endsAt !== undefined) {
+        const endsAt = new Date(status.endsAt).toLocaleString([], {
+          weekday: "short", hour: "numeric", minute: "2-digit",
+        });
+        Alert.alert("Driving Alerts are on", `Alerts are active until ${endsAt}.`, [
           {
-            text: "Change Duration",
-            onPress: () => setRouteAlertChoice({ choose: (hours) => void start(hours), keepOff: continueRoute }),
+            text: "Turn Off",
+            style: "destructive",
+            onPress: async () => {
+              try {
+                await stopDrivingAlerts(userId);
+                continueRoute();
+              } catch {
+                Alert.alert("Couldn’t turn off Driving Alerts", "Try again from the Alerts control.", [
+                  { text: "Stay Here" },
+                  { text: "Continue", onPress: continueRoute },
+                ]);
+              }
+            },
           },
-          { text: `Turn On for ${defaultDurationHours} Hours`, onPress: () => void start(defaultDurationHours) },
-        ],
-        { cancelable: false },
-      );
+          changeDuration,
+          { text: "Keep On", onPress: continueRoute },
+        ], { cancelable: false });
+      } else {
+        Alert.alert(
+          "Driving Alerts are off",
+          "Get nearby-condition notifications during navigation. Your location stays on this phone.",
+          [
+            { text: "Keep Off", style: "cancel", onPress: continueRoute },
+            changeDuration,
+            { text: `Turn On for ${defaultDurationHours} Hours`, onPress: () => void start(defaultDurationHours) },
+          ],
+          { cancelable: false },
+        );
+      }
     } catch {
       // An unknown status is not evidence alerts are off. Do not interrupt navigation.
       continueRoute();
@@ -672,74 +704,43 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   }
 
   function toggleSequencing() {
-    const routeKey = `${route.date}:${route.createdAt}`;
     const ids = upcoming.map(stop => stop.id);
     if (!sequencing) {
-      sequenceStart.current = { userId, routeKey, ids };
+      sequenceStart.current = { userId, routeKey, ids, movedIds: new Set() };
       setSequencing(true);
       return;
     }
-    setReasonPickerOpen(false);
     setSequencing(false);
     const start = sequenceStart.current;
     sequenceStart.current = null;
     if (canSuggestOrder && userId && start?.userId === userId && start.routeKey === routeKey &&
         ids.length >= 3 && ids.length <= MAX_SUGGESTION_STOPS && ids.length === start.ids.length &&
         ids.every(id => start.ids.includes(id)) && !sameDeliveryOrder(start.ids, ids)) {
-      setCorrectionPrompt({ userId, routeKey, before: start.ids, stops: upcoming });
+      const movedIds = [...start.movedIds].filter(id => ids.indexOf(id) !== start.ids.indexOf(id));
+      if (movedIds.length) setCorrectionPrompt({ userId, routeKey, before: start.ids, stops: upcoming, movedIds });
     }
   }
 
-  async function saveSequence(stops: TodayRouteStop[], suggestedFrom?: string[]) {
+  async function saveSequence(stops: TodayRouteStop[], suggestedFrom?: string[], movedId?: string) {
     setSequenceSaving(true);
     try {
       const current = stops.find((stop) => stop.id === route.execution.activeStopId);
       const ordered = current ? [current, ...stops.filter((stop) => stop.id !== current.id)] : stops;
       await reorderStops(ordered, suggestedFrom);
-      if (suggestedFrom && sequenceStart.current) {
-        sequenceStart.current.ids = ordered.map(stop => stop.id);
+      if (suggestedFrom) {
+        const ids = ordered.map(stop => stop.id);
+        setAppliedSequence({ userId, routeKey, ids });
+        if (sequenceStart.current) {
+          sequenceStart.current.ids = ids;
+          sequenceStart.current.movedIds.clear();
+        }
+      } else if (movedId) {
+        sequenceStart.current?.movedIds.add(movedId);
       }
       return true;
     } catch {
       showSaveError();
       return false;
-    } finally {
-      setSequenceSaving(false);
-    }
-  }
-
-  async function saveSelectedCorrectionReasons(scope: "personal" | "shared") {
-    const evidence = route.correctionEvidence;
-    const [reason] = selectedReasons;
-    if (!userId || !evidence || !reason || sequenceSaving || (scope === "shared" && !canUseLearningPilot)) return;
-    setSequenceSaving(true);
-    try {
-      await saveCorrectionReason(evidence.chosenIds, selectedReasons, scope === "personal" ? scope : undefined);
-      if (scope === "personal") {
-        setReasonPickerOpen(false);
-        return;
-      }
-
-      const records = await readCorrectionReviews(userId);
-      const routeKey = `${route.date}:${route.createdAt}`;
-      const record = records.find(entry => !entry.scope && entry.routeKey === routeKey &&
-        entry.reason === reason && sameDeliveryOrder(entry.suggestedIds, evidence.suggestedIds) &&
-        sameDeliveryOrder(entry.chosenIds, evidence.chosenIds));
-      if (!record) throw new Error("Saved correction missing.");
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-      try {
-        if (await submitPilotCorrection(record, controller.signal)) {
-          setReasonPickerOpen(false);
-          Alert.alert("Sent for review");
-        } else {
-          Alert.alert("Correction stays on this phone", "The change had no distinct area order to review.");
-        }
-      } finally {
-        clearTimeout(timeout);
-      }
-    } catch {
-      Alert.alert("Couldn’t finish saving the correction", "Your stop order is saved. Please try again.");
     } finally {
       setSequenceSaving(false);
     }
@@ -793,18 +794,18 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
             <View style={styles.stopHeader}>
               <Pressable
                 accessibilityActions={[
-                  ...(canMoveEarlier ? [{ name: "moveUp", label: "Move earlier" }] : []),
-                  ...(canMoveLater ? [{ name: "moveDown", label: "Move later" }] : []),
+                  ...(canMoveEarlier ? [{ name: "moveUp", label: "Move up one spot" }] : []),
+                  ...(canMoveLater ? [{ name: "moveDown", label: "Move down one spot" }] : []),
                 ]}
-                accessibilityHint={canReorder ? "Hold and drag, or tap for move options" : undefined}
+                accessibilityHint={canReorder ? "Hold and drag to reorder, or tap to move one spot" : undefined}
                 accessibilityLabel={`Stop ${index + 1}, ${item.name}`}
                 accessibilityRole={canReorder ? "button" : undefined}
                 disabled={!canReorder}
                 delayLongPress={150}
                 onLongPress={canReorder ? drag : undefined}
                 onPress={canReorder ? () => Alert.alert("Move stop", item.name, [
-                  ...(canMoveEarlier ? [{ text: "Move Earlier", onPress: moveEarlier }] : []),
-                  ...(canMoveLater ? [{ text: "Move Later", onPress: moveLater }] : []),
+                  ...(canMoveEarlier ? [{ text: "Move Up One Spot", onPress: moveEarlier }] : []),
+                  ...(canMoveLater ? [{ text: "Move Down One Spot", onPress: moveLater }] : []),
                   { text: "Cancel", style: "cancel" },
                 ]) : undefined}
                 onAccessibilityAction={(event) => {
@@ -964,20 +965,11 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     },
   ];
 
-  return (
+  const renderRouteScreen = (offlineAction: ReactNode) => (
     <SafeAreaView edges={isTab ? ["top", "left", "right"] : undefined} style={[styles.screen, { backgroundColor: colors.background }]}>
       <RoutePlanSheet visible={routePlanOpen} initialMode={routePlanMode} onClose={() => setRoutePlanOpen(false)} />
+      {!isTab ? <DestinationBackButton label="Back to Map" onPress={() => router.back()} /> : null}
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
-        {!isTab ? (
-          <AppButton
-            accessibilityLabel="Back to map"
-            onPress={() => router.back()}
-            size="icon"
-            variant="tertiary"
-          >
-            <Text style={[styles.backText, { color: colors.accentStrong }]}>‹</Text>
-          </AppButton>
-        ) : null}
         <View style={[styles.headerCopy, isTab && styles.headerCopyTab]}>
           <Text style={[styles.title, { color: colors.textPrimary }]}>Today’s Route</Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
@@ -1307,23 +1299,15 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
           keyExtractor={(item) => item.id}
           ListHeaderComponent={
             <View style={styles.listHeader}>
-              {routeComplete ? (
-                <AppCard contentStyle={{ gap: Spacing.xs }}>
-                  <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-                    Route Complete
-                  </Text>
-                  {userId && isReady ? <HomeBaseNavigationShortcut key={userId} userId={userId} /> : null}
-                  <AppButton size="compact" variant="secondary" disabled={!isReady}
-                    style={{ alignSelf: "flex-start" }} onPress={confirmClearRoute}>
-                    Clear Today’s Route
-                  </AppButton>
-                </AppCard>
-              ) : null}
               {nextStop ? (
                 <>
-                  <View style={styles.sequenceHeading}>
-                    <Text style={[styles.sectionTitle, styles.routeSectionTitle, { color: colors.textPrimary }]}>{sequencing ? "Sequence Stops" : "Stops Remaining"}</Text>
-                    {upcoming.length > 1 ? (
+                  {upcoming.length > 1 ? (
+                    <View style={sequencing ? styles.sequenceHeading : styles.sequenceActions}>
+                      {sequencing ? (
+                        <Text accessibilityRole="header" style={[styles.sectionTitle, styles.routeSectionTitle, { color: colors.textPrimary }]}>
+                          Sequence Stops
+                        </Text>
+                      ) : null}
                       <AppButton size="compact" variant="secondary" disabled={sequenceSaving}
                         style={[styles.sequenceButton, { backgroundColor: sequenceSaving ? colors.surface : colors.accentMuted }]}
                         accessibilityLabel={sequencing ? "Done" : "Sequence Stops"}
@@ -1333,8 +1317,8 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                           {sequencing ? "Done" : "Sequence Stops"}
                         </Text>
                       </AppButton>
-                    ) : null}
-                  </View>
+                    </View>
+                  ) : null}
                   {canSuggestOrder && sequencing ? (
                     <View style={styles.sequenceActions}>
                       {upcoming.length >= 3 && upcoming.length <= MAX_SUGGESTION_STOPS ? (
@@ -1346,37 +1330,34 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                           onApply={(stops) => saveSequence(stops, upcoming.map(stop => stop.id))}
                         />
                       ) : null}
-                      {route.correctionEvidence && hasRouteCorrection(route.correctionEvidence) &&
-                        sameDeliveryOrder(route.correctionEvidence.chosenIds, upcoming.map(stop => stop.id)) ? (
-                          <AppButton size="compact" variant="secondary" disabled={sequenceSaving} onPress={() => {
-                            setSelectedReasons(correctionReasons(route.correctionEvidence));
-                            setReasonsExpanded(false);
-                            setReasonPickerOpen(true);
-                          }}>
-                            {correctionReasonLabel}
-                          </AppButton>
+                      {resetOrder?.every((stop): stop is TodayRouteStop => Boolean(stop)) ? (
+                        <AppButton size="compact" variant="secondary" disabled={sequenceSaving}
+                          onPress={() => void saveSequence(resetOrder, upcoming.map(stop => stop.id))}>
+                          Reset to Smart Sequence
+                        </AppButton>
                       ) : null}
                     </View>
                   ) : null}
                   {upcoming.length > (route.execution.activeStopId ? 2 : 1) ? (
                     <Text style={[styles.stopAddress, { color: colors.textSecondary }]}>
-                      {sequencing ? "Hold to drag, or tap a stop to choose its position." : "Tap or hold a stop number for quick moves."}
+                      {sequencing ? "Hold and drag a stop, or tap it to choose a position." : "Hold and drag a stop number, or tap it to move one spot at a time."}
                     </Text>
                   ) : null}
                 </>
               ) : (
-                <Text style={[styles.allDone, { color: colors.success }]}>All stops completed</Text>
+                <Text accessibilityRole="header" style={[styles.allDone, { color: colors.success }]}>All stops completed</Text>
               )}
             </View>
           }
-          ListFooterComponent={sequencing ? null :
-            <View style={styles.footer}>
+          ListFooterComponent={sequencing && !routeComplete ? null :
+            <View style={[styles.footer, routeComplete && styles.completedFooter]}>
               {completed.length > 0 ? (
                 <>
-                  <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-                    Completed
-                  </Text>
-                  {completed.map((stop) => (
+                  <AppCard clipContent>
+                    <SequenceChoiceRow large label="Completed Stops" expanded={completedExpanded}
+                      onPress={() => setCompletedDisclosure({ key: completedDisclosureKey, expanded: !completedExpanded })} />
+                  </AppCard>
+                  {completedExpanded ? completed.map((stop) => (
                     <AppCard
                       contentStyle={[
                         styles.completedCard,
@@ -1414,21 +1395,31 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                         </AppButton>
                       </View>
                     </AppCard>
-                  ))}
+                  )) : null}
                 </>
               ) : null}
-              {!routeComplete ? (
+              {routeComplete ? (
+                <AppCard contentStyle={styles.completedRouteActions}>
+                  {userId && isReady ? <HomeBaseNavigationShortcut key={userId} userId={userId} /> : null}
+                  <AppButton size="compact" variant="secondary" disabled={!isReady}
+                    style={{ alignSelf: "flex-start", maxWidth: "100%", borderRadius: 22, borderColor: colors.danger }}
+                    textStyle={{ ...Typography.supporting, fontWeight: "700", color: colors.danger }} onPress={confirmClearRoute}>
+                    Clear Today’s Route
+                  </AppButton>
+                  {isReady ? offlineAction : null}
+                </AppCard>
+              ) : (
                 <AppButton size="compact" onPress={confirmClearRoute}
                   textStyle={{ color: colors.danger }}
                   style={{ alignSelf: "center", borderRadius: 22, borderColor: colors.danger }}
                   variant="secondary">
                   Clear Route
                 </AppButton>
-              ) : null}
+              )}
             </View>
           }
           key={sequencing ? "sequence" : "route"}
-          onDragEnd={({ data }) => { void saveSequence(data); }}
+          onDragEnd={({ data, from, to }) => { if (from !== to) void saveSequence(data, undefined, data[to]?.id); }}
           renderItem={sequencing ? renderSequenceRow : renderUpcoming}
         />
       )}
@@ -1450,13 +1441,12 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
             </AppButton>
           </View>
         ) : null}
-        <OfflineRouteDownload stops={orderedNavigationStops(route)} enabled={isReady && !isStale}
-          showRemoveAction={isReady && (routeComplete || route.stops.length === 0)} />
+        {!routeComplete ? offlineAction : null}
       </View> : null}
 
       {!sequencing && upcoming.length > 0 ? <View style={[styles.executionBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
         <OperationsDrivingAlertControl origin="route" menuOnly />
-        <AppButton size="compact" disabled={navigationLaunching || !isReady} style={{ flex: 1 }} onPress={() => {
+        <AppButton size="compact" disabled={navigationLaunching || !isReady} style={styles.executionAction} onPress={() => {
           if (route.execution.status === "active" && nextStop) {
             if (hasEmbeddedNavigation) router.push("/active-navigation");
             else void launchStop(nextStop);
@@ -1485,7 +1475,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
             <Text accessibilityRole="header" style={{ ...Typography.sectionTitle, color: colors.textPrimary }}>
               Driving Alerts duration
             </Text>
-            <Text style={{ color: colors.textSecondary }}>For this route only.</Text>
+            <Text style={{ color: colors.textSecondary }}>Choose how long alerts should stay on from now.</Text>
             {DRIVING_ALERT_DURATIONS.map((hours) => (
               <AppButton key={hours} variant="secondary" onPress={() => {
                 setRouteAlertChoice(null);
@@ -1496,9 +1486,9 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
             ))}
             <AppButton variant="tertiary" onPress={() => {
               setRouteAlertChoice(null);
-              routeAlertChoice?.keepOff();
+              routeAlertChoice?.keepCurrent();
             }}>
-              Keep Off
+              {routeAlertChoice?.active ? "Keep Current Duration" : "Keep Off"}
             </AppButton>
           </AppCard>
         </View>
@@ -1509,50 +1499,6 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
           <SequenceCorrectionPrompt {...correctionPrompt} canShare={canUseLearningPilot}
             onClose={() => setCorrectionPrompt(null)} />
         ) : null}
-      {canSuggestOrder ? (
-        <Modal visible={reasonPickerOpen} animationType="slide" onRequestClose={() => !sequenceSaving && setReasonPickerOpen(false)}>
-          <SafeAreaProvider>
-            <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-              <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: Spacing.md, gap: Spacing.sm }}>
-                <Text accessibilityRole="header" style={{ ...Typography.screenTitle, color: colors.textPrimary }}>
-                  Why did you change the order?
-                </Text>
-                <Text style={{ ...Typography.body, color: colors.textSecondary }}>Choose all that apply.</Text>
-                <AppCard clipContent>
-                  <SequenceChoiceRow large label="Reasons" detail={`${selectedReasons.length} selected`}
-                    expanded={reasonsExpanded} onPress={() => setReasonsExpanded(value => !value)} />
-                  {reasonsExpanded ? (Object.keys(routeCorrectionReasons) as RouteCorrectionReason[]).map(reason => (
-                    <View key={reason}>
-                      <SequenceRowDivider />
-                      <SequenceChoiceRow large label={routeCorrectionReasons[reason]} disabled={sequenceSaving}
-                        selected={selectedReasons.includes(reason)}
-                        onPress={() => setSelectedReasons(current => current.includes(reason)
-                          ? current.filter(item => item !== reason) : [...current, reason])} />
-                    </View>
-                  )) : null}
-                </AppCard>
-                <AppCard clipContent>
-                  <SequenceChoiceRow label="Remember for Me" detail="Save a routing preference on this phone."
-                    disabled={sequenceSaving || !selectedReasons.length}
-                    onPress={() => void saveSelectedCorrectionReasons("personal")} />
-                  {canUseLearningPilot ? (
-                    <>
-                      <SequenceRowDivider />
-                      <SequenceChoiceRow label="Share with Other Drivers" detail="Send this correction to FreightIQ for review."
-                        disabled={sequenceSaving || !selectedReasons.length}
-                        onPress={() => void saveSelectedCorrectionReasons("shared")} />
-                    </>
-                  ) : null}
-                </AppCard>
-              </ScrollView>
-              <View style={{ alignItems: "center", padding: Spacing.md }}>
-                <AppButton size="compact" variant="secondary" disabled={sequenceSaving}
-                  onPress={() => setReasonPickerOpen(false)}>Cancel</AppButton>
-              </View>
-            </SafeAreaView>
-          </SafeAreaProvider>
-        </Modal>
-      ) : null}
       <Modal visible={Boolean(positionStopId)} animationType="slide" onRequestClose={() => setPositionStopId(null)}>
         <SafeAreaProvider>
           <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
@@ -1569,7 +1515,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                   const reordered = upcoming.filter((entry) => entry.id !== moving.id);
                   reordered.splice(index, 0, moving);
                   setPositionStopId(null);
-                  void saveSequence(reordered);
+                  void saveSequence(reordered, undefined, moving.id);
                 }}>{`${index + 1} · ${displayStopName(stop.name)}`}</AppButton>
               ))}
             </ScrollView>
@@ -1592,6 +1538,14 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
       />
     </SafeAreaView>
   );
+
+  // Keep the download running as its control moves from the toolbar to the completed route.
+  return (
+    <OfflineRouteDownload stops={orderedNavigationStops(route)} enabled={isReady && !isStale}
+      completed={routeComplete} showRemoveAction={isReady && route.stops.length === 0}>
+      {renderRouteScreen}
+    </OfflineRouteDownload>
+  );
 }
 
 export default function MapTodaysRouteScreen() {
@@ -1606,7 +1560,12 @@ const styles = StyleSheet.create({
   sequenceNumber: { ...Typography.supporting, fontWeight: "700", minWidth: 28, textAlign: "center" },
   sequenceName: { ...Typography.supporting, fontWeight: "600" },
   sequenceStreet: { ...Typography.supporting, fontSize: 13, lineHeight: 18 },
-  executionBar: { flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderTopWidth: StyleSheet.hairlineWidth },
+  executionBar: {
+    flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center",
+    gap: Spacing.sm, paddingHorizontal: Spacing.md, paddingVertical: Spacing.xs,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  executionAction: { borderRadius: 22, maxWidth: "100%" },
   header: {
     alignItems: "center",
     borderBottomWidth: Borders.thin,
@@ -1625,7 +1584,6 @@ const styles = StyleSheet.create({
   manifestSummary: { ...Typography.supporting, textAlign: "center" },
   manifestAction: { borderRadius: 22, gap: Spacing.xxs, flexShrink: 1, paddingHorizontal: Spacing.xs, paddingVertical: Spacing.xs },
   manifestActionLabel: { ...Typography.supporting, fontWeight: "600", flexShrink: 1 },
-  backText: { fontSize: 38, fontWeight: "400", lineHeight: 40 },
   title: { ...Typography.sectionTitle, textAlign: "center" },
   subtitle: { ...Typography.supporting, textAlign: "center" },
   staleBanner: {
@@ -1803,6 +1761,8 @@ const styles = StyleSheet.create({
   },
   routeActionLabel: { ...Typography.buttonLabel },
   footer: { gap: Spacing.sm, paddingTop: Spacing.md },
+  completedFooter: { paddingTop: 0 },
+  completedRouteActions: { alignItems: "flex-start", gap: Spacing.sm, padding: Spacing.md },
   completedCard: {
     alignItems: "center",
     flexDirection: "row",

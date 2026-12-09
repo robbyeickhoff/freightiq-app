@@ -11,6 +11,7 @@ const ICONS = {
   appearance: { default: "palette" },
   backIn: { default: "keyboard-backspace" },
   check: { default: "check" },
+  chevronLeft: { default: "chevron-left" },
   chevronRight: { default: "chevron-right" },
   close: { default: "close" },
   complete: { default: "check-circle-outline", active: "check-circle" },

@@ -76,3 +76,50 @@ test('Add to Route keeps searched addresses private and uses a stable destinatio
     assert.equal(writes[0].freightIqStop, id === 'temp-search-result' ? false : undefined);
   }
 });
+
+test('Home Base uses Mapbox from Today’s Route and map search, or reports unavailable', async () => {
+  const { resolveHomeBaseDirectNavigation } = await import('../utils/direct-navigation.ts');
+  const shortcut = readFileSync(new URL('../components/home-base-navigation-shortcut.tsx', import.meta.url), 'utf8');
+  const start = shortcut.indexOf('  async function navigate(');
+  const end = shortcut.indexOf('\n  const label', start);
+  const body = ts.transpileModule(shortcut.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  assert.doesNotMatch(shortcut, /openNavigationProvider|NavigationAppPicker/);
+  for (const searchResult of [false, true]) {
+    for (const embedded of [true, false]) {
+      const pushes = [];
+      const alerts = [];
+      const yard = { label: '123 Example Road, Ridgway, CO', lat: 38.15, lng: -107.75 };
+      const run = new Function('busy', 'Keyboard', 'setBusy', 'readHomeBaseDestination', 'userId',
+        'hasEmbeddedNavigation', 'resolveHomeBaseDirectNavigation', 'router', 'searchResult',
+        'searchYardAddresses', 'Alert', `${body}; return navigate;`)(
+        false, { dismiss() {} }, () => {}, async () => yard, 'owner', embedded,
+        resolveHomeBaseDirectNavigation, { push: value => pushes.push(value) }, searchResult,
+        () => assert.fail('Saved pin was already available'), { alert: value => alerts.push(value) },
+      );
+      await run();
+      if (!embedded) {
+        assert.equal(pushes.length, 0);
+        assert.deepEqual(alerts, ['Mapbox navigation unavailable']);
+        continue;
+      }
+      assert.equal(alerts.length, 0);
+      assert.equal(pushes.length, 1);
+      assert.equal(pushes[0].pathname, '/active-navigation');
+      assert.equal(pushes[0].params.returnTo, searchResult ? undefined : 'route');
+      assert.deepEqual(readDirectNavigation(pushes[0].params.direct), {
+        id: 'direct:home-base', name: 'Home Base', address: yard.label,
+        lat: yard.lat, lng: yard.lng, freightIqStop: false,
+      });
+    }
+  }
+});
+
+test('Home Base addresses saved without pins require one verified Mapbox location', async () => {
+  const { resolveHomeBaseDirectNavigation } = await import('../utils/direct-navigation.ts');
+  const label = '123 Example Road, Ridgway, CO';
+  const match = { label: '123 Example Road Ridgway, CO', lat:38.15, lng:-107.75 };
+  const other = { label:'124 Example Road, Ridgway, CO',lat:38.16,lng:-107.76 };
+  assert.equal((await resolveHomeBaseDirectNavigation({label},async()=>[other,match])).lat,match.lat);
+  assert.equal(await resolveHomeBaseDirectNavigation({label},async()=>[other]),null);
+  assert.equal(await resolveHomeBaseDirectNavigation({label},async()=>[match,{...match,lat:38.1}]),null);
+});

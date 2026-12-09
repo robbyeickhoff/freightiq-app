@@ -1,12 +1,12 @@
 import { supabase } from "./supabase";
+import { searchSavedStops } from "./saved-stop-search";
 import { readGuardedFreightIq, type FreightIqStopReadRow } from "./freightiq-stop-reads";
 import {
   manifestChoicesForStop,
   manifestSavedStopQueries,
+  manifestLookupStreet,
   manifestNeedsReview,
   manifestCanLookUpLocation,
-  manifestSameDeliveryAddress,
-  manifestPossibleSavedMatch,
   selectManifestMatch,
   validateManifestPage,
   validManifestCoordinate,
@@ -23,7 +23,17 @@ async function invoke(body: Record<string, unknown>, signal?: AbortSignal) {
   });
   if (error || !data || typeof data !== "object") {
     if (signal?.aborted) throw new Error("Manifest reading stopped.");
-    const status = error?.context instanceof Response ? error.context.status : undefined;
+    // React Native can return a fetch response from a different implementation.
+    const response: unknown = error?.context;
+    const status = response && typeof response === "object" && "status" in response &&
+      typeof response.status === "number" ? response.status : undefined;
+    if (body.action === "saved_stops" && status === 400 && response &&
+        typeof response === "object" && "json" in response && typeof response.json === "function") {
+      const payload = await response.json().catch(() => null);
+      if (payload?.error === "Unknown manifest action.") return { candidates: [] };
+    }
+    if (__DEV__ && (body.action === "saved_stops" || body.action === "geocode"))
+      throw new Error(`Manifest lookup failed at ${body.action} (${status ? `HTTP ${status}` : "no HTTP status"}).`);
     if (status === 429)
       throw new Error(
         "Today’s manifest service limit has been reached. Your draft is saved; try tomorrow.",
@@ -48,7 +58,6 @@ export async function extractManifestPhoto(photo: ManifestPhoto, signal: AbortSi
 export async function resolveManifestStop(
   stop: ManifestStop,
   signal: AbortSignal,
-  refreshSaved = false,
 ): Promise<ManifestStop> {
   if (!manifestCanLookUpLocation(stop))
     return {
@@ -57,28 +66,42 @@ export async function resolveManifestStop(
       candidates: [],
       issue: "Check the name and address before finding this delivery.",
     };
+  const address = {
+    street: manifestLookupStreet(stop.street),
+    city: stop.city,
+    state: stop.state,
+    postalCode: stop.postalCode,
+  };
+  const lookup = await invoke({ action: "saved_stops", address }, signal);
+  const savedFirst: ManifestCandidate[] = (Array.isArray(lookup.candidates) ? lookup.candidates : [])
+    .filter((candidate: ManifestCandidate) =>
+      validManifestCoordinate(candidate) &&
+      typeof candidate.id === "string" &&
+      typeof candidate.name === "string" &&
+      typeof candidate.address === "string",
+    )
+    .map((candidate: ManifestCandidate): ManifestCandidate => ({ ...candidate, freightIqStop: true }));
+  const savedContext = { ...stop, candidates: savedFirst, resolution: undefined };
+  if (manifestChoicesForStop(savedContext).some(candidate => candidate.freightIqStop)) {
+    const needsReview = manifestNeedsReview(stop);
+    const resolution = needsReview ? undefined : selectManifestMatch(savedContext, savedFirst);
+    return {
+      ...savedContext,
+      resolution,
+      issue: resolution || needsReview ? undefined : "Choose a delivery location.",
+    };
+  }
   const cachedAddresses = stop.candidates.filter(c => !c.freightIqStop && validManifestCoordinate(c));
   const cachedPoint = cachedAddresses[0] ?? stop.resolution;
   // Recheck the live saved-stop directory without spending another geocode request
   // or replacing a driver's already selected private map point.
-  const value = refreshSaved && cachedPoint
+  const value = cachedPoint
     ? { candidates: stop.resolution && !stop.resolution.freightIqStop
         ? [stop.resolution, ...cachedAddresses.filter(c => c.id !== stop.resolution?.id).slice(0, 4)]
         : cachedAddresses.length ? cachedAddresses : [{ ...cachedPoint, freightIqStop: false }],
       precise: Boolean(stop.resolution && !stop.resolution.freightIqStop),
       autoCandidateId: stop.resolution?.id }
-    : await invoke(
-    {
-      action: "geocode",
-      address: {
-        street: stop.street,
-        city: stop.city,
-        state: stop.state,
-        postalCode: stop.postalCode,
-      },
-    },
-    signal,
-  );
+    : await invoke({ action: "geocode", address }, signal);
   const addresses = (Array.isArray(value.candidates) ? value.candidates : []).filter((c: unknown) =>
     validManifestCoordinate(c),
   ) as ManifestCandidate[];
@@ -90,7 +113,7 @@ export async function resolveManifestStop(
     )
   )
     throw new Error("Could not verify delivery locations.");
-  const center = addresses[0];
+  const center = addresses[0] ?? (validManifestCoordinate(value.searchCenter) ? value.searchCenter : undefined);
   if (!center)
     return {
       ...stop,
@@ -101,13 +124,12 @@ export async function resolveManifestStop(
   // Search around the manifest address, never the phone position. Keep guarded reads intact.
   const found = new Map<string, ManifestCandidate>();
   for (const query of manifestSavedStopQueries(stop)) {
-    const rows = await readGuardedFreightIq<ManifestCandidate[]>(
-      "search_stops",
+    const rows = await searchSavedStops<ManifestCandidate>(
       {
         p_search_text: query,
         p_center_lat: center.lat,
         p_center_lng: center.lng,
-        p_radius_meters: 5000,
+        p_radius_meters: addresses.length ? 5000 : 25000,
         p_result_limit: 20,
       },
       signal,
@@ -141,6 +163,9 @@ export async function resolveManifestStop(
         });
     }
   }
+  for (const candidate of savedFirst) {
+    if (!found.has(candidate.id)) found.set(candidate.id, candidate);
+  }
   const saved = [...found.values()];
   const candidates = [...saved, ...addresses];
   const context = { ...stop, candidates };
@@ -149,7 +174,7 @@ export async function resolveManifestStop(
   const exact = selectManifestMatch(context, saved);
   if (exact) return { ...stop, resolution: exact, candidates, issue: undefined };
   // Only precise, component-consistent geocoding can be automatically accepted.
-  const competing = saved.some((c) => manifestSameDeliveryAddress(stop, c) || manifestPossibleSavedMatch(context, c));
+  const competing = choices.some(candidate => candidate.freightIqStop);
   const privatePoint =
     !competing && value.precise === true
       ? choices.find((c) => c.id === value.autoCandidateId)

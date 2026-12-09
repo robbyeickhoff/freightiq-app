@@ -42,7 +42,7 @@ import { AppSegmentedControl } from "@/components/ui/app-segmented-control";
 import { Elevation, Typography } from "@/constants/theme";
 import { useNavigationPreference } from "@/context/navigation-preference-context";
 import { useAppTheme } from "@/context/theme-context";
-import { clearRecentStops, rememberRecentStop, removeRecentStop, useRecentStops } from "@/utils/recent-stops";
+import { clearRecentStops, logRecentsDev, rememberRecentStop, removeRecentStop, useRecentStops } from "@/utils/recent-stops";
 import { useTodayRoute } from "@/context/todays-route-context";
 import { localDateKey } from "@/utils/todays-route";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
@@ -66,6 +66,7 @@ import {
   readFreightIqStopStats,
   readFreightIqStopsInRegion,
 } from "@/utils/freightiq-stop-reads";
+import { searchSavedStops } from "@/utils/saved-stop-search";
 import {
   clearOfflineStopSnapshots,
   getOfflineStopSnapshot,
@@ -717,6 +718,17 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const [failedSearchSources, setFailedSearchSources] = useState<string[]>([]);
   const [searchReadMessage, setSearchReadMessage] = useState<string | null>(null);
   const [searchInputFocused, setSearchInputFocused] = useState(false);
+  const recentSearchEmpty = !query.trim();
+  useEffect(() => {
+    if (!__DEV__ || !searchInputFocused) return;
+    logRecentsDev("search view", {
+      hasAccount: Boolean(userId),
+      scope: searchScope,
+      emptySearch: recentSearchEmpty,
+      count: recent.length,
+    });
+  }, [recent.length, recentSearchEmpty, searchInputFocused, searchScope, userId]);
+
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clusterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2059,6 +2071,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   }
 
   function selectMapMarker(pin: Pin) {
+    logRecentsDev("map marker selected", {});
     // The selected stop has its own marker layer. All marker layers must
     // preserve the current route preview when that same pin is tapped.
     if (routePreviewReturnView && selectedStopId === pin.id) return;
@@ -2216,6 +2229,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   }
 
   function selectFreightIqSearchResult(p: Pin) {
+    logRecentsDev("saved search result selected", {});
     searchInputRef.current?.blur();
     Keyboard.dismiss();
     setTimeout(() => {
@@ -2563,8 +2577,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
         const freightIqRequest = (async (): Promise<FreightIqSearchRow[]> => {
           if ((searchScope !== "all" && searchScope !== "stops") || !stopQueryReady) return [];
-          const data = await readGuardedFreightIq<FreightIqSearchRow[]>(
-            "search_stops",
+          const data = await searchSavedStops<FreightIqSearchRow>(
             {
               p_search_text: q,
               p_center_lat: searchCenter.latitude,
@@ -3831,14 +3844,19 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
         {isHomeSearch && userId ? <HomeBaseNavigationShortcut key={userId} userId={userId} searchResult /> : null}
 
-        {recent.length > 0 && searchInputFocused && !query.trim() &&
+        {userId && searchInputFocused && !query.trim() &&
           (searchScope === "all" || searchScope === "stops") ? (
           <AppCard contentStyle={styles.recentCard} elevation="floating">
             <View style={styles.recentHeader}>
               <Text accessibilityRole="header" style={[styles.recentTitle, { color: colors.textPrimary }]}>Recents</Text>
-              <AppButton accessibilityLabel="Clear recent stops" onPress={() => clearRecentStops(userId)}
-                size="compact" variant="tertiary">Clear</AppButton>
+              {recent.length ? (
+                <AppButton accessibilityLabel="Clear recent stops" onPress={() => clearRecentStops(userId)}
+                  size="compact" variant="tertiary">Clear</AppButton>
+              ) : null}
             </View>
+            {recent.length === 0 ? (
+              <Text style={{ color: colors.textSecondary }}>Saved stops you open will appear here.</Text>
+            ) : null}
             <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 200 }}>
               {recent.map(entry => {
                 const stop = pins.find(pin => pin.id === entry.id) ?? entry;

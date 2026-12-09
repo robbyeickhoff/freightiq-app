@@ -25,3 +25,17 @@ test('street typos tolerate one letter or transposition without fuzzy numeric/un
  assert.equal(m.sameStreetAddress('101 Cmpbll Ln','101 Campbell Lane',true),false);
  assert.equal(m.sameStreetAddress('101 Campbel Ln Apt 2','101 Campbell Ln Apt 3',true),false);
 });
+
+test('numbered street names match in either spelling while explicit units remain distinct', () => {
+  assert.equal(m.normalizeAddressText('125 Third Avenue, Ouray, CO'), m.normalizeAddressText('125 3rd Ave, Ouray, CO'));
+  assert.equal(m.sameStreetAddress('125 N Third Avenue #2', '125 North 3rd Ave Apt 2'), true);
+  assert.equal(m.sameStreetAddress('125 Third Avenue #2', '125 3rd Ave #3'), false);
+  assert.equal(m.sameStreetAddress('125 Third Avenue', '125 Fourth Ave', true), false);
+});
+
+test('lookup cleanup splits compact road numbers without damaging numbered street names', () => {
+  assert.equal(m.cleanLocationSearchQuery('788 22Rd,, Grand Junction'), '788 22 Rd, Grand Junction');
+  assert.equal(m.cleanLocationSearchQuery('125 3rd'), '125 3rd');
+  assert.equal(m.cleanLocationSearchQuery('125 21st St, Unit 4'), '125 21st St, Unit 4');
+  assert.equal(m.cleanLocationSearchQuery('Company Office, LLC'), 'Company Office, LLC');
+});

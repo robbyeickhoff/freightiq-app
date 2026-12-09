@@ -42,7 +42,7 @@ import {
   type OperationsDirectoryArea,
 } from "@/utils/operations-area-directory";
 import { supabase } from "@/utils/supabase";
-import { readGuardedFreightIq } from "@/utils/freightiq-stop-reads";
+import { searchSavedStops } from "@/utils/saved-stop-search";
 import { refreshCurrentDrivingSnapshot } from "@/utils/operations-driving-alerts";
 
 type ExpirationChoice = "2h" | "4h" | "today" | "custom";
@@ -382,7 +382,7 @@ export default function OperationsComposeScreen() {
     setSearchingStops(true);
     setSearchedStops(true);
     try {
-      const data = await readGuardedFreightIq<StopResult[]>("search_stops", {
+      const data = await searchSavedStops<StopResult>({
         p_search_text: query,
         p_center_lat: center.latitude,
         p_center_lng: center.longitude,

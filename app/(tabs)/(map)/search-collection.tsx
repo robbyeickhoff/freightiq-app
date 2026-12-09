@@ -5,6 +5,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "
 import MapView, { Marker, type Region } from "react-native-maps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppSegmentedControl } from "@/components/ui/app-segmented-control";
@@ -268,14 +269,7 @@ export default function SearchCollectionScreen() {
       ]}
     >
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
-        <AppButton
-          accessibilityLabel="Back to search results"
-          onPress={() => router.back()}
-          size="compact"
-          variant="tertiary"
-        >
-          Back
-        </AppButton>
+        <DestinationBackButton label="Back to Search Results" onPress={() => router.back()} />
         <View style={styles.headingCopy}>
           <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>
             {title}
@@ -395,14 +389,14 @@ export default function SearchCollectionScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   header: {
-    alignItems: "flex-start",
+    alignItems: "stretch",
     borderBottomWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
+    flexDirection: "column",
     gap: Spacing.sm,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
   },
-  headingCopy: { flex: 1, gap: 2 },
+  headingCopy: { gap: 2 },
   title: { ...Typography.sectionTitle },
   subtitle: { ...Typography.supporting },
   controls: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm },

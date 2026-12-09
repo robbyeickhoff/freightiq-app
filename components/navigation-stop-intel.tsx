@@ -6,7 +6,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import StopScreen from "@/app/(tabs)/stop";
 import { NavigationDeliveryZone } from "@/components/navigation-delivery-zone";
-import { AppButton } from "@/components/ui/app-button";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { useAppTheme } from "@/context/theme-context";
 import type { TodayRouteStop } from "@/utils/todays-route";
 
@@ -43,13 +43,14 @@ export function NavigationStopIntel({ stop, onClose, duringGuidance = false, ret
     else onClose();
   };
 
+  const backLabel = map ? "Back to Intel" : returnLabel;
   const content = (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       {!show3D ? <View style={styles.header}>
-        <AppButton size="compact" variant="tertiary" onPress={goBack}>{map ? "Back to Intel" : returnLabel}</AppButton>
+        <DestinationBackButton label={backLabel} onPress={goBack} />
       </View> : null}
       {stop ? <View style={map ? styles.hidden : styles.screen} accessibilityElementsHidden={Boolean(map)} importantForAccessibility={map ? "no-hide-descendants" : "auto"}>
-        <StopScreen key={stop.id} embeddedStop={stop} embeddedMapOpen={Boolean(map)} embeddedReturnLabel={returnLabel} onEmbeddedClose={onClose}
+        <StopScreen key={stop.id} embeddedStop={stop} embeddedMapOpen={Boolean(map)} onEmbeddedClose={onClose}
           onEmbeddedMap={(stopLatitude, stopLongitude, zoneLatitude, zoneLongitude, offline) => {
             if (![stopLatitude, stopLongitude, zoneLatitude, zoneLongitude].every(Number.isFinite)) return;
             setMap({

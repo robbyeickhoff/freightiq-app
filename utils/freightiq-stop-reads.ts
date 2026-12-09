@@ -204,7 +204,7 @@ export async function readFreightIqStop(stopId: string) {
   });
 }
 
-export async function readFreightIqRouteStops(stopIds: string[]) {
+export async function readFreightIqRouteStops(stopIds: string[], signal?: AbortSignal) {
   const uniqueStopIds = [...new Set(stopIds)];
   if (uniqueStopIds.length > MAX_ROUTE_STOPS) {
     throw new Error("A route can contain no more than 50 stops.");
@@ -215,6 +215,7 @@ export async function readFreightIqRouteStops(stopIds: string[]) {
     {
       p_stop_ids: uniqueStopIds,
     },
+    signal,
   );
   return data;
 }

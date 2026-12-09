@@ -5,24 +5,27 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-async function preview({ curb = true, learned = false, expensive = false, personal = [] } = {}) {
-  const durations = [[0, 40, 40], [40, 0, 50], [40, expensive ? 130 : 55, 0]];
+async function preview({ curb = true, learned = false, expensive = false, personal = [], review,
+  durations = [[0, 40, 40], [40, 0, 50], [40, expensive ? 130 : 55, 0]],
+  finish = { kind: 'open' },
+} = {}) {
   const calls = [];
   function load(name) {
+    if (name.endsWith('.json')) return require(path.resolve(__dirname, '../utils', name));
     if (name === 'home-base-yard') return {};
     const exports = {};
     const source = fs.readFileSync(path.join(__dirname, '../utils', name + '.ts'), 'utf8');
     vm.runInNewContext(ts.transpileModule(source, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText, {
-      exports, require: name => load(name.slice(2)), process: { env: { EXPO_PUBLIC_MAPBOX_TOKEN: 'test' } },
+      exports, require: name => load(name.startsWith('./') ? name.slice(2) : name), process: { env: { EXPO_PUBLIC_MAPBOX_TOKEN: 'test' } },
       URLSearchParams, AbortController, setTimeout, clearTimeout,
       fetch: async url => {
         const query = new URL(url).searchParams;
         const approaches = query.get('approaches');
         calls.push(approaches);
         if (!approaches) return { ok: true, json: async () => ({ durations }) };
-        return { ok: curb, json: async () => ({ durations: [[0, 75, 40], durations[1], durations[2]] }) };
+        return { ok: curb, json: async () => ({ durations: [[0, durations[0][1] + 35, durations[0][2]], durations[1], durations[2]] }) };
       },
     });
     return exports;
@@ -41,7 +44,7 @@ async function preview({ curb = true, learned = false, expensive = false, person
     explanation: 'Free up space for pickups',
   }] : [];
   const result = await load('today-route-suggestion').suggestTodayRoute(
-    stops, null, new AbortController().signal, { kind: 'open' }, undefined, 'first', preferences, undefined, personal,
+    stops, null, new AbortController().signal, finish, undefined, 'first', preferences, undefined, personal, review,
   );
   return { ...result, ids: Array.from(result.order, stop => stop.id), calls };
 }
@@ -81,4 +84,41 @@ test('a personal preference can beat curbside while keeping the pinned first del
   }] });
   assert.deepEqual(result.ids, ['first', 'inbound', 'town']);
   assert.equal(result.usedPersonalPreference, true);
+});
+
+test('finishing a nearby delivery zone outweighs a modest road-time saving from returning later', async () => {
+  const options = { durations: [[0, 1800, 1320], [1800, 0, 1800], [1320, 2450, 0]] };
+  const grouped = await preview(options);
+  assert.deepEqual(grouped.ids, ['first', 'town', 'inbound']);
+  assert.equal(grouped.estimatedSeconds, 3770);
+
+  const pinned = await preview({ ...options, finish: { kind: 'stop', stopId: 'town' } });
+  assert.deepEqual(pinned.ids, ['first', 'inbound', 'town']);
+  assert.equal(pinned.estimatedSeconds, 3600);
+
+  const costly = await preview({ durations: [[0, 1800, 1320], [1800, 0, 1800], [1320, 3000, 0]] });
+  assert.deepEqual(costly.ids, ['first', 'inbound', 'town']);
+});
+
+test('normal preview checks AI order against the same matrix and keeps pinned first', async () => {
+  // All three points fall outside one another's inferred zones in this fixture.
+  const durations = [[0, 1700, 1600], [1700, 0, 1700], [1600, 2200, 0]];
+  const retained = await preview({ durations, curb:false, review: async input => {
+    assert.equal(input.pinnedFirst, 0);
+    assert.equal(input.durations[0][1], 1700);
+    assert.equal(JSON.stringify(input).includes('Fixed first'), false);
+    return {proposal:{order:[2,0,1]}, extraSeconds:400};
+  } });
+  assert.deepEqual(retained.ids,['first','inbound','town']);
+  assert.equal(retained.reviewNote,undefined);
+});
+
+test('normal preview can show an independently verified AI change within the approved cap', async () => {
+  const durations = [[0, 1800, 1320], [1800, 0, 1800], [1320, 2700, 0]];
+  const result = await preview({ durations, curb:false, review: async () => ({
+    proposal:{order:[0,2,1]}, extraSeconds:450,
+  }) });
+  assert.deepEqual(result.ids,['first','town','inbound']);
+  assert.equal(result.estimatedSeconds,4020);
+  assert.equal(result.reviewNote,'Clears more stops in one pass.');
 });
