@@ -44,7 +44,12 @@ app-example
 
 # Separate workspaces and local native backups that are not part of the mobile app
 /freightiq-site
-/routing-lab
+/routing-lab/*
+!/routing-lab/src
+/routing-lab/src/*
+!/routing-lab/src/data
+/routing-lab/src/data/*
+!/routing-lab/src/data/telluride-route-zones.v1.json
 /route-solver
 /android.backup-before-prebuild
 
