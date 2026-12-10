@@ -1,4 +1,4 @@
-import { normalizeStreet, sameGeocodedStreet } from "../_shared/address-identity.ts";
+import { alternateNumberedStreet, cleanLocationSearchQuery, normalizeStreet, sameGeocodedStreet, sameStreetAddress } from "../_shared/address-identity.ts";
 
 type Address = { street: string; city: string; state: string; postalCode: string };
 type Dependencies = { fetch: typeof fetch; token: string; signal: AbortSignal; reserve: () => Promise<boolean> };
@@ -47,6 +47,7 @@ function numberedHighway(street: string, region: string) {
 }
 
 export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
+  a = { ...a, street: cleanLocationSearchQuery(a.street) };
   const postal = a.postalCode.trim().toUpperCase();
   const usRegions = new Set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR VI GU AS MP".split(" "));
   const caRegions = new Set("AB BC MB NB NL NS NT NU ON PE QC SK YT".split(" "));
@@ -68,7 +69,8 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
     const data = await result.json();
     return Array.isArray(data.features) ? data.features.slice(0, 5) : [];
   }
-  const structured = { address_line1: a.street, place: a.city, region: a.state, postcode: postal, types: "address,secondary_address" };
+  const lookupPostal = country === "US" ? postal.replace(/^(\d{5})-\d{4}$/, "$1") : postal;
+  const structured = { address_line1: a.street, place: a.city, region: a.state, postcode: lookupPostal, types: "address,secondary_address" };
   const highway = country === "US" ? numberedHighway(a.street, a.state) : undefined;
   let features = await request(structured);
   let postalCenter: { lat: number; lng: number } | undefined;
@@ -101,10 +103,14 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
       highway.expanded.toLowerCase() !== a.street.trim().toLowerCase()) {
     features = [...features, ...await request({ ...structured, address_line1: highway.expanded })];
   }
+  const alternate = alternateNumberedStreet(a.street);
+  if (!features.some(local) && alternate !== a.street) {
+    features = [...features, ...await request({ ...structured, address_line1: alternate })];
+  }
   // Postal towns/ZIPs can straddle delivery localities. Verify the supplied postal
   // area before accepting a precise neighboring address, never an arbitrary distant result.
   if (!features.some(local) && country && postal) {
-    const areas = await request({ postcode: postal, region: a.state, types: "postcode" });
+    const areas = await request({ postcode: lookupPostal, region: a.state, types: "postcode" });
     const area = areas.find(f => f.properties?.feature_type === "postcode" &&
       regionMatches(f.properties) && countryMatches(f.properties) &&
       text(f.properties.context?.postcode?.name ?? f.properties.name).replace(/\s/g, "").slice(0, country === "US" ? 5 : undefined) === postal.replace(/\s/g, "").slice(0, country === "US" ? 5 : undefined));
@@ -144,8 +150,9 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
       country_code: text(p.context?.country?.country_code).toUpperCase(), postal_code: text(p.context?.postcode?.name),
       ...(localityReviewRequired ? { localityReviewRequired: true } : {}),
       ...point, freightIqStop: false, localityVerified: true });
-    if (!localityReviewRequired && ["rooftop", "parcel", "point"].includes(p.coordinates?.accuracy) &&
+    const streetTypo = sameStreetAddress(a.street, street, true) && !sameStreetAddress(a.street, street);
+    if (!localityReviewRequired && !streetTypo && ["rooftop", "parcel", "point"].includes(p.coordinates?.accuracy) &&
       ["exact", "high", "medium"].includes(p.match_code?.confidence)) preciseIds.push(id);
   }
-  return { candidates, precise: preciseIds.length === 1, autoCandidateId: preciseIds.length === 1 ? preciseIds[0] : null };
+  return { candidates, ...(!candidates.length && postalCenter ? { searchCenter: postalCenter } : {}), precise: preciseIds.length === 1, autoCandidateId: preciseIds.length === 1 ? preciseIds[0] : null };
 }

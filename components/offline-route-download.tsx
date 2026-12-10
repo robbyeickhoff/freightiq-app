@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, Modal, Platform, ScrollView, Text, View } from "react-native";
 
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { SequenceChoiceRow, SequenceRowDivider } from "@/components/sequence-choice-row";
 import { AppButton } from "@/components/ui/app-button";
 import { AppIcon } from "@/components/ui/app-icon";
 import { useTodayRoute } from "@/context/todays-route-context";
@@ -16,6 +17,7 @@ import { Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import type { OfflineRouteBounds } from "@/utils/offline-route-coverage";
 import { containsOfflinePoint, offlineRouteCorridor, type OfflineCoverage } from "@/utils/offline-route-corridor";
+import { removeOfflineSpeedLimits, saveOfflineSpeedLimits } from "@/utils/verified-speed-limits";
 import { offlineDownloadMessage } from "@/utils/offline-download-message";
 import { clearOfflinePrivateNotes, replaceOfflinePrivateNotes } from "@/utils/offline-private-notes";
 import { getAppLockEnabled } from "@/utils/app-lock";
@@ -172,6 +174,7 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
       if (!installed || !stops.every((stop) => containsOfflinePoint(installed, { latitude: stop.lat, longitude: stop.lng }))) throw new Error("Offline download could not be verified. Please try again.");
       setSavingIntel(true);
       setDownloadIncomplete(true);
+      await saveOfflineSpeedLimits(owner, installed, check);
       const result = await saveRouteIntel(stops, {
         check,
         read: (ids) => readFreightIqOfflineSnapshots(ids, controller.signal),
@@ -242,6 +245,7 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
     setMessage("");
     try {
       await clearOfflinePrivateNotes();
+      if (userId) await removeOfflineSpeedLimits(userId);
       await native.removeOfflineRoute();
       setCoverage(null);
     } catch {
@@ -266,7 +270,12 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
   const buttonLabel = coverage && progress === null
     ? ready || !canDownload ? `View offline download. ${status}` : "Offline Update Needed"
     : status;
-  const removeAction = coverage && userId && progress === null ? (
+  const removeAction = coverage && userId && progress === null ? completed ? (
+    <>
+      <SequenceChoiceRow label="Remove Download" destructive disabled={busy} onPress={confirmRemoveDownload} />
+      <SequenceRowDivider />
+    </>
+  ) : (
     <AppButton size="compact" variant="secondary" disabled={busy} onPress={confirmRemoveDownload}
       style={{ alignSelf: "flex-start", maxWidth: "100%", borderRadius: 22, borderColor: colors.danger }}
       textStyle={{ ...Typography.supporting, fontWeight: "700", color: colors.danger }}>

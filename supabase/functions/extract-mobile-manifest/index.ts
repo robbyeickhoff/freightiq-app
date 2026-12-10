@@ -6,6 +6,9 @@ const url = Deno.env.get("SUPABASE_URL") ?? "";
 const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ?? "";
 const serviceKey =
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? Deno.env.get("SUPABASE_SECRET_KEY") ?? "";
+const sequenceReviewCap = Deno.env.get("MOBILE_SEQUENCE_AI_MAX_EXTRA_SECONDS");
+const sequenceAIExtraSeconds = sequenceReviewCap !== undefined && /^\d+$/.test(sequenceReviewCap)
+  && Number(sequenceReviewCap) <= 600 ? Number(sequenceReviewCap) : undefined;
 Deno.serve(
   createManifestHandler({
     ownerIds: (Deno.env.get("MOBILE_MANIFEST_OWNER_IDS") ?? "")
@@ -14,6 +17,8 @@ Deno.serve(
       .filter(Boolean),
     openAIKey:
       Deno.env.get("MOBILE_MANIFEST_OPENAI_API_KEY") ?? Deno.env.get("OPENAI_API_KEY") ?? "",
+    sequenceAIModel: Deno.env.get("MOBILE_SEQUENCE_AI_MODEL")?.trim(),
+    sequenceAIExtraSeconds,
     model: Deno.env.get("MOBILE_MANIFEST_MODEL") ?? "gpt-5.6-terra",
     mapboxToken: Deno.env.get("MAPBOX_GEOCODING_TOKEN") ?? "",
     permanentGeocoding: Deno.env.get("MOBILE_MANIFEST_PERMANENT_GEOCODING") === "true",

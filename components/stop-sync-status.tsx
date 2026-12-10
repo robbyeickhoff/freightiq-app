@@ -22,6 +22,7 @@ export function StopSyncStatus() {
   const [retry, setRetry] = useState(0);
   const [notice, setNotice] = useState("");
   const [open, setOpen] = useState(false);
+  const [hiddenQueue, setHiddenQueue] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
     let authChanged = false;
@@ -36,6 +37,7 @@ export function StopSyncStatus() {
           setItems([]);
           setNotice("");
           setOpen(false);
+          setHiddenQueue(null);
         }
         return next;
       });
@@ -121,6 +123,8 @@ export function StopSyncStatus() {
   }, [notice]);
   if (!user || (!items.length && !notice)) return null;
   const review = items.some((x) => x.state === "review");
+  const queueKey = JSON.stringify(items.map(({ id, state }) => [id, state]));
+  if (!open && items.length && !review && hiddenQueue === queueKey) return null;
   return (
     <>
       <SafeAreaView
@@ -171,6 +175,14 @@ export function StopSyncStatus() {
             Changes sync automatically while FreightIQ is open. If you close the app, syncing
             resumes when you reopen it.
           </Text>
+          {items.length && !review ? (
+            <Pressable accessibilityRole="button" style={{ paddingVertical: 12 }} onPress={() => {
+              setHiddenQueue(queueKey);
+              setOpen(false);
+            }}>
+              <Text style={{ color: colors.accent, fontWeight: "600" }}>Hide banner</Text>
+            </Pressable>
+          ) : null}
           <ScrollView>
             {items.map((item) => (
               <View

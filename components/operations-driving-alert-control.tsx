@@ -144,12 +144,14 @@ export function OperationsDrivingAlertControl({
     })();
   };
   const settingsNeeded = !active && /permission|allow|enable|location services/i.test(status);
+  const actionLabel = active ? "Turn Off" : "Turn On";
+  const shortStatus = status.replace(/^Alerts on until /, "On until ");
 
   if (navigationRow) {
     return <>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={active ? "Stop Driving Alerts" : expired ? "Turn Driving Alerts Back On" : "Start Driving Alerts"}
+        accessibilityLabel={active ? "Turn Off Driving Alerts" : "Turn On Driving Alerts"}
         accessibilityHint={status}
         accessibilityState={{ disabled: busy, busy }}
         disabled={busy}
@@ -163,12 +165,12 @@ export function OperationsDrivingAlertControl({
         <View style={styles.copy}>
           <Text style={[styles.navigationLabel, { color: colors.textPrimary }]}>Driving Alerts</Text>
           {status !== "Active" && status !== "Off" ? (
-            <Text style={[styles.status, { color: colors.textSecondary }]}>{status}</Text>
+            <Text style={[styles.status, { color: colors.textSecondary }]}>{shortStatus}</Text>
           ) : null}
         </View>
         {busy ? <ActivityIndicator color={colors.accentStrong} /> : (
           <Text style={[styles.navigationCommand, { color: colors.accentStrong }]}>
-            {active ? "Stop Alerts" : expired ? "Turn Back On" : "Start Alerts"}
+            {actionLabel}
           </Text>
         )}
       </Pressable>
@@ -189,7 +191,9 @@ export function OperationsDrivingAlertControl({
           >
             Driving Alerts
           </Text>
-          <Text style={[styles.status, { color: colors.textSecondary }]}>{status}</Text>
+          <Text style={[styles.status, { color: colors.textSecondary }]}>
+            {origin === "settings" ? status : shortStatus}
+          </Text>
         </View>
         <AppButton
           size="compact"
@@ -197,7 +201,7 @@ export function OperationsDrivingAlertControl({
           loading={busy}
           onPress={toggleAlerts}
         >
-          {active ? "Stop Alerts" : expired ? "Turn Back On" : "Start Alerts"}
+          {origin === "settings" ? (active ? "Stop Alerts" : expired ? "Turn Back On" : "Start Alerts") : actionLabel}
         </AppButton>
       </View>
       {settingsNeeded ? (

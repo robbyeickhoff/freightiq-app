@@ -2,7 +2,7 @@ export const routeCorrectionReasons = {
   "road-flow": "Better road flow",
   "next-stop-setup": "Better setup for previous or next stop",
   "right-turn": "Right-turn advantage",
-  "trailer-access": "Trailer access",
+  "trailer-access": "Freight Access",
   "time-constraint": "Time constraint",
   pickup: "Pickup",
   "pickup-space": "Free up space for pickups",
@@ -80,6 +80,24 @@ export function scopeCorrectionOrder(before: string[], after: string[], selected
   let next = 0;
   const scoped = after.map(id => picked.has(id) ? id : untouched[next++]);
   return sameDeliveryOrder(before, scoped) ? undefined : scoped;
+}
+
+export function crossedStops(before: string[], after: string[], movedId: string, candidates = before) {
+  const from = before.indexOf(movedId);
+  const to = after.indexOf(movedId);
+  if (from < 0 || to < 0) return [];
+  return candidates.filter(id => {
+    const previous = before.indexOf(id);
+    const current = after.indexOf(id);
+    return id !== movedId && previous >= 0 && current >= 0 && (previous < from) !== (current < to);
+  });
+}
+
+export function scopeRelativeCorrection(before: string[], after: string[], movedId: string, crossedId: string) {
+  const scoped = before.filter(id => id !== movedId);
+  const anchor = scoped.indexOf(crossedId);
+  scoped.splice(anchor + Number(after.indexOf(movedId) > after.indexOf(crossedId)), 0, movedId);
+  return scoped;
 }
 
 export function correctionPairs(before: string[], after: string[]) {

@@ -91,6 +91,33 @@ test("network failure retains queued work and restart retries the same operation
   assert.equal(synced.length, 1);
   assert.equal((await h.q.loadStopChanges("owner")).length, 0);
 });
+test("a busy database pauses the queue and retries the same change before later edits", async () => {
+  const h = harness();
+  const first = await h.q.queueStopChange(input());
+  const second = await h.q.queueStopChange(input({ stopId: "other" }));
+  const attempted = [];
+  let now = 1000;
+  let busy = true;
+  const deps = {
+    currentUser: async () => "owner",
+    apply: async (item) => {
+      attempted.push(item.id);
+      if (busy) throw { code: "55P03" };
+    },
+    synced: () => {},
+    now: () => now,
+  };
+  await h.q.drainStopChanges("owner", deps);
+  busy = false;
+  now += 29_999;
+  await h.q.drainStopChanges("owner", deps);
+  assert.deepEqual(attempted, [first.id]);
+  assert.equal((await h.q.loadStopChanges("owner")).length, 2);
+  now += 1;
+  await h.q.drainStopChanges("owner", deps);
+  assert.deepEqual(attempted, [first.id, first.id, second.id]);
+  assert.equal((await h.q.loadStopChanges("owner")).length, 0);
+});
 test("conflict blocks only that stop and retains details for explicit review", async () => {
   const h = harness();
   await h.q.queueStopChange(input());

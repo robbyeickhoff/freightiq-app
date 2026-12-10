@@ -33,7 +33,9 @@ export async function submitPilotCorrection(record: CorrectionReviewRecord, sign
   const { error } = await supabase.from("route_learning_reports").upsert({
     report_key: `${record.routeKey}:${record.recordedAt}`,
     reason: record.reason, additional_reasons: record.additionalReasons ?? [], before_cells: before, after_cells: after,
-    ...(candidate ? { candidate_cells: [...candidate.entry, ...candidate.earlier, ...candidate.later] } : {}),
+    ...(candidate && ("flow" in candidate
+      ? { candidate_flow: candidate.flow }
+      : { candidate_cells: [...candidate.entry, ...candidate.earlier, ...candidate.later] })),
   }, { ignoreDuplicates: true }).abortSignal(signal);
   if (error) throw error;
   return true;

@@ -2,15 +2,17 @@ import { learningCell } from "./route-learning-scope";
 import type { TodayRouteStop } from "./todays-route";
 
 type Cell = [number, number];
-export type ConfirmedSequenceRule = {
+type RuleSettings = {
   id: string;
   text: string;
-  entry: Cell;
-  earlier: Cell;
-  later: Cell;
   maxExtraSeconds: number;
   enabled: boolean;
 };
+
+type RouteFlow = { approach: Cell; exit: Cell; original: Cell[]; preferred: Cell[] };
+export type ConfirmedSequenceRule = RuleSettings & (
+  { flow: RouteFlow } | { entry: Cell; earlier: Cell; later: Cell }
+);
 
 const sameCell = (a: Cell, b: Cell) => a[0] === b[0] && a[1] === b[1];
 const validCell = (value: unknown): value is Cell => Array.isArray(value) && value.length === 2 &&
@@ -18,15 +20,55 @@ const validCell = (value: unknown): value is Cell => Array.isArray(value) && val
 
 export function parseConfirmedSequenceRule(value: unknown): ConfirmedSequenceRule | undefined {
   if (!value || typeof value !== "object") return;
-  const rule = value as Partial<ConfirmedSequenceRule>;
+  const rule = value as Partial<RuleSettings & { flow: RouteFlow; entry: Cell; earlier: Cell; later: Cell }>;
   if (typeof rule.id !== "string" || !rule.id || rule.id.length > 150 ||
       typeof rule.text !== "string" || !rule.text.trim() || rule.text.length > 300 ||
       typeof rule.enabled !== "boolean" || typeof rule.maxExtraSeconds !== "number" ||
-      !Number.isInteger(rule.maxExtraSeconds) || rule.maxExtraSeconds < 0 || rule.maxExtraSeconds > 120 ||
-      !validCell(rule.entry) || !validCell(rule.earlier) || !validCell(rule.later) ||
+      !Number.isInteger(rule.maxExtraSeconds) || rule.maxExtraSeconds < 0 || rule.maxExtraSeconds > 120) return;
+  const settings = { id: rule.id, text: rule.text.trim(), enabled: rule.enabled, maxExtraSeconds: rule.maxExtraSeconds };
+  if (rule.flow !== undefined) {
+    const { flow } = rule;
+    if (!flow || !validCell(flow.approach) || !validCell(flow.exit) ||
+        !Array.isArray(flow.original) || !Array.isArray(flow.preferred) ||
+        flow.original.length < 2 || flow.original.length > 23 ||
+        flow.original.length !== flow.preferred.length ||
+        !flow.original.every(validCell) || !flow.preferred.every(validCell)) return;
+    const original = flow.original.map(cell => cell.join(","));
+    const preferred = flow.preferred.map(cell => cell.join(","));
+    if (new Set([flow.approach.join(","), ...original, flow.exit.join(",")]).size !== original.length + 2 ||
+        new Set(preferred).size !== preferred.length ||
+        !preferred.every(cell => original.includes(cell)) ||
+        preferred.every((cell, index) => cell === original[index])) return;
+    return { ...settings, flow };
+  }
+  if (!validCell(rule.entry) || !validCell(rule.earlier) || !validCell(rule.later) ||
       sameCell(rule.entry, rule.earlier) || sameCell(rule.entry, rule.later) || sameCell(rule.earlier, rule.later)) return;
-  return { id: rule.id, text: rule.text.trim(), enabled: rule.enabled, maxExtraSeconds: rule.maxExtraSeconds,
-    entry: rule.entry, earlier: rule.earlier, later: rule.later };
+  return { ...settings, entry: rule.entry, earlier: rule.earlier, later: rule.later };
+}
+
+export function draftRouteFlowRule(
+  proposal: unknown,
+  evidence: { cells: Cell[]; before: number[]; after: number[] },
+  id: string,
+) {
+  if (!proposal || typeof proposal !== "object" || !("explanation" in proposal)) return;
+  const { cells, before, after } = evidence;
+  const start = before.findIndex((stop, index) => stop !== after[index]);
+  if (start < 1) return;
+  let end = before.length - 1;
+  while (before[end] === after[end]) end--;
+  if (end === before.length - 1) return;
+  const original = before.slice(start, end + 1).map(stop => cells[stop]);
+  const preferred = after.slice(start, end + 1).map(stop => cells[stop]);
+  const approach = cells[after[start - 1]];
+  const exit = cells[after[end + 1]];
+  if (!approach || !exit || original.some(cell => !cell) || preferred.some(cell => !cell)) return;
+  // Deliveries in the same area are interchangeable for a transferable flow lesson.
+  const areaOrder = (stops: Cell[]) => stops.filter((cell, index) => index === 0 || !sameCell(cell, stops[index - 1]));
+  return parseConfirmedSequenceRule({
+    id, text: proposal.explanation, enabled: true, maxExtraSeconds: 120,
+    flow: { approach, exit, original: areaOrder(original), preferred: areaOrder(preferred) },
+  });
 }
 
 export function draftSequenceRule(
@@ -53,6 +95,25 @@ export function draftSequenceRule(
   });
 }
 
+function applyRouteFlow(order: TodayRouteStop[], cells: Map<string, Cell>, flow: RouteFlow) {
+  let approach = order.findIndex(stop => sameCell(cells.get(stop.id)!, flow.approach));
+  const exit = order.findIndex(stop => sameCell(cells.get(stop.id)!, flow.exit));
+  if (approach < 0 || exit <= approach + 1) return;
+  while (approach + 1 < exit && sameCell(cells.get(order[approach + 1].id)!, flow.approach)) approach++;
+  if (exit <= approach + 1) return;
+  const between = order.slice(approach + 1, exit);
+  const routeAreas = between.map(stop => cells.get(stop.id)!);
+  const grouped = routeAreas.filter((cell, index) => index === 0 || !sameCell(cell, routeAreas[index - 1]));
+  if (grouped.length !== flow.preferred.length ||
+      !flow.preferred.every(cell => grouped.some(area => sameCell(cell, area))) ||
+      grouped.every((cell, index) => sameCell(cell, flow.preferred[index]))) return;
+  return [
+    ...order.slice(0, approach + 1),
+    ...flow.preferred.flatMap(cell => between.filter(stop => sameCell(cells.get(stop.id)!, cell))),
+    ...order.slice(exit),
+  ];
+}
+
 export function applyConfirmedSequenceRule(
   order: TodayRouteStop[],
   rules: readonly ConfirmedSequenceRule[],
@@ -63,6 +124,12 @@ export function applyConfirmedSequenceRule(
   const cells = new Map(order.map(stop => [stop.id, learningCell(stop)]));
   for (const rule of rules) {
     if (!rule.enabled) continue;
+    if ("flow" in rule) {
+      const candidate = applyRouteFlow(order, cells, rule.flow);
+      if (!candidate || (fixedFirst && candidate[0].id !== fixedFirst) ||
+          (fixedLast && candidate.at(-1)?.id !== fixedLast) || !withinBudget(candidate, rule.maxExtraSeconds)) continue;
+      return { order: candidate, rule };
+    }
     const earlier = order.filter(stop => sameCell(cells.get(stop.id)!, rule.earlier));
     const later = order.findIndex(stop => sameCell(cells.get(stop.id)!, rule.later));
     const entry = order.findIndex(stop => sameCell(cells.get(stop.id)!, rule.entry));

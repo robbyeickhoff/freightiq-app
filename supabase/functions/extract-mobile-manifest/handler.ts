@@ -1,4 +1,5 @@
 import { geocodeManifestAddress } from "./geocoding.ts";
+import { askSequenceAI, parseCorrectionAIInput, parseSequenceAIInput } from "../_shared/sequence-ai.ts";
 
 // Pure request handler: inject identity, quota and provider calls for local verification.
 type ManifestLookupAddress = { street: string; city: string; state: string; postalCode: string };
@@ -7,7 +8,9 @@ export type ManifestDependencies = {
   findSavedStops: (address: ManifestLookupAddress, signal: AbortSignal) => Promise<unknown[]>;
   identify: (authorization: string) => Promise<string | null>;
   ownerIds: string[];
-  reserve: (userId: string, kind: "extract" | "geocode") => Promise<boolean>;
+  reserve: (userId: string, kind: "extract" | "geocode" | "sequence_ai") => Promise<boolean>;
+  sequenceAIModel?: string;
+  sequenceAIExtraSeconds?: number;
   openAIKey: string;
   model: string;
   mapboxToken: string;
@@ -140,6 +143,33 @@ export function createManifestHandler(deps: ManifestDependencies) {
     const abort = () => controller.abort();
     req.signal.addEventListener("abort", abort);
     try {
+      if (body.action === "review_sequence" || body.action === "draft_sequence_rule") {
+        const mode = body.action;
+        const model = deps.sequenceAIModel;
+        if (!model || !deps.openAIKey) return response({ proposal: null });
+        const input = mode === "review_sequence"
+          ? parseSequenceAIInput(body.input) : parseCorrectionAIInput(body.input);
+        if (!input) return fail("Invalid sequence analysis request.");
+        const draftOutcome = mode === "draft_sequence_rule"
+          ? (outcome: string) => console.info("sequence_rule_draft", outcome)
+          : undefined;
+        if (!(await deps.reserve(userId, "sequence_ai"))) {
+          draftOutcome?.("quota_unavailable");
+          return response({ proposal: null });
+        }
+        const deadline = setTimeout(() => controller.abort(), mode === "review_sequence" ? 4000 : 6500);
+        try {
+          const proposal = await askSequenceAI({ fetch: deps.fetch, key: deps.openAIKey, model },
+            mode, input, controller.signal, draftOutcome);
+          if (proposal) draftOutcome?.("draft_ready");
+          return response({ proposal, extraSeconds: deps.sequenceAIExtraSeconds ?? null });
+        } catch {
+          draftOutcome?.(controller.signal.aborted ? "timed_out_or_cancelled" : "provider_error");
+          return response({ proposal: null });
+        } finally {
+          clearTimeout(deadline);
+        }
+      }
       if (body.action === "extract") {
         const photo = body.photo;
         if (

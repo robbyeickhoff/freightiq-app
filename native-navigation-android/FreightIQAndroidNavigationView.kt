@@ -62,6 +62,7 @@ import com.mapbox.navigation.core.arrival.ArrivalController
 import com.mapbox.navigation.core.arrival.ArrivalObserver
 import com.mapbox.navigation.core.directions.session.RoutesObserver
 import com.mapbox.navigation.core.trip.session.LocationMatcherResult
+import com.mapbox.navigation.base.speed.model.SpeedUnit
 import com.mapbox.navigation.core.trip.session.LocationObserver
 import com.mapbox.navigation.ui.maps.location.NavigationLocationProvider
 import expo.modules.kotlin.AppContext
@@ -110,6 +111,45 @@ internal fun abbreviatedRoadText(value: String): String {
 internal fun navigationRoadTitle(name: String?, reference: String?): String =
   name.orEmpty().trim().ifBlank { reference.orEmpty().trim() }
 
+class AndroidVerifiedSpeedLimit : Record {
+  @Field var mph: Int = 0
+  @Field var points: List<AndroidRoutePoint> = emptyList()
+}
+
+private fun verifiedSpeedLimit(location: Location, segments: List<AndroidVerifiedSpeedLimit>): Int? {
+  val bearing = location.bearing ?: return null
+  if ((location.horizontalAccuracy ?: Double.NaN) !in 0.0..15.0 || bearing !in 0.0..<360.0 ||
+    System.currentTimeMillis() - location.timestamp !in 0L..5000L) return null
+  val longitudeScale = 111_320 * kotlin.math.cos(Math.toRadians(location.latitude))
+  val course = Math.toRadians(bearing)
+  val east = kotlin.math.sin(course)
+  val north = kotlin.math.cos(course)
+  var match: Int? = null
+  for (segment in segments) {
+    if (segment.mph !in 5..85) continue
+    for (index in 1 until segment.points.size) {
+      val start = segment.points[index - 1]
+      val end = segment.points[index]
+      val x = (start.longitude - location.longitude) * longitudeScale
+      val y = (start.latitude - location.latitude) * 111_320
+      val dx = (end.longitude - start.longitude) * longitudeScale
+      val dy = (end.latitude - start.latitude) * 111_320
+      val length = kotlin.math.hypot(dx, dy)
+      if (length <= 0 || (dx * east + dy * north) / length < 0.7071) continue
+      val projection = -(x * dx + y * dy) / (length * length)
+      // Do not extend the posted zone before its first point or after its last point.
+      if ((index == 1 && projection < 0) || (index == segment.points.lastIndex && projection > 1)) continue
+      val fraction = projection.coerceIn(0.0, 1.0)
+      if (kotlin.math.hypot(x + fraction * dx, y + fraction * dy) <= 15) {
+        if (match != null && match != segment.mph) return null
+        match = segment.mph
+        break
+      }
+    }
+  }
+  return match
+}
+
 class AndroidGuidanceRequest : Record {
   @Field var id: String = ""
   @Field var stopId: String = ""
@@ -119,6 +159,7 @@ class AndroidGuidanceRequest : Record {
   @Field var stops: List<AndroidGuidanceStop> = emptyList()
   @Field var exclusionPoints: List<AndroidRoutePoint> = emptyList()
   @Field var restrictedRoad: List<AndroidRoutePoint> = emptyList()
+  @Field var speedLimits: List<AndroidVerifiedSpeedLimit> = emptyList()
 }
 
 class AndroidGuidanceStop : Record {
@@ -146,6 +187,91 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     setPadding(dp(14), dp(7), dp(14), dp(7))
     background = roundedSurface(16)
     visibility = GONE
+  }
+
+  private val speedLimitValue = TextView(context).apply {
+    gravity = Gravity.CENTER
+    textSize = 23f
+    setTextColor(Color.BLACK)
+    setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+  }
+  private val speedLimitBadge = LinearLayout(context).apply {
+    orientation = LinearLayout.VERTICAL
+    gravity = Gravity.CENTER
+    minimumWidth = dp(44)
+    setPadding(dp(4), dp(3), dp(4), dp(3))
+    background = GradientDrawable().apply {
+      setColor(Color.WHITE)
+      cornerRadius = dp(5).toFloat()
+      setStroke(dp(1), Color.BLACK)
+    }
+    addView(TextView(context).apply {
+      text = "SPEED LIMIT"
+      textSize = 8f
+      gravity = Gravity.CENTER
+      setTextColor(Color.BLACK)
+      setTypeface(typeface, Typeface.BOLD)
+      importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    })
+    speedLimitValue.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    addView(speedLimitValue)
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    visibility = GONE
+  }
+
+  private val currentSpeedValue = TextView(context).apply {
+    gravity = Gravity.CENTER
+    textSize = 23f
+    setTextColor(Color.rgb(255, 209, 125))
+    setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+  }
+  private val currentSpeedUnit = TextView(context).apply {
+    gravity = Gravity.CENTER
+    textSize = 10f
+    setTextColor(Color.WHITE)
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+  }
+  private val currentSpeedBadge = LinearLayout(context).apply {
+    orientation = LinearLayout.VERTICAL
+    gravity = Gravity.CENTER
+    background = stepCardSurface().apply { cornerRadius = dp(8).toFloat() }
+    setPadding(dp(8), dp(4), dp(8), dp(4))
+    addView(currentSpeedValue)
+    addView(currentSpeedUnit)
+    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+    visibility = GONE
+  }
+  private val speedDisplay = LinearLayout(context).apply {
+    orientation = LinearLayout.HORIZONTAL
+    addView(speedLimitBadge, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+    addView(currentSpeedBadge, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+  }
+  private val hideCurrentSpeed = Runnable { currentSpeedBadge.visibility = GONE }
+
+  private fun updateCurrentSpeed(location: Location?, unit: SpeedUnit, hasLimit: Boolean) {
+    removeCallbacks(hideCurrentSpeed)
+    val metersPerSecond = location?.speed
+    val age = location?.let { System.currentTimeMillis() - it.timestamp }
+    if (metersPerSecond == null || metersPerSecond !in 0.0..100.0 || age == null || age !in 0L..<5000L) {
+      currentSpeedBadge.visibility = GONE
+      return
+    }
+    val usesKilometers = unit != SpeedUnit.MILES_PER_HOUR
+    val multiplier = if (usesKilometers) 3.6 else 2.236936
+    val speed = kotlin.math.round(metersPerSecond * multiplier).toInt()
+    currentSpeedValue.text = speed.toString()
+    currentSpeedUnit.text = if (usesKilometers) "km/h" else "mph"
+    val label = if (usesKilometers) "kilometers per hour" else "miles per hour"
+    currentSpeedBadge.contentDescription = "Current speed, $speed $label"
+    val params = currentSpeedBadge.layoutParams as LinearLayout.LayoutParams
+    val margin = if (hasLimit) dp(4) else 0
+    if (params.marginStart != margin) {
+      params.marginStart = margin
+      currentSpeedBadge.layoutParams = params
+    }
+    currentSpeedBadge.visibility = VISIBLE
+    postDelayed(hideCurrentSpeed, 5000L - age)
   }
 
   private val maneuverArrow = TextView(context).apply {
@@ -620,9 +746,12 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     }
   }
 
+  private var latestSpeedLimitFix: Location? = null
+
   private val locationProvider = NavigationLocationProvider()
   private val locationObserver = object : LocationObserver {
     override fun onNewRawLocation(rawLocation: Location) {
+      latestSpeedLimitFix = rawLocation
       if ((rawLocation.horizontalAccuracy ?: Double.NaN) in 0.0..100.0) {
         rawReroutePosition = Point.fromLngLat(rawLocation.longitude, rawLocation.latitude)
         rawRerouteTimestamp = rawLocation.timestamp
@@ -655,6 +784,29 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     }
 
     override fun onNewLocationMatcherResult(locationMatcherResult: LocationMatcherResult) {
+      val request = activeRequest
+      if (request != null && !request.preview) {
+        val verified = latestSpeedLimitFix?.let { verifiedSpeedLimit(it, request.speedLimits) }
+        val provider = locationMatcherResult.speedLimitInfo
+        val speed = verified ?: provider.speed?.takeIf { it > 0 }
+        val unit = when {
+          verified != null -> SpeedUnit.MILES_PER_HOUR
+          speed != null -> provider.unit
+          java.util.Locale.getDefault().country == "US" -> SpeedUnit.MILES_PER_HOUR
+          else -> SpeedUnit.KILOMETERS_PER_HOUR
+        }
+        speedLimitBadge.visibility = if (speed == null) GONE else VISIBLE
+        updateCurrentSpeed(latestSpeedLimitFix, unit, speed != null)
+        if (speed != null) {
+          val (displayed, label) = when (unit) {
+            SpeedUnit.MILES_PER_HOUR -> speed to "miles per hour"
+            SpeedUnit.KILOMETERS_PER_HOUR -> speed to "kilometers per hour"
+            SpeedUnit.METERS_PER_SECOND -> kotlin.math.round(speed * 3.6).toInt() to "kilometers per hour"
+          }
+          speedLimitValue.text = displayed.toString()
+          speedLimitBadge.contentDescription = "Speed limit, $displayed $label"
+        }
+      }
       val roadName = locationMatcherResult.road?.components
         ?.firstNotNullOfOrNull { it.text?.trim()?.takeIf(String::isNotEmpty) }
       val roadLabel = roadName?.let(::abbreviatedRoadText)
@@ -722,6 +874,12 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     container.addView(guidance, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
       setMargins(dp(12), dp(8), dp(12), 0)
     })
+    container.addView(speedDisplay, FrameLayout.LayoutParams(
+      LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START
+    ).apply { marginStart = dp(12) })
+    guidance.addOnLayoutChangeListener { _, _, _, _, bottom, _, _, _, _ ->
+      speedDisplay.translationY = bottom.toFloat() + dp(8)
+    }
     tools.apply {
       orientation = LinearLayout.VERTICAL
       updateOrientationButton()
@@ -879,6 +1037,10 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     pendingRoutes = emptyList()
     if (activeRequest == null) return
     activeRequest = null
+    latestSpeedLimitFix = null
+    removeCallbacks(hideCurrentSpeed)
+    currentSpeedBadge.visibility = GONE
+    speedLimitBadge.visibility = GONE
     recoveryGeneration++
     rawReroutePosition = null
     rawRerouteTimestamp = 0L

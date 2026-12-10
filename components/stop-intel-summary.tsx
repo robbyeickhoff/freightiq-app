@@ -122,7 +122,13 @@ export function StopIntelSummary({
 
       <AppButton
         disabled={editingDisabled}
-        fullWidth
+        fullWidth={completedCount !== 4}
+        size={completedCount === 4 ? "compact" : "standard"}
+        style={completedCount === 4 ? {
+          alignSelf: "center",
+          maxWidth: "100%",
+          borderColor: editingDisabled ? colors.border : colors.accentStrong,
+        } : undefined}
         maxFontSizeMultiplier={usesAccessibilityLayout ? 1.8 : undefined}
         onPress={onOpenQuickIntel}
         variant={completedCount === 4 ? "secondary" : "primary"}

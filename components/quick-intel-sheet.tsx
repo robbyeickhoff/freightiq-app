@@ -1,7 +1,9 @@
+import type { ReactNode } from "react";
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import { Modal, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppChoiceChip } from "@/components/ui/app-choice-chip";
@@ -17,14 +19,21 @@ type QuickIntelSheetProps = {
   backInRequired: boolean | null;
   deliveryType: string;
   deliveryZoneSet: boolean;
+  fromPreview: boolean;
   initialOrder: QuickIntelSectionKey[];
+  inline?: boolean;
   onBackInChange: (value: boolean) => void;
   onCancel: () => void;
   onDeliveryTypeChange: (value: "Dock" | "Forklift" | "Liftgate") => void;
-  onManageDeliveryZone: () => void;
+  deliveryZoneCard: ReactNode;
+  deliveryZoneView: ReactNode;
+  deliveryZone3D: boolean;
+  onCloseDeliveryZone: () => void;
+  onDismiss: () => void;
   onSave: () => void;
   onTruckFitChange: (value: "53'" | "48'" | "40'" | "28'") => void;
   saving: boolean;
+  readOnly: boolean;
   stopName: string;
   truckFit: string;
   visible: boolean;
@@ -48,14 +57,21 @@ export function QuickIntelSheet({
   backInRequired,
   deliveryType,
   deliveryZoneSet,
+  fromPreview,
   initialOrder,
+  inline = false,
   onBackInChange,
   onCancel,
   onDeliveryTypeChange,
-  onManageDeliveryZone,
+  deliveryZoneCard,
+  deliveryZoneView,
+  deliveryZone3D,
+  onCloseDeliveryZone,
+  onDismiss,
   onSave,
   onTruckFitChange,
   saving,
+  readOnly,
   stopName,
   truckFit,
   visible,
@@ -83,6 +99,7 @@ export function QuickIntelSheet({
           <AppChoiceChip
             key={option}
             accessibilityRole="radio"
+            disabled={readOnly || saving}
             label={option}
             onPress={() => onChange(option)}
             selected={selectedValue === option}
@@ -145,122 +162,112 @@ export function QuickIntelSheet({
           </>
         ) : null}
 
-        {sectionKey === "deliveryZone" ? (
-          <View
-            style={[styles.deliveryZoneRow, usesAccessibilityLayout && styles.accessibilityStack]}
-          >
-            <View style={styles.deliveryZoneCopy}>
-              <Text style={[styles.deliveryZoneValue, { color: colors.textPrimary }]}>
-                {deliveryZoneSet ? "Saved" : "Not set"}
-              </Text>
-              <Text style={[styles.helperText, { color: colors.textSecondary }]}>
-                Mark the truck-accessible delivery point.
-              </Text>
-            </View>
-            <AppButton
-              onPress={onManageDeliveryZone}
-              size="compact"
-              variant={deliveryZoneSet ? "secondary" : "primary"}
-            >
-              {deliveryZoneSet ? "Manage DZ" : "Set DZ"}
-            </AppButton>
-          </View>
-        ) : null}
       </AppCard>
     );
   }
 
+  const content = (
+    <SafeAreaView edges={inline ? [] : undefined} style={[styles.screen, { backgroundColor: colors.background }]}>
+      {deliveryZoneView ? <>
+        {!deliveryZone3D ? <DestinationBackButton label="Back to Core Intel" onPress={onCloseDeliveryZone} style={styles.backButton} /> : null}
+        {deliveryZoneView}
+      </> : null}
+      <View style={deliveryZoneView ? styles.hidden : styles.screen}>
+        <DestinationBackButton
+          label={fromPreview ? "Back to Map" : "Back to Intel"}
+          onPress={onCancel}
+          style={styles.backButton}
+        />
+        <View
+          style={[
+            styles.header,
+            usesAccessibilityLayout && styles.accessibilityHeader,
+            { borderBottomColor: colors.border },
+          ]}
+        >
+          <View style={styles.headerCopy}>
+            <Text style={[styles.title, { color: colors.textPrimary }]}>Core Intel</Text>
+            {!usesAccessibilityLayout ? (
+              <>
+                <Text numberOfLines={1} style={[styles.stopName, { color: colors.textPrimary }]}>
+                  {displayStopName(stopName)}
+                </Text>
+                {address ? (
+                  <Text numberOfLines={2} style={[styles.address, { color: colors.textSecondary }]}>
+                    {abbreviateAddress(address)}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+          </View>
+        </View>
+
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          {usesAccessibilityLayout ? (
+            <View style={styles.accessibilityStopContext}>
+              <Text style={[styles.stopName, { color: colors.textPrimary }]}>{displayStopName(stopName)}</Text>
+              {address ? (
+                <Text style={[styles.address, { color: colors.textSecondary }]}>{abbreviateAddress(address)}</Text>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={[styles.progressRow, usesAccessibilityLayout && styles.accessibilityStack]}>
+            <View style={styles.progressCopy}>
+              <AppIcon
+                color={completedCount === 4 ? colors.success : colors.accentStrong}
+                name={completedCount === 4 ? "check" : "incomplete"}
+                size={20}
+              />
+              <Text style={[styles.progressText, { color: colors.textPrimary }]}>
+                {completedCount} of 4 core intel
+              </Text>
+            </View>
+            <Text style={[styles.progressHint, { color: colors.textSecondary }]}>
+              Partial saves are okay
+            </Text>
+          </View>
+
+          {initialOrder.map((section) => section === "deliveryZone" ? (
+            <View key={section}>{deliveryZoneCard}</View>
+          ) : renderSection(section))}
+        </ScrollView>
+
+        <View
+          style={[
+            styles.footer,
+            usesAccessibilityLayout && styles.accessibilityFooter,
+            { backgroundColor: colors.surface, borderTopColor: colors.border },
+          ]}
+        >
+          <AppButton disabled={saving} fullWidth={usesAccessibilityLayout} onPress={onCancel} size="compact" variant="secondary">
+            Cancel
+          </AppButton>
+          <AppButton
+            fullWidth={usesAccessibilityLayout}
+            disabled={readOnly}
+            loading={saving}
+            onPress={onSave}
+            size="compact"
+          >
+            Save Intel
+          </AppButton>
+        </View>
+      </View>
+    </SafeAreaView>
+  );
+
+  if (inline) return visible ? content : null;
+
   return (
     <Modal
       animationType={reduceMotionEnabled ? "none" : "slide"}
-      onRequestClose={onCancel}
+      onDismiss={onDismiss}
+      onRequestClose={deliveryZoneView ? onCloseDeliveryZone : onCancel}
       presentationStyle="fullScreen"
       visible={visible}
     >
-      <SafeAreaProvider>
-        <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-          <View
-            style={[
-              styles.header,
-              usesAccessibilityLayout && styles.accessibilityHeader,
-              { borderBottomColor: colors.border },
-            ]}
-          >
-            <View style={styles.headerCopy}>
-              <Text style={[styles.title, { color: colors.textPrimary }]}>Quick Intel</Text>
-              {!usesAccessibilityLayout ? (
-                <>
-                  <Text numberOfLines={1} style={[styles.stopName, { color: colors.textPrimary }]}>
-                    {displayStopName(stopName)}
-                  </Text>
-                  {address ? (
-                    <Text numberOfLines={2} style={[styles.address, { color: colors.textSecondary }]}>
-                      {abbreviateAddress(address)}
-                    </Text>
-                  ) : null}
-                </>
-              ) : null}
-            </View>
-            <AppButton
-              accessibilityLabel="Close Quick Intel"
-              onPress={onCancel}
-              size="icon"
-              variant="secondary"
-            >
-              <AppIcon color={colors.textSecondary} name="close" />
-            </AppButton>
-          </View>
-
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-            {usesAccessibilityLayout ? (
-              <View style={styles.accessibilityStopContext}>
-                <Text style={[styles.stopName, { color: colors.textPrimary }]}>{displayStopName(stopName)}</Text>
-                {address ? (
-                  <Text style={[styles.address, { color: colors.textSecondary }]}>{abbreviateAddress(address)}</Text>
-                ) : null}
-              </View>
-            ) : null}
-
-            <View style={[styles.progressRow, usesAccessibilityLayout && styles.accessibilityStack]}>
-              <View style={styles.progressCopy}>
-                <AppIcon
-                  color={completedCount === 4 ? colors.success : colors.accentStrong}
-                  name={completedCount === 4 ? "check" : "incomplete"}
-                  size={20}
-                />
-                <Text style={[styles.progressText, { color: colors.textPrimary }]}>
-                  {completedCount} of 4 core intel
-                </Text>
-              </View>
-              <Text style={[styles.progressHint, { color: colors.textSecondary }]}>
-                Partial saves are okay
-              </Text>
-            </View>
-
-            {initialOrder.map(renderSection)}
-          </ScrollView>
-
-          <View
-            style={[
-              styles.footer,
-              usesAccessibilityLayout && styles.accessibilityFooter,
-              { backgroundColor: colors.surface, borderTopColor: colors.border },
-            ]}
-          >
-            <AppButton disabled={saving} onPress={onCancel} variant="secondary">
-              Cancel
-            </AppButton>
-            <AppButton
-              fullWidth={usesAccessibilityLayout}
-              loading={saving}
-              onPress={onSave}
-              style={[styles.saveButton, usesAccessibilityLayout && styles.accessibilitySaveButton]}
-            >
-              Save Intel
-            </AppButton>
-          </View>
-        </SafeAreaView>
-      </SafeAreaProvider>
+      <SafeAreaProvider>{content}</SafeAreaProvider>
     </Modal>
   );
 }
@@ -268,6 +275,10 @@ export function QuickIntelSheet({
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
+  },
+  hidden: { display: "none" },
+  backButton: {
+    marginHorizontal: Spacing.md,
   },
   header: {
     minHeight: 112,
@@ -368,28 +379,13 @@ const styles = StyleSheet.create({
   helperText: {
     ...Typography.supporting,
   },
-  deliveryZoneRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: Spacing.md,
-  },
-  deliveryZoneCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  deliveryZoneValue: {
-    ...Typography.body,
-    fontWeight: "700",
-  },
   footer: {
     flexDirection: "row",
+    justifyContent: "center",
     borderTopWidth: 1,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.sm,
     gap: Spacing.sm,
-  },
-  saveButton: {
-    flex: 1,
   },
   accessibilityStack: {
     alignItems: "stretch",
@@ -397,9 +393,5 @@ const styles = StyleSheet.create({
   },
   accessibilityFooter: {
     flexDirection: "column",
-  },
-  accessibilitySaveButton: {
-    flex: 0,
-    width: "100%",
   },
 });

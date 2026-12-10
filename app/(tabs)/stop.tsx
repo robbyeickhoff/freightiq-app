@@ -1,3 +1,5 @@
+import { StatusBar } from "expo-status-bar";
+import { MapIcon } from "../../components/MapIcon";
 import { rememberRecentStop } from "@/utils/recent-stops";
 import { loadStopChanges } from "@/utils/stop-sync-queue";
 import { PendingStopStatus } from "@/components/stop-sync-status";
@@ -12,6 +14,7 @@ import { type PropsWithChildren, useEffect, useMemo, useRef, useState } from "re
 import type { StyleProp, ViewStyle } from "react-native";
 import {
   ActivityIndicator,
+  BackHandler,
   Alert,
   AppState,
   Keyboard,
@@ -29,7 +32,6 @@ import {
 } from "react-native";
 import MapView, { Marker, Region } from "react-native-maps";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { MapIcon } from "../../components/MapIcon";
 import { StopIntelSummary } from "../../components/stop-intel-summary";
 import { StopRoadRestrictionEditor } from "../../components/stop-road-restriction-editor";
 import { MoveStopEditor } from "../../components/move-stop-editor";
@@ -50,6 +52,7 @@ import {
   readFreightIqStopReports,
   readOwnedFreightIqReport,
   readOwnedFreightIqStopEditor,
+  type FreightIqOwnedReport,
 } from "../../utils/freightiq-stop-reads";
 import {
   deleteOwnedFreightIqReport,
@@ -348,13 +351,27 @@ function fitDeliveryZonePreviewMap(
   );
 }
 
-export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMap, embeddedMapOpen = false }: {
+type StopScreenProps = {
   embeddedStop?: { id: string; name: string; address: string; lat: number; lng: number };
   onEmbeddedClose?: () => void;
-  onEmbeddedMap?: (stopLatitude: number, stopLongitude: number, zoneLatitude: number, zoneLongitude: number, offline: boolean) => void;
-  embeddedMapOpen?: boolean;
-} = {}) {
+  standaloneZone3D?: boolean;
+};
+
+export default function StopScreen(props: StopScreenProps = {}) {
+  const routeParams = useLocalSearchParams();
+  // A reused tab can still have the previous stop's loaded report and zone.
+  // Start each direct Core Intel request with its own editor and loading state.
+  const directCoreRequest = !props.embeddedStop && routeParams.quickIntel === "1";
+  const key = directCoreRequest ? JSON.stringify([routeParams.id, routeParams.openedAt]) : "stop-intel";
+  return <StopScreenContent key={key} {...props} routeParams={routeParams} />;
+}
+
+function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = false, routeParams }: StopScreenProps & {
+  routeParams: ReturnType<typeof useLocalSearchParams>;
+}) {
   const scrollViewRef = useRef<ScrollView | null>(null);
+  const stopScrollY = useRef(0);
+  const restoreContactScrollY = useRef<number | null>(null);
   const additionalIntelScrollRef = useRef<ScrollView | null>(null);
   const contactPhoneInputRefs = useRef(new Map<string, TextInput>());
   const pendingContactPhoneFocusRef = useRef<string | null>(null);
@@ -362,6 +379,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   const router = useRouter();
   const isFocused = useIsFocused();
   const { colors, colorScheme } = useAppTheme();
+  const pickerSecondaryColors = { backgroundColor: colors.background, borderColor: colors.border };
   const destructiveTextColor = colorScheme === "dark" ? "#f87171" : colors.danger;
   const contactActionTheme = { backgroundColor: colors.surface, borderColor: colors.border };
   const intelStyles = {
@@ -422,7 +440,6 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   const reduceMotionEnabled = useReducedMotion();
   const usesAccessibilityLayout = fontScale >= 1.5;
   const navigation = useNavigation();
-  const routeParams = useLocalSearchParams();
   const params = embeddedStop ? {
     id: embeddedStop.id, name: embeddedStop.name, address: embeddedStop.address,
     lat: String(embeddedStop.lat), lng: String(embeddedStop.lng),
@@ -440,7 +457,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   const returnToPreviewRequested = String(params.returnToPreview ?? "") === "1";
   const [sessionUserId, setSessionUserId] = useState<string | null>(null);
 
-  const ownReportBaseline = useRef<{report: unknown} | null>(null);
+  const ownReportBaseline = useRef<{ report: FreightIqOwnedReport | null } | null>(null);
   const [myReportId, setMyReportId] = useState<string | null>(null);
   const [savedReportSnapshot, setSavedReportSnapshot] = useState<string | null>(null);
   const [stopOwnerId, setStopOwnerId] = useState<string | null>(null);
@@ -455,7 +472,9 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   const [reportsLoadError, setReportsLoadError] = useState(false);
   const [reportReadMessage, setReportReadMessage] = useState<string | null>(null);
   const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(null);
-  const [offlineZoneOpen, setOfflineZoneOpen] = useState(false);
+  const [coreZoneOpen, setCoreZoneOpen] = useState(false);
+  const [coreZone3D, setCoreZone3D] = useState(false);
+  const coreZoneRoute = useRef<"dismissing" | "opening" | "away" | null>(null);
   const useOfflineZoneMap = Platform.OS === "android" && Boolean(offlineSavedAt);
   const reportLoadRequestRef = useRef(0);
   const entranceLoadRequestRef = useRef(0);
@@ -484,6 +503,8 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   const [backInRequired, setBackInRequired] = useState<boolean | null>(null);
   const [truckFit, setTruckFit] = useState("");
   const [contactPeople, setContactPeople] = useState<ContactPerson[]>([]);
+  const [contactEditorOpen, setContactEditorOpen] = useState(false);
+  const originalContact = useRef<{ people: ContactPerson[]; notes: string; scrollY: number } | null>(null);
   const [expandedContactIndex, setExpandedContactIndex] = useState<number | null>(null);
   const [checkInNotes, setCheckInNotes] = useState("");
   const [notes, setNotes] = useState("");
@@ -534,6 +555,12 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
   const [entrancePickerOpen, setEntrancePickerOpen] = useState(false);
   const [quickIntelOpen, setQuickIntelOpen] = useState(false);
+  const [quickIntelFromPreview, setQuickIntelFromPreview] = useState(false);
+  const quickIntelOriginal = useRef<{
+    truckFit: typeof truckFit;
+    deliveryType: typeof deliveryType;
+    backInRequired: typeof backInRequired;
+  } | null>(null);
   const [quickIntelOrder, setQuickIntelOrder] = useState<QuickIntelSectionKey[]>([
     "truckFit",
     "deliveryZone",
@@ -568,6 +595,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   const [savingAddress, setSavingAddress] = useState(false);
   const [reportsExpanded, setReportsExpanded] = useState(viewReports);
   const [reportsSectionY, setReportsSectionY] = useState(0);
+  const handledReportsScroll = useRef("");
   const reportIsSaved = Boolean(myReportId && savedReportSnapshot === currentReportSnapshot);
   const inheritedCoreIntel = inheritedCoreIntelRef.current;
   const hasOwnedCoreIntel =
@@ -654,35 +682,24 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
   }, [lat, lng, stopId]);
 
   useEffect(() => {
-    if (viewReports) {
-      setReportsExpanded(true);
-    }
-  }, [viewReports]);
-
-  useEffect(() => {
+    if (viewReports) setReportsExpanded(true);
     if (!openedAt) return;
 
     setShowManageStop(false);
+    if (viewReports) return;
 
-    if (viewReports) {
-      setReportsExpanded(true);
+    setReportsExpanded(false);
+    scrollViewRef.current?.scrollTo({ y: 0, animated: false });
+  }, [openedAt, viewReports]);
 
-      setTimeout(() => {
-        scrollViewRef.current?.scrollTo({
-          y: reportsSectionY,
-          animated: false,
-        });
-      }, 0);
-    } else {
-      setReportsExpanded(false);
+  useEffect(() => {
+    // Content above Driver Reports moves when Contact / Check-In expands.
+    // Only scroll to reports once per explicit request.
+    if (!openedAt || !viewReports || reportsSectionY <= 0 ||
+        handledReportsScroll.current === openedAt) return;
 
-      setTimeout(() => {
-        scrollViewRef.current?.scrollTo({
-          y: 0,
-          animated: false,
-        });
-      }, 0);
-    }
+    handledReportsScroll.current = openedAt;
+    scrollViewRef.current?.scrollTo({ y: reportsSectionY, animated: false });
   }, [openedAt, viewReports, reportsSectionY]);
 
   useEffect(() => {
@@ -699,7 +716,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
     if (
       !openedAt ||
       !quickIntelRequested ||
-      !ownReportLoaded ||
+      (!ownReportLoaded && !offlineSavedAt) ||
       !entranceLoaded ||
       handledQuickIntelRequestRef.current === openedAt
     ) {
@@ -707,6 +724,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
     }
 
     handledQuickIntelRequestRef.current = openedAt;
+    setQuickIntelFromPreview(true);
 
     setQuickIntelOrder(
       getQuickIntelOrder(
@@ -726,6 +744,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
     openedAt,
     quickIntelRequested,
     ownReportLoaded,
+    offlineSavedAt,
     truckFit,
   ]);
 
@@ -823,7 +842,13 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
     setCheckInNotes("");
     setNotes("");
     setAdditionalIntelOpen(false);
+    setContactEditorOpen(false);
+    originalContact.current = null;
+    restoreContactScrollY.current = null;
     setQuickIntelOpen(false);
+    setCoreZoneOpen(false);
+    setCoreZone3D(false);
+    coreZoneRoute.current = null;
     setEntranceLoaded(false);
     setEntranceLat(null);
     setEntranceLng(null);
@@ -1625,7 +1650,12 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
   function keepContactFieldVisible(nodeHandle: number) {
     const offset = Platform.OS === "android" ? (usesAccessibilityLayout ? 460 : 280) : 120;
-    keepAdditionalIntelInputVisible(nodeHandle, offset);
+    const draft = originalContact.current;
+    setTimeout(() => {
+      if (draft && originalContact.current === draft) {
+        scrollViewRef.current?.scrollResponderScrollNativeHandleToKeyboard(nodeHandle, offset, true);
+      }
+    }, 250);
   }
 
   const deliveryZonePreviewRegion = useMemo(() => {
@@ -1682,7 +1712,8 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
     ]);
   }
 
-  async function saveMyReport(options: { sensitiveReviewAccepted?: boolean } = {}) {
+  async function saveMyReport(options: { sensitiveReviewAccepted?: boolean; stayOnIntel?: boolean; contactOnly?: boolean } = {}) {
+    if (contactEditorOpen && !options.contactOnly) return;
     const userId = await requireSignedIn();
 
     if (!userId) return;
@@ -1690,10 +1721,10 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
     if (!options.sensitiveReviewAccepted) {
       const sensitiveMatches = findSensitiveSharedIntel({
-        deliverFromDetails,
-        approachHint,
+        deliverFromDetails: options.contactOnly ? "" : deliverFromDetails,
+        approachHint: options.contactOnly ? "" : approachHint,
         checkInNotes,
-        notes,
+        notes: options.contactOnly ? "" : notes,
       });
       if (sensitiveMatches.length > 0) {
         Alert.alert(
@@ -1710,7 +1741,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
             },
             {
               text: "Share Anyway",
-              onPress: () => void saveMyReport({ sensitiveReviewAccepted: true }),
+              onPress: () => void saveMyReport({ ...options, sensitiveReviewAccepted: true }),
             },
           ],
         );
@@ -1765,13 +1796,14 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       const ownedTruckFit = inheritedCoreIntel.truckFit === truckFit ? null : truckFit || null;
       const ownedBackInRequired =
         inheritedCoreIntel.backInRequired === backInRequired ? null : backInRequired;
+      const existing = ownReportBaseline.current?.report;
       const reportFields = {
-        deliver_from_type: deliverFromType || null,
-        deliver_from_details: deliverFromDetails || null,
-        delivery_type: ownedDeliveryType,
-        approach_hint: approachHint || null,
-        back_in_required: ownedBackInRequired,
-        truck_fit: ownedTruckFit,
+        deliver_from_type: options.contactOnly ? existing?.deliver_from_type ?? null : deliverFromType || null,
+        deliver_from_details: options.contactOnly ? existing?.deliver_from_details ?? null : deliverFromDetails || null,
+        delivery_type: options.contactOnly ? existing?.delivery_type ?? null : ownedDeliveryType,
+        approach_hint: options.contactOnly ? existing?.approach_hint ?? null : approachHint || null,
+        back_in_required: options.contactOnly ? existing?.back_in_required ?? null : ownedBackInRequired,
+        truck_fit: options.contactOnly ? existing?.truck_fit ?? null : ownedTruckFit,
         contact: legacyContact,
         contact_people: structuredContact.people.length ? structuredContact.people : null,
         contact_name: structuredContact.people[0]?.name || null,
@@ -1782,7 +1814,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
             }))
           : null,
         check_in_notes: structuredContact.checkInNotes || null,
-        notes: notes || null,
+        notes: options.contactOnly ? existing?.notes ?? null : notes || null,
         updated_at: new Date().toISOString(),
       };
       try {
@@ -1796,17 +1828,19 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       const localRaw = await AsyncStorage.getItem(stopKey(stopId));
       const localParsed: StopIntel = localRaw ? JSON.parse(localRaw) : {};
 
-      localParsed.deliverFromType = deliverFromType || undefined;
-      localParsed.deliverFromDetails = deliverFromDetails || undefined;
-      localParsed.approachHint = approachHint || undefined;
-      localParsed.backInRequired = backInRequired;
-      localParsed.truckFit = truckFit || undefined;
+      if (!options.contactOnly) {
+        localParsed.deliverFromType = deliverFromType || undefined;
+        localParsed.deliverFromDetails = deliverFromDetails || undefined;
+        localParsed.approachHint = approachHint || undefined;
+        localParsed.backInRequired = backInRequired;
+        localParsed.truckFit = truckFit || undefined;
+        localParsed.notes = notes || undefined;
+      }
       localParsed.contact = legacyContact || undefined;
       localParsed.contactPeople = structuredContact.people.length
         ? structuredContact.people
         : undefined;
       localParsed.checkInNotes = structuredContact.checkInNotes || undefined;
-      localParsed.notes = notes || undefined;
       localParsed.updatedAt = reportFields.updated_at;
       localParsed.votesUp = localParsed.votesUp ?? 0;
       localParsed.votesDown = localParsed.votesDown ?? 0;
@@ -1814,19 +1848,28 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
       await AsyncStorage.setItem(stopKey(stopId), JSON.stringify(localParsed));
 
       setSavedReportSnapshot(currentReportSnapshot);
+      if (options.contactOnly) {
+        restoreContactScrollY.current = originalContact.current?.scrollY ?? null;
+        originalContact.current = null;
+        setContactPeople(structuredContact.people);
+        setCheckInNotes(structuredContact.checkInNotes);
+        setContactEditorOpen(false);
+      }
       setAdditionalIntelOpen(false);
       setQuickIntelOpen(false);
-      // Sync status is shown separately; a local save is never called a posted report.
-      // We return to the map; do not make a confirmed save depend on another
-      // shared-library read. The normal screen load refreshes reports on return.
-      returnToMap();
+      // A confirmed local save should not wait for a shared-library read.
+      if (options.stayOnIntel) {
+        void loadReports(sessionUserId, true);
+      } else {
+        returnToMap();
+      }
     } finally {
       setLoading(false);
     }
   }
 
   async function saveQuickIntel() {
-    if (!ensureOwnReportLoaded()) return;
+    if (loading || !ensureOwnReportLoaded()) return;
     const inheritedCoreIntel = inheritedCoreIntelRef.current;
     const hasReportCoreIntel =
       (Boolean(truckFit) && inheritedCoreIntel.truckFit !== truckFit) ||
@@ -1835,17 +1878,19 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
     if (!myReportId && !hasReportCoreIntel) {
       setQuickIntelOpen(false);
-      returnToMap();
+      if (quickIntelFromPreview) returnToMap();
       return;
     }
 
-    await saveMyReport({ sensitiveReviewAccepted: true });
+    await saveMyReport({ sensitiveReviewAccepted: true, stayOnIntel: !quickIntelFromPreview });
   }
 
   async function openQuickIntelFromSummary() {
     if (!(await requireSignedIn())) return;
-    if (!ensureOwnReportLoaded()) return;
+    if (!offlineSavedAt && !ensureOwnReportLoaded()) return;
 
+    quickIntelOriginal.current = { truckFit, deliveryType, backInRequired };
+    setQuickIntelFromPreview(false);
     setQuickIntelOrder(
       getQuickIntelOrder(
         truckFit,
@@ -1857,10 +1902,17 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
     setQuickIntelOpen(true);
   }
 
-  async function cancelQuickIntel() {
+  function cancelQuickIntel() {
+    if (loading) return;
     setQuickIntelOpen(false);
-    await loadReports(sessionUserId, true);
-    returnToMap();
+    if (quickIntelFromPreview) {
+      returnToMap();
+    } else if (quickIntelOriginal.current) {
+      const original = quickIntelOriginal.current;
+      setTruckFit(original.truckFit);
+      setDeliveryType(original.deliveryType);
+      setBackInRequired(original.backInRequired);
+    }
   }
 
   async function handleVote(reportId: string, voteValue: 1 | -1) {
@@ -2294,6 +2346,551 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
     });
   }
 
+  function closeCoreZone() {
+    setCoreZone3D(false);
+    setCoreZoneOpen(false);
+  }
+
+  useEffect(() => {
+    if (!isFocused && coreZoneRoute.current === "opening") {
+      coreZoneRoute.current = "away";
+    } else if (isFocused && coreZoneRoute.current === "away") {
+      coreZoneRoute.current = null;
+      setQuickIntelOpen(true);
+    }
+  }, [isFocused]);
+
+  function openStandaloneCoreZone() {
+    if (coreZoneRoute.current !== "dismissing") return;
+    if (typeof entranceLat !== "number" || typeof entranceLng !== "number") {
+      coreZoneRoute.current = null;
+      setQuickIntelOpen(true);
+      return;
+    }
+    coreZoneRoute.current = "opening";
+    router.push({
+      pathname: "/yard-view-3d",
+      params: {
+        fromGuidance: "1",
+        fromCoreIntel: "1",
+        stopLatitude: String(previewStopLat),
+        stopLongitude: String(previewStopLng),
+        deliveryZoneLatitude: String(entranceLat),
+        deliveryZoneLongitude: String(entranceLng),
+      },
+    });
+  }
+
+  function renderDeliveryZoneCard() {
+    return (
+      <AppCard contentStyle={styles.v2SectionCard}>
+        <View style={styles.v2SectionHeading}>
+          <View style={[styles.v2SectionIcon, { backgroundColor: colors.accentMuted }]}>
+            <AppIcon color={colors.accentStrong} name="deliveryZone" size={20} />
+          </View>
+          <View style={styles.v2SectionHeadingCopy}>
+            <Text style={[styles.v2SectionTitle, { color: colors.textPrimary }]}>
+              Delivery Zone
+            </Text>
+            <Text style={[styles.v2SectionSubtitle, { color: colors.textSecondary }]}>
+              {typeof entranceLat === "number" && typeof entranceLng === "number"
+                ? "Saved truck-access point"
+                : "No delivery point saved"}
+            </Text>
+          </View>
+        </View>
+
+        {deliveryZonePreviewRegion &&
+        typeof entranceLat === "number" &&
+        typeof entranceLng === "number" ? (
+          <>
+            <View
+              pointerEvents="none"
+              style={[
+                styles.deliveryZonePreviewWrap,
+                { borderColor: colors.border, backgroundColor: colors.surface },
+              ]}
+            >
+              {(isFocused || embeddedStop) && !coreZoneOpen ? useOfflineZoneMap ? (
+                <OfflineDeliveryZoneMap
+                  stop={{ latitude: previewStopLat, longitude: previewStopLng }}
+                  zone={{ latitude: entranceLat, longitude: entranceLng }}
+                />
+              ) : (
+                <MapView
+                  key={`delivery-zone-preview-${previewStopLat}-${previewStopLng}-${entranceLat}-${entranceLng}`}
+                  ref={deliveryZonePreviewMapRef}
+                  style={styles.deliveryZonePreviewMap}
+                  mapType="satellite"
+                  initialRegion={deliveryZonePreviewRegion}
+                  onLayout={() =>
+                    fitDeliveryZonePreviewMap(
+                      deliveryZonePreviewMapRef.current,
+                      previewStopLat,
+                      previewStopLng,
+                      entranceLat,
+                      entranceLng,
+                    )
+                  }
+                  onMapReady={() =>
+                    fitDeliveryZonePreviewMap(
+                      deliveryZonePreviewMapRef.current,
+                      previewStopLat,
+                      previewStopLng,
+                      entranceLat,
+                      entranceLng,
+                    )
+                  }
+                  scrollEnabled={false}
+                  zoomEnabled={false}
+                  rotateEnabled={false}
+                  pitchEnabled={false}
+                  toolbarEnabled={false}
+                  showsCompass={false}
+                  showsPointsOfInterests={false}
+                  showsScale={false}
+                  loadingEnabled
+                >
+                  <Marker
+                    anchor={STOP_MARKER_ANCHOR}
+                    coordinate={{ latitude: previewStopLat, longitude: previewStopLng }}
+                  >
+                    <StopMapMarker />
+                  </Marker>
+
+                  <Marker anchor={STOP_MARKER_ANCHOR} coordinate={{ latitude: entranceLat, longitude: entranceLng }}>
+                    <DeliveryZoneMapMarker />
+                  </Marker>
+                </MapView>
+              ) : null}
+            </View>
+
+            <View style={styles.deliveryZoneActions}>
+              <View
+                style={[
+                  styles.v2ActionRow,
+                  usesAccessibilityLayout && styles.accessibilityStack,
+                ]}
+              >
+                <AppButton
+                  onPress={() => setCoreZoneOpen(true)}
+                  size="compact"
+                  style={[
+                    styles.v2ActionButton,
+                    usesAccessibilityLayout && styles.accessibilityActionButton,
+                    { borderColor: colors.accentStrong },
+                  ]}
+                  variant="secondary"
+                >
+                  View DZ
+                </AppButton>
+                <AppButton
+                  disabled={Boolean(offlineSavedAt)}
+                  onPress={() => void openEntrancePickerFromQuickIntel()}
+                  size="compact"
+                  style={[
+                    styles.v2ActionButton,
+                    usesAccessibilityLayout && styles.accessibilityActionButton,
+                    { borderColor: offlineSavedAt ? colors.border : colors.accentStrong },
+                  ]}
+                  variant="secondary"
+                >
+                  Edit DZ
+                </AppButton>
+              </View>
+            </View>
+          </>
+        ) : (
+          <AppButton
+            disabled={Boolean(offlineSavedAt)}
+            fullWidth
+            onPress={() => void openEntrancePickerFromQuickIntel()}
+          >
+            Set Delivery Zone
+          </AppButton>
+        )}
+      </AppCard>
+    );
+  }
+
+  function renderContactCheckIn() {
+    const hasContact = contactPeople.length > 0 || Boolean(checkInNotes.trim());
+    return (
+      <AppCard contentStyle={styles.v2SectionCard}>
+        <Text style={[styles.v2SectionTitle, { color: colors.textPrimary }]}>Contact / Check-In</Text>
+        {contactEditorOpen ? (
+          <>
+            <View style={intelStyles.contactEditorCard}>
+              <Text style={intelStyles.helperText}>
+                Add business delivery contacts only. Do not include passwords, gate codes,
+                or unrelated personal information.
+              </Text>
+
+              {contactPeople.map((person, personIndex) => {
+                const expanded = expandedContactIndex === personIndex;
+                const summary = contactSummary(person, personIndex);
+                return (
+                  <View
+                    key={`contact-person-${personIndex}`}
+                    style={[
+                      intelStyles.contactPersonCard,
+                      expanded ? styles.contactPersonCardExpanded : null,
+                    ]}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded }}
+                      accessibilityLabel={`${summary.name}, ${summary.detail}`}
+                      accessibilityHint={
+                        expanded ? "Collapses this contact" : "Expands this contact to edit"
+                      }
+                      onPress={() => setExpandedContactIndex(expanded ? null : personIndex)}
+                      style={styles.contactSummaryHeader}
+                    >
+                      <View style={styles.contactSummaryCopy}>
+                        <Text numberOfLines={1} style={intelStyles.contactSummaryName}>
+                          {summary.name}
+                        </Text>
+                        {expanded ? (
+                          <Text numberOfLines={1} style={intelStyles.contactSummaryDetail}>
+                            {summary.detail}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <MaterialIcons
+                        name={expanded ? "expand-less" : "expand-more"}
+                        size={28}
+                        color={colors.textSecondary}
+                      />
+                    </Pressable>
+
+                    {!expanded ? (
+                      person.phones.some((phone) => phone.number.trim()) ? (
+                        <View style={styles.collapsedContactPhones}>
+                          {person.phones
+                            .filter((phone) => phone.number.trim())
+                            .map((phone, phoneIndex) => {
+                              const validPhone = isValidPhone(phone.number);
+                              const phoneLabel = `${phoneTypeLabel(phone.type)} ${phone.number}`;
+                              return (
+                                <View
+                                  key={`collapsed-contact-phone-${phoneIndex}`}
+                                  style={styles.collapsedContactPhoneRow}
+                                >
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Call ${summary.name}, ${phoneLabel}`}
+                                    disabled={!validPhone}
+                                    onPress={() => openContactAction("call", phone)}
+                                    style={({ pressed }) => [
+                                      styles.collapsedContactPhoneCall,
+                                      !validPhone && styles.contactActionButtonDisabled,
+                                      pressed && validPhone
+                                        ? styles.collapsedContactActionPressed
+                                        : null,
+                                    ]}
+                                  >
+                                    <Text
+                                      numberOfLines={1}
+                                      style={intelStyles.contactSummaryDetail}
+                                    >
+                                      {phoneLabel}
+                                    </Text>
+                                    <MaterialIcons
+                                      name="phone"
+                                      size={20}
+                                      color={colors.accentStrong}
+                                    />
+                                  </Pressable>
+                                  {canMessagePhoneType(phone.type) ? (
+                                    <Pressable
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`Message ${summary.name}, ${phoneLabel}`}
+                                      disabled={!validPhone}
+                                      hitSlop={6}
+                                      onPress={() => openContactAction("message", phone)}
+                                      style={({ pressed }) => [
+                                        styles.collapsedContactMessageButton,
+                                        !validPhone && styles.contactActionButtonDisabled,
+                                        pressed && validPhone
+                                          ? styles.collapsedContactActionPressed
+                                          : null,
+                                      ]}
+                                    >
+                                      <MaterialIcons
+                                        name="message"
+                                        size={20}
+                                        color={colors.accentStrong}
+                                      />
+                                    </Pressable>
+                                  ) : null}
+                                </View>
+                              );
+                            })}
+                        </View>
+                      ) : (
+                        <Text style={intelStyles.contactSummaryDetail}>
+                          No phone number added
+                        </Text>
+                      )
+                    ) : null}
+
+                    {expanded ? (
+                      <>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove contact ${personIndex + 1}`}
+                          hitSlop={8}
+                          onPress={() => removeContactPerson(personIndex)}
+                          style={styles.removeContactButton}
+                        >
+                          <MaterialIcons
+                            name="delete-outline"
+                            size={20}
+                            color={destructiveTextColor}
+                          />
+                          <Text style={intelStyles.removeContactText}>Remove Contact</Text>
+                        </Pressable>
+                        <Text style={intelStyles.contactFieldLabel}>Contact Name</Text>
+                        <TextInput
+                          placeholderTextColor={colors.textSecondary}
+                          keyboardAppearance={colorScheme}
+                          accessibilityLabel={`Contact ${personIndex + 1} name`}
+                          value={person.name}
+                          onChangeText={(text) =>
+                            updateContactPersonName(personIndex, text.slice(0, 100))
+                          }
+                          onFocus={(event) =>
+                            keepContactFieldVisible(event.nativeEvent.target)
+                          }
+                          placeholder="e.g. Shipping desk or contact name"
+                          style={intelStyles.input}
+                          autoCapitalize="words"
+                        />
+                        {person.phones.map((phone, phoneIndex) => {
+                          const validPhone = isValidPhone(phone.number);
+                          return (
+                            <View
+                              key={`contact-phone-${phoneIndex}`}
+                              style={intelStyles.contactPhoneCard}
+                            >
+                              <View style={styles.contactPhoneHeader}>
+                                <Text style={intelStyles.contactPhoneRowTitle}>
+                                  Phone {phoneIndex + 1}
+                                </Text>
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Remove phone ${phoneIndex + 1} from contact ${personIndex + 1}`}
+                                  hitSlop={8}
+                                  onPress={() =>
+                                    removeContactPhone(personIndex, phoneIndex)
+                                  }
+                                >
+                                  <MaterialIcons
+                                    name="close"
+                                    size={22}
+                                    color={colors.textSecondary}
+                                  />
+                                </Pressable>
+                              </View>
+                              <View style={styles.contactTypeRow}>
+                                {CONTACT_PHONE_TYPES.map((type) => (
+                                  <Chip
+                                    themed
+                                    key={type}
+                                    label={CONTACT_PHONE_LABELS[type]}
+                                    active={phone.type === type}
+                                    onPress={() =>
+                                      updateContactPhone(personIndex, phoneIndex, { type })
+                                    }
+                                    style={styles.contactTypeChip}
+                                  />
+                                ))}
+                              </View>
+                              <View style={styles.contactPhoneInputRow}>
+                                <TextInput
+                                  ref={(input) => {
+                                    const key = `${personIndex}-${phoneIndex}`;
+                                    if (input) {
+                                      contactPhoneInputRefs.current.set(key, input);
+                                    } else {
+                                      contactPhoneInputRefs.current.delete(key);
+                                    }
+                                  }}
+                                  placeholderTextColor={colors.textSecondary}
+                                  keyboardAppearance={colorScheme}
+                                  accessibilityLabel={`${person.name || `Contact ${personIndex + 1}`} ${phoneTypeLabel(phone.type)} phone number`}
+                                  value={phone.number}
+                                  onChangeText={(text) =>
+                                    updateContactPhone(personIndex, phoneIndex, {
+                                      number: formatPhoneInput(text),
+                                    })
+                                  }
+                                  onFocus={(event) =>
+                                    keepContactFieldVisible(event.nativeEvent.target)
+                                  }
+                                  placeholder="Phone number"
+                                  keyboardType="phone-pad"
+                                  style={[intelStyles.input, styles.contactPhoneInput]}
+                                />
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Call ${person.name || phoneTypeLabel(phone.type)}`}
+                                  disabled={!validPhone}
+                                  style={[
+                                    intelStyles.contactActionButton,
+                                    !validPhone && styles.contactActionButtonDisabled,
+                                  ]}
+                                  onPress={() => openContactAction("call", phone)}
+                                >
+                                  <MaterialIcons
+                                    name="phone"
+                                    size={22}
+                                    color={colors.accentStrong}
+                                  />
+                                </Pressable>
+                                {canMessagePhoneType(phone.type) ? (
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Message ${person.name || phoneTypeLabel(phone.type)}`}
+                                    disabled={!validPhone}
+                                    style={[
+                                      intelStyles.contactActionButton,
+                                      !validPhone && styles.contactActionButtonDisabled,
+                                    ]}
+                                    onPress={() => openContactAction("message", phone)}
+                                  >
+                                    <MaterialIcons
+                                      name="message"
+                                      size={22}
+                                      color={colors.accentStrong}
+                                    />
+                                  </Pressable>
+                                ) : null}
+                              </View>
+                              {phone.number && !validPhone ? (
+                                <Text style={intelStyles.contactValidationText}>
+                                  Enter a phone number with 7–15 digits.
+                                </Text>
+                              ) : null}
+                            </View>
+                          );
+                        })}
+                        {contactPhoneCount() < 5 ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            style={intelStyles.addContactPhoneButton}
+                            onPress={() => addContactPhone(personIndex)}
+                          >
+                            <MaterialIcons
+                              name="add"
+                              size={20}
+                              color={colors.accentStrong}
+                            />
+                            <Text style={intelStyles.addContactPhoneText}>
+                              Add phone number
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </View>
+                );
+              })}
+
+              <Pressable
+                accessibilityRole="button"
+                style={intelStyles.addContactPhoneButton}
+                onPress={addContactPerson}
+              >
+                <MaterialIcons name="person-add" size={20} color={colors.accentStrong} />
+                <Text style={intelStyles.addContactPhoneText}>
+                          {contactPeople.length ? "Add another contact" : "Add contact"}
+                        </Text>
+              </Pressable>
+              <Text style={intelStyles.contactLimitText}>
+                {contactPhoneCount()} of 5 phone numbers used
+              </Text>
+
+              <Text style={intelStyles.contactFieldLabel}>Check-In / Driver Entrance</Text>
+              <TextInput
+                placeholderTextColor={colors.textSecondary}
+                keyboardAppearance={colorScheme}
+                value={checkInNotes}
+                onChangeText={(text) => setCheckInNotes(text.slice(0, 500))}
+                onFocus={(event) => keepContactFieldVisible(event.nativeEvent.target)}
+                placeholder="e.g. Ring the buzzer at the blue man door on the east side, or call receiving before backing into the dock"
+                style={[intelStyles.input, styles.checkInNotesInput]}
+                multiline
+              />
+            </View>
+            <View style={[styles.v2ActionRow, usesAccessibilityLayout && styles.accessibilityStack]}>
+              <AppButton size="compact" variant="secondary" disabled={loading} onPress={() => {
+                Keyboard.dismiss();
+                if (originalContact.current) {
+                  setContactPeople(originalContact.current.people);
+                  setCheckInNotes(originalContact.current.notes);
+                  restoreContactScrollY.current = originalContact.current.scrollY;
+                  originalContact.current = null;
+                }
+                setContactEditorOpen(false);
+              }}>
+                Cancel
+              </AppButton>
+              <AppButton size="compact" loading={loading} onPress={() => void saveMyReport({ contactOnly: true, stayOnIntel: true })}>
+                Save
+              </AppButton>
+            </View>
+          </>
+        ) : (
+          <View style={{ gap: Spacing.md }} onLayout={() => {
+            const y = restoreContactScrollY.current;
+            if (y === null) return;
+            restoreContactScrollY.current = null;
+            scrollViewRef.current?.scrollTo({ y, animated: false });
+          }}>
+            {contactPeople.map((person, index) => {
+              const summary = contactSummary(person, index);
+              return <View key={index}>
+                <Text style={[styles.v2SectionSubtitle, { color: colors.textPrimary }]}>{summary.name}</Text>
+                <Text style={[styles.v2SectionSubtitle, { color: colors.textSecondary }]}>{summary.detail}</Text>
+              </View>;
+            })}
+            {checkInNotes.trim() ? (
+              <Text style={[styles.v2SectionSubtitle, { color: colors.textSecondary }]}>{checkInNotes}</Text>
+            ) : null}
+            <AppButton
+              disabled={Boolean(offlineSavedAt)}
+              size="compact"
+              variant="secondary"
+              style={{ alignSelf: "flex-start", borderColor: offlineSavedAt ? colors.border : colors.accentStrong }}
+              onPress={async () => {
+                if (!(await requireSignedIn()) || !ensureOwnReportLoaded()) return;
+                originalContact.current = { people: contactPeople, notes: checkInNotes, scrollY: stopScrollY.current };
+                setExpandedContactIndex(null);
+                if (!hasContact) addContactPerson();
+                setContactEditorOpen(true);
+              }}
+            >
+              {hasContact ? "Edit" : "Add Contact"}
+            </AppButton>
+          </View>
+        )}
+      </AppCard>
+    );
+  }
+
+  useEffect(() => {
+    if (!quickIntelRequested || !isFocused) return;
+    const listener = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (loading) return true;
+      if (coreZoneOpen) closeCoreZone();
+      else returnToMap();
+      return true;
+    });
+    return () => listener.remove();
+  });
+
   return (
     <SafeAreaView edges={embeddedStop ? [] : undefined} style={{ flex: 1, backgroundColor: colors.background }}>
       <KeyboardAvoidingView
@@ -2301,6 +2898,17 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <View style={{ flex: 1 }}>
+          {quickIntelRequested ? (
+            quickIntelOpen || entrancePickerOpen || handledQuickIntelRequestRef.current === openedAt ? null : (
+              <>
+                <DestinationBackButton label="Back to Map" style={{ marginHorizontal: Spacing.md }} onPress={() => returnToMap()} />
+                <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: Spacing.sm }}>
+                  <ActivityIndicator color={colors.accentStrong} />
+                  <Text style={{ color: colors.textSecondary }}>Loading Core Intel…</Text>
+                </View>
+              </>
+            )
+          ) : <>
           {!embeddedStop ? (
             <DestinationBackButton label="Back to Map" style={{ marginHorizontal: Spacing.md }}
               onPress={() => {
@@ -2311,6 +2919,8 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
           ) : null}
           <ScrollView
             ref={scrollViewRef}
+            onScroll={(event) => { stopScrollY.current = event.nativeEvent.contentOffset.y; }}
+            scrollEventThrottle={16}
             style={{ flex: 1, backgroundColor: colors.background }}
             contentContainerStyle={styles.container}
             keyboardShouldPersistTaps="handled"
@@ -2350,154 +2960,12 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
               backInRequired={backInRequired}
               deliveryType={deliveryType}
               deliveryZoneSet={typeof entranceLat === "number" && typeof entranceLng === "number"}
-              editingDisabled={Boolean(offlineSavedAt)}
+              editingDisabled={contactEditorOpen}
               onOpenQuickIntel={() => void openQuickIntelFromSummary()}
               truckFit={truckFit}
             />
 
-            <AppCard contentStyle={styles.v2SectionCard}>
-              <View style={styles.v2SectionHeading}>
-                <View style={[styles.v2SectionIcon, { backgroundColor: colors.accentMuted }]}>
-                  <AppIcon color={colors.accentStrong} name="deliveryZone" size={20} />
-                </View>
-                <View style={styles.v2SectionHeadingCopy}>
-                  <Text style={[styles.v2SectionTitle, { color: colors.textPrimary }]}>
-                    Delivery Zone
-                  </Text>
-                  <Text style={[styles.v2SectionSubtitle, { color: colors.textSecondary }]}>
-                    {typeof entranceLat === "number" && typeof entranceLng === "number"
-                      ? "Saved truck-access point"
-                      : "No delivery point saved"}
-                  </Text>
-                </View>
-              </View>
-
-              {deliveryZonePreviewRegion &&
-              typeof entranceLat === "number" &&
-              typeof entranceLng === "number" ? (
-                <>
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.deliveryZonePreviewWrap,
-                      { borderColor: colors.border, backgroundColor: colors.surface },
-                    ]}
-                  >
-                    {isFocused && !embeddedMapOpen && !offlineZoneOpen ? useOfflineZoneMap ? (
-                      <OfflineDeliveryZoneMap
-                        stop={{ latitude: previewStopLat, longitude: previewStopLng }}
-                        zone={{ latitude: entranceLat, longitude: entranceLng }}
-                      />
-                    ) : (
-                      <MapView
-                        key={`delivery-zone-preview-${previewStopLat}-${previewStopLng}-${entranceLat}-${entranceLng}`}
-                        ref={deliveryZonePreviewMapRef}
-                        style={styles.deliveryZonePreviewMap}
-                        mapType="satellite"
-                        initialRegion={deliveryZonePreviewRegion}
-                        onLayout={() =>
-                          fitDeliveryZonePreviewMap(
-                            deliveryZonePreviewMapRef.current,
-                            previewStopLat,
-                            previewStopLng,
-                            entranceLat,
-                            entranceLng,
-                          )
-                        }
-                        onMapReady={() =>
-                          fitDeliveryZonePreviewMap(
-                            deliveryZonePreviewMapRef.current,
-                            previewStopLat,
-                            previewStopLng,
-                            entranceLat,
-                            entranceLng,
-                          )
-                        }
-                        scrollEnabled={false}
-                        zoomEnabled={false}
-                        rotateEnabled={false}
-                        pitchEnabled={false}
-                        toolbarEnabled={false}
-                        showsCompass={false}
-                        showsPointsOfInterests={false}
-                        showsScale={false}
-                        loadingEnabled
-                      >
-                        <Marker
-                          anchor={STOP_MARKER_ANCHOR}
-                          coordinate={{ latitude: previewStopLat, longitude: previewStopLng }}
-                        >
-                          <StopMapMarker />
-                        </Marker>
-
-                        <Marker anchor={STOP_MARKER_ANCHOR} coordinate={{ latitude: entranceLat, longitude: entranceLng }}>
-                          <DeliveryZoneMapMarker />
-                        </Marker>
-                      </MapView>
-                    ) : null}
-                  </View>
-
-                  <View style={styles.deliveryZoneActions}>
-                    <View
-                      style={[
-                        styles.v2ActionRow,
-                        usesAccessibilityLayout && styles.accessibilityStack,
-                      ]}
-                    >
-                      <AppButton
-                        onPress={() =>
-                          onEmbeddedMap ? onEmbeddedMap(previewStopLat, previewStopLng, entranceLat, entranceLng, useOfflineZoneMap)
-                          : useOfflineZoneMap ? setOfflineZoneOpen(true) : router.navigate({
-                            pathname: "/(tabs)/(map)",
-                            params: {
-                              focusStopId: stopId,
-                              focusStopName: currentStopName,
-                              focusStopAddress: currentStopAddress,
-                              focusStopLat: String(previewStopLat),
-                              focusStopLng: String(previewStopLng),
-                              showEntrance: "1",
-                              hidePreview: "1",
-                              entranceLat: String(entranceLat),
-                              entranceLng: String(entranceLng),
-                              revealAt: String(Date.now()),
-                              ...(returnToPreviewRequested ? { returnToPreview: "1" } : {}),
-                            },
-                          })
-                        }
-                        size="compact"
-                        style={[
-                          styles.v2ActionButton,
-                          usesAccessibilityLayout && styles.accessibilityActionButton,
-                        ]}
-                        variant="secondary"
-                      >
-                        View DZ
-                      </AppButton>
-                      <AppButton
-                        disabled={Boolean(offlineSavedAt)}
-                        onPress={() => void openEntrancePicker()}
-                        size="compact"
-                        style={[
-                          styles.v2ActionButton,
-                          usesAccessibilityLayout && styles.accessibilityActionButton,
-                        ]}
-                        variant="secondary"
-                      >
-                        Edit DZ
-                      </AppButton>
-                    </View>
-                  </View>
-                </>
-              ) : (
-                <AppButton
-                  disabled={Boolean(offlineSavedAt)}
-                  fullWidth
-                  onPress={() => void openEntrancePicker()}
-                >
-                  Set Delivery Zone
-                </AppButton>
-              )}
-            </AppCard>
+            {renderContactCheckIn()}
 
             <AppCard contentStyle={styles.v2SectionCard}>
               <Text
@@ -2521,12 +2989,12 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                   maxFontSizeMultiplier={usesAccessibilityLayout ? 2 : undefined}
                   style={[styles.v2SectionSubtitle, { color: colors.textSecondary }]}
                 >
-                  Delivery details, approach, contact, and notes
+                  Delivery details, approach, and notes
                 </Text>
               </View>
 
               <AppButton
-                disabled={Boolean(offlineSavedAt)}
+                disabled={Boolean(offlineSavedAt) || contactEditorOpen}
                 fullWidth
                 maxFontSizeMultiplier={
                   usesAccessibilityLayout ? STOP_DISCLOSURE_MAX_FONT_MULTIPLIER : undefined
@@ -2536,6 +3004,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                   setExpandedContactIndex(null);
                   setAdditionalIntelOpen(true);
                 }}
+                style={{ borderColor: offlineSavedAt || contactEditorOpen ? colors.border : colors.accentStrong }}
                 variant="secondary"
               >
                 {myReportId || reportHasContent
@@ -2555,7 +3024,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                     Your report is saved
                   </Text>
                 </View>
-              ) : myReportId || reportHasContent ? (
+              ) : !contactEditorOpen && (myReportId || reportHasContent) ? (
                 <>
                   <View
                     accessible
@@ -2573,7 +3042,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                     </Text>
                   </View>
                   <AppButton
-                    disabled={Boolean(offlineSavedAt)}
+                    disabled={Boolean(offlineSavedAt) || contactEditorOpen}
                     fullWidth
                     loading={loading}
                     maxFontSizeMultiplier={
@@ -2602,9 +3071,17 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
               <AppButton
                 disabled={Boolean(offlineSavedAt) && !privateNoteDownloaded}
-                fullWidth
                 loading={privateNoteBusy}
+                maxFontSizeMultiplier={
+                  usesAccessibilityLayout ? STOP_DISCLOSURE_MAX_FONT_MULTIPLIER : undefined
+                }
                 onPress={() => void openPrivateNote()}
+                size="compact"
+                style={{
+                  alignSelf: "center",
+                  maxWidth: "100%",
+                  borderColor: (offlineSavedAt && !privateNoteDownloaded) ? colors.border : colors.accentStrong,
+                }}
                 variant="secondary"
               >
                 {(offlineSavedAt ? privateNoteDownloaded : privateNoteExists) ? "Unlock Personal Intel" : "Create Locked Note"}
@@ -3069,29 +3546,19 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                 }
                 onPress={deleteMyReport}
                 size="compact"
-                textStyle={{ color: colors.danger }}
-                variant="tertiary"
+                style={{
+                  alignSelf: "center",
+                  maxWidth: "100%",
+                  borderColor: deletingReport || offlineSavedAt ? colors.border : colors.danger,
+                }}
+                textStyle={deletingReport || offlineSavedAt ? undefined : { color: colors.danger }}
+                variant="secondary"
               >
                 {deletingReport ? "Deleting..." : "Delete My Report"}
               </AppButton>
             ) : null}
           </ScrollView>
-
-          {offlineZoneOpen && typeof entranceLat === "number" && typeof entranceLng === "number" ? (
-            <Modal visible onRequestClose={() => setOfflineZoneOpen(false)}>
-              <ModalSafeAreaScreen style={{ flex: 1, backgroundColor: colors.background }}>
-                <DestinationBackButton label="Back to Intel" onPress={() => setOfflineZoneOpen(false)} />
-                <NavigationDeliveryZone
-                  stop={{ latitude: previewStopLat, longitude: previewStopLng }}
-                  zone={{ latitude: entranceLat, longitude: entranceLng }}
-                  offline
-                  show3D={false}
-                  onClose={() => setOfflineZoneOpen(false)}
-                  onChange3D={() => {}}
-                />
-              </ModalSafeAreaScreen>
-            </Modal>
-          ) : null}
+          </>}
 
           <Modal
             visible={additionalIntelOpen}
@@ -3117,7 +3584,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                     ) : null}
                   </View>
 
-                  <DestinationBackButton label="Back to Essentials" onPress={() => setAdditionalIntelOpen(false)} />
+                  <DestinationBackButton label="Back to Intel" onPress={() => setAdditionalIntelOpen(false)} />
 
                   <View style={intelStyles.card}>
                     <Text style={intelStyles.sectionLabel}>Deliver From</Text>
@@ -3286,310 +3753,6 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                       <StopRoadRestrictionEditor key={`${sessionUserId}:${stopId}`} userId={sessionUserId}
                         stopId={stopId} destination={{ latitude: lat, longitude: lng }} />
                     ) : null}
-
-                    <Text style={intelStyles.sectionLabel}>Contact / Check-In</Text>
-                    <View style={intelStyles.contactEditorCard}>
-                      <Text style={intelStyles.helperText}>
-                        Add business delivery contacts only. Do not include passwords, gate codes,
-                        or unrelated personal information.
-                      </Text>
-
-                      {contactPeople.map((person, personIndex) => {
-                        const expanded = expandedContactIndex === personIndex;
-                        const summary = contactSummary(person, personIndex);
-                        return (
-                          <View
-                            key={`contact-person-${personIndex}`}
-                            style={[
-                              intelStyles.contactPersonCard,
-                              expanded ? styles.contactPersonCardExpanded : null,
-                            ]}
-                          >
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityState={{ expanded }}
-                              accessibilityLabel={`${summary.name}, ${summary.detail}`}
-                              accessibilityHint={
-                                expanded ? "Collapses this contact" : "Expands this contact to edit"
-                              }
-                              onPress={() => setExpandedContactIndex(expanded ? null : personIndex)}
-                              style={styles.contactSummaryHeader}
-                            >
-                              <View style={styles.contactSummaryCopy}>
-                                <Text numberOfLines={1} style={intelStyles.contactSummaryName}>
-                                  {summary.name}
-                                </Text>
-                                {expanded ? (
-                                  <Text numberOfLines={1} style={intelStyles.contactSummaryDetail}>
-                                    {summary.detail}
-                                  </Text>
-                                ) : null}
-                              </View>
-                              <MaterialIcons
-                                name={expanded ? "expand-less" : "expand-more"}
-                                size={28}
-                                color={colors.textSecondary}
-                              />
-                            </Pressable>
-
-                            {!expanded ? (
-                              person.phones.some((phone) => phone.number.trim()) ? (
-                                <View style={styles.collapsedContactPhones}>
-                                  {person.phones
-                                    .filter((phone) => phone.number.trim())
-                                    .map((phone, phoneIndex) => {
-                                      const validPhone = isValidPhone(phone.number);
-                                      const phoneLabel = `${phoneTypeLabel(phone.type)} ${phone.number}`;
-                                      return (
-                                        <View
-                                          key={`collapsed-contact-phone-${phoneIndex}`}
-                                          style={styles.collapsedContactPhoneRow}
-                                        >
-                                          <Pressable
-                                            accessibilityRole="button"
-                                            accessibilityLabel={`Call ${summary.name}, ${phoneLabel}`}
-                                            disabled={!validPhone}
-                                            onPress={() => openContactAction("call", phone)}
-                                            style={({ pressed }) => [
-                                              styles.collapsedContactPhoneCall,
-                                              !validPhone && styles.contactActionButtonDisabled,
-                                              pressed && validPhone
-                                                ? styles.collapsedContactActionPressed
-                                                : null,
-                                            ]}
-                                          >
-                                            <Text
-                                              numberOfLines={1}
-                                              style={intelStyles.contactSummaryDetail}
-                                            >
-                                              {phoneLabel}
-                                            </Text>
-                                            <MaterialIcons
-                                              name="phone"
-                                              size={20}
-                                              color={colors.accentStrong}
-                                            />
-                                          </Pressable>
-                                          {canMessagePhoneType(phone.type) ? (
-                                            <Pressable
-                                              accessibilityRole="button"
-                                              accessibilityLabel={`Message ${summary.name}, ${phoneLabel}`}
-                                              disabled={!validPhone}
-                                              hitSlop={6}
-                                              onPress={() => openContactAction("message", phone)}
-                                              style={({ pressed }) => [
-                                                styles.collapsedContactMessageButton,
-                                                !validPhone && styles.contactActionButtonDisabled,
-                                                pressed && validPhone
-                                                  ? styles.collapsedContactActionPressed
-                                                  : null,
-                                              ]}
-                                            >
-                                              <MaterialIcons
-                                                name="message"
-                                                size={20}
-                                                color={colors.accentStrong}
-                                              />
-                                            </Pressable>
-                                          ) : null}
-                                        </View>
-                                      );
-                                    })}
-                                </View>
-                              ) : (
-                                <Text style={intelStyles.contactSummaryDetail}>
-                                  No phone number added
-                                </Text>
-                              )
-                            ) : null}
-
-                            {expanded ? (
-                              <>
-                                <Pressable
-                                  accessibilityRole="button"
-                                  accessibilityLabel={`Remove contact ${personIndex + 1}`}
-                                  hitSlop={8}
-                                  onPress={() => removeContactPerson(personIndex)}
-                                  style={styles.removeContactButton}
-                                >
-                                  <MaterialIcons
-                                    name="delete-outline"
-                                    size={20}
-                                    color={destructiveTextColor}
-                                  />
-                                  <Text style={intelStyles.removeContactText}>Remove Contact</Text>
-                                </Pressable>
-                                <Text style={intelStyles.contactFieldLabel}>Contact Name</Text>
-                                <TextInput
-                                  placeholderTextColor={colors.textSecondary}
-                                  keyboardAppearance={colorScheme}
-                                  accessibilityLabel={`Contact ${personIndex + 1} name`}
-                                  value={person.name}
-                                  onChangeText={(text) =>
-                                    updateContactPersonName(personIndex, text.slice(0, 100))
-                                  }
-                                  onFocus={(event) =>
-                                    keepContactFieldVisible(event.nativeEvent.target)
-                                  }
-                                  placeholder="e.g. Shipping desk or contact name"
-                                  style={intelStyles.input}
-                                  autoCapitalize="words"
-                                />
-                                {person.phones.map((phone, phoneIndex) => {
-                                  const validPhone = isValidPhone(phone.number);
-                                  return (
-                                    <View
-                                      key={`contact-phone-${phoneIndex}`}
-                                      style={intelStyles.contactPhoneCard}
-                                    >
-                                      <View style={styles.contactPhoneHeader}>
-                                        <Text style={intelStyles.contactPhoneRowTitle}>
-                                          Phone {phoneIndex + 1}
-                                        </Text>
-                                        <Pressable
-                                          accessibilityRole="button"
-                                          accessibilityLabel={`Remove phone ${phoneIndex + 1} from contact ${personIndex + 1}`}
-                                          hitSlop={8}
-                                          onPress={() =>
-                                            removeContactPhone(personIndex, phoneIndex)
-                                          }
-                                        >
-                                          <MaterialIcons
-                                            name="close"
-                                            size={22}
-                                            color={colors.textSecondary}
-                                          />
-                                        </Pressable>
-                                      </View>
-                                      <View style={styles.contactTypeRow}>
-                                        {CONTACT_PHONE_TYPES.map((type) => (
-                                          <Chip
-                                            themed
-                                            key={type}
-                                            label={CONTACT_PHONE_LABELS[type]}
-                                            active={phone.type === type}
-                                            onPress={() =>
-                                              updateContactPhone(personIndex, phoneIndex, { type })
-                                            }
-                                            style={styles.contactTypeChip}
-                                          />
-                                        ))}
-                                      </View>
-                                      <View style={styles.contactPhoneInputRow}>
-                                        <TextInput
-                                          ref={(input) => {
-                                            const key = `${personIndex}-${phoneIndex}`;
-                                            if (input) {
-                                              contactPhoneInputRefs.current.set(key, input);
-                                            } else {
-                                              contactPhoneInputRefs.current.delete(key);
-                                            }
-                                          }}
-                                          placeholderTextColor={colors.textSecondary}
-                                          keyboardAppearance={colorScheme}
-                                          accessibilityLabel={`${person.name || `Contact ${personIndex + 1}`} ${phoneTypeLabel(phone.type)} phone number`}
-                                          value={phone.number}
-                                          onChangeText={(text) =>
-                                            updateContactPhone(personIndex, phoneIndex, {
-                                              number: formatPhoneInput(text),
-                                            })
-                                          }
-                                          onFocus={(event) =>
-                                            keepContactFieldVisible(event.nativeEvent.target)
-                                          }
-                                          placeholder="Phone number"
-                                          keyboardType="phone-pad"
-                                          style={[intelStyles.input, styles.contactPhoneInput]}
-                                        />
-                                        <Pressable
-                                          accessibilityRole="button"
-                                          accessibilityLabel={`Call ${person.name || phoneTypeLabel(phone.type)}`}
-                                          disabled={!validPhone}
-                                          style={[
-                                            intelStyles.contactActionButton,
-                                            !validPhone && styles.contactActionButtonDisabled,
-                                          ]}
-                                          onPress={() => openContactAction("call", phone)}
-                                        >
-                                          <MaterialIcons
-                                            name="phone"
-                                            size={22}
-                                            color={colors.accentStrong}
-                                          />
-                                        </Pressable>
-                                        {canMessagePhoneType(phone.type) ? (
-                                          <Pressable
-                                            accessibilityRole="button"
-                                            accessibilityLabel={`Message ${person.name || phoneTypeLabel(phone.type)}`}
-                                            disabled={!validPhone}
-                                            style={[
-                                              intelStyles.contactActionButton,
-                                              !validPhone && styles.contactActionButtonDisabled,
-                                            ]}
-                                            onPress={() => openContactAction("message", phone)}
-                                          >
-                                            <MaterialIcons
-                                              name="message"
-                                              size={22}
-                                              color={colors.accentStrong}
-                                            />
-                                          </Pressable>
-                                        ) : null}
-                                      </View>
-                                      {phone.number && !validPhone ? (
-                                        <Text style={intelStyles.contactValidationText}>
-                                          Enter a phone number with 7–15 digits.
-                                        </Text>
-                                      ) : null}
-                                    </View>
-                                  );
-                                })}
-                                {contactPhoneCount() < 5 ? (
-                                  <Pressable
-                                    accessibilityRole="button"
-                                    style={intelStyles.addContactPhoneButton}
-                                    onPress={() => addContactPhone(personIndex)}
-                                  >
-                                    <MaterialIcons
-                                      name="add"
-                                      size={20}
-                                      color={colors.accentStrong}
-                                    />
-                                    <Text style={intelStyles.addContactPhoneText}>
-                                      Add phone number
-                                    </Text>
-                                  </Pressable>
-                                ) : null}
-                              </>
-                            ) : null}
-                          </View>
-                        );
-                      })}
-
-                      <Pressable
-                        accessibilityRole="button"
-                        style={intelStyles.addContactPhoneButton}
-                        onPress={addContactPerson}
-                      >
-                        <MaterialIcons name="person-add" size={20} color={colors.accentStrong} />
-                        <Text style={intelStyles.addContactPhoneText}>Add another contact</Text>
-                      </Pressable>
-                      <Text style={intelStyles.contactLimitText}>
-                        {contactPhoneCount()} of 5 phone numbers used
-                      </Text>
-
-                      <Text style={intelStyles.contactFieldLabel}>Check-In / Driver Entrance</Text>
-                      <TextInput
-                        placeholderTextColor={colors.textSecondary}
-                        keyboardAppearance={colorScheme}
-                        value={checkInNotes}
-                        onChangeText={(text) => setCheckInNotes(text.slice(0, 500))}
-                        onFocus={(event) => keepContactFieldVisible(event.nativeEvent.target)}
-                        placeholder="e.g. Ring the buzzer at the blue man door on the east side, or call receiving before backing into the dock"
-                        style={[intelStyles.input, styles.checkInNotesInput]}
-                        multiline
-                      />
-                    </View>
 
                     <Text style={intelStyles.sectionLabel}>Driver Notes</Text>
                     <Text style={intelStyles.helperText}>
@@ -3938,13 +4101,38 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
             deliveryType={deliveryType}
             deliveryZoneSet={typeof entranceLat === "number" && typeof entranceLng === "number"}
             initialOrder={quickIntelOrder}
+            inline={quickIntelRequested}
+            fromPreview={quickIntelFromPreview}
             onBackInChange={setBackInRequired}
             onCancel={() => void cancelQuickIntel()}
             onDeliveryTypeChange={setDeliveryType}
-            onManageDeliveryZone={() => void openEntrancePickerFromQuickIntel()}
+            deliveryZoneCard={quickIntelOpen && !coreZoneOpen ? renderDeliveryZoneCard() : null}
+            onCloseDeliveryZone={closeCoreZone}
+            onDismiss={openStandaloneCoreZone}
+            deliveryZoneView={coreZoneOpen && typeof entranceLat === "number" && typeof entranceLng === "number" ? (
+              <NavigationDeliveryZone
+                stop={{ latitude: previewStopLat, longitude: previewStopLng }}
+                zone={{ latitude: entranceLat, longitude: entranceLng }}
+                offline={useOfflineZoneMap}
+                show3D={coreZone3D}
+                onClose={closeCoreZone}
+                onChange3D={(show) => {
+                  if (show && standaloneZone3D) {
+                    coreZoneRoute.current = "dismissing";
+                    closeCoreZone();
+                    setQuickIntelOpen(false);
+                  } else {
+                    setCoreZone3D(show);
+                  }
+                }}
+                backLabel="Back to Core Intel"
+              />
+            ) : null}
+            deliveryZone3D={coreZone3D}
             onSave={() => void saveQuickIntel()}
             onTruckFitChange={setTruckFit}
             saving={loading}
+            readOnly={Boolean(offlineSavedAt)}
             stopName={title}
             truckFit={truckFit}
             visible={quickIntelOpen}
@@ -3955,14 +4143,15 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
             animationType={reduceMotionEnabled ? "none" : "slide"}
             onRequestClose={closeEntrancePicker}
           >
-            <View style={styles.pickerScreen}>
+            <ModalSafeAreaScreen style={{ backgroundColor: colors.background }}>
+              <StatusBar style={colorScheme === "dark" ? "light" : "dark"} />
               <View style={styles.pickerHeader}>
-                <Text style={styles.pickerTitle}>
+                <Text style={[styles.pickerTitle, { color: colors.textPrimary }]}>
                   {typeof entranceLat === "number" && typeof entranceLng === "number"
                     ? "Update Delivery Zone"
                     : "Set Delivery Zone"}
                 </Text>
-                <Text style={styles.pickerHelp}>
+                <Text style={{ color: colors.textSecondary }}>
                   Move the map so the delivery zone sits under the crosshair, then save.
                 </Text>
               </View>
@@ -3975,6 +4164,7 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                   // pointer mode forces re-enabling it while passing touches to MapKit.
                   pointerEvents="box-none"
                   mapType={pickerMapType}
+                  userInterfaceStyle={colorScheme}
                   region={entranceRegion}
                   onRegionChangeComplete={setEntranceRegion}
                 >
@@ -4003,7 +4193,9 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                   <View style={styles.crosshairDot} />
                 </View>
                 <Pressable
-                  style={styles.pickerMapToggle}
+                  accessibilityRole="button"
+                  accessibilityLabel={pickerMapType === "standard" ? "Switch to satellite map" : "Switch to street map"}
+                  style={[styles.pickerMapToggle, { backgroundColor: colors.surfaceElevated }]}
                   onPress={() =>
                     setPickerMapType((prev) => (prev === "standard" ? "satellite" : "standard"))
                   }
@@ -4012,21 +4204,22 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
                 </Pressable>
               </View>
 
-              <View style={styles.pickerFooter}>
+              <View style={[styles.pickerFooter, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
                 <View style={styles.pickerRow}>
                   <Pressable
-                    style={[styles.pickerBtn, styles.pickerBtnGhost]}
+                    accessibilityRole="button"
+                    style={[styles.pickerBtn, styles.pickerBtnGhost, pickerSecondaryColors]}
                     onPress={closeEntrancePicker}
                   >
-                    <Text style={[styles.pickerBtnText, styles.pickerBtnTextGhost]}>Cancel</Text>
+                    <Text style={[styles.pickerBtnText, { color: colors.textPrimary }]}>Cancel</Text>
                   </Pressable>
-
                   <Pressable
-                    style={styles.pickerBtn}
+                    accessibilityRole="button"
+                    style={[styles.pickerBtn, { backgroundColor: colors.accent }]}
                     onPress={saveEntranceAtCurrentCenter}
                     disabled={savingEntrance}
                   >
-                    <Text style={styles.pickerBtnText}>
+                    <Text style={[styles.pickerBtnText, { color: colors.textOnAccent }]}>
                       {savingEntrance ? "Saving..." : "Save Delivery Zone"}
                     </Text>
                   </Pressable>
@@ -4034,27 +4227,31 @@ export default function StopScreen({ embeddedStop, onEmbeddedClose, onEmbeddedMa
 
                 <View style={styles.pickerRow}>
                   <Pressable
-                    style={[styles.pickerBtn, styles.pickerBtnGhost]}
+                    accessibilityRole="button"
+                    style={[styles.pickerBtn, styles.pickerBtnGhost, pickerSecondaryColors]}
                     onPress={useStopLocationAsEntrance}
                     disabled={savingEntrance}
                   >
-                    <Text style={[styles.pickerBtnText, styles.pickerBtnTextGhost]}>
-                      Use Stop Location
-                    </Text>
+                    <Text style={[styles.pickerBtnText, { color: colors.textPrimary }]}>Use Stop Location</Text>
                   </Pressable>
-
                   <Pressable
-                    style={[styles.pickerBtn, styles.pickerBtnGhost]}
+                    accessibilityRole="button"
+                    style={[
+                      styles.pickerBtn,
+                      styles.pickerBtnGhost,
+                      pickerSecondaryColors,
+                      { borderColor: savingEntrance ? colors.border : colors.danger },
+                    ]}
                     onPress={clearEntrance}
                     disabled={savingEntrance}
                   >
-                    <Text style={[styles.pickerBtnText, styles.pickerBtnTextGhost]}>
+                    <Text style={[styles.pickerBtnText, { color: savingEntrance ? colors.disabled : destructiveTextColor }]}>
                       Clear Delivery Zone
                     </Text>
                   </Pressable>
                 </View>
               </View>
-            </View>
+            </ModalSafeAreaScreen>
           </Modal>
         </View>
       </KeyboardAvoidingView>
@@ -4757,12 +4954,8 @@ const styles = StyleSheet.create({
   btnText: { color: "white", fontWeight: "900", fontSize: 16 },
   btnTextGhost: { color: "black" },
 
-  pickerScreen: {
-    flex: 1,
-    backgroundColor: "white",
-  },
   pickerHeader: {
-    paddingTop: 60,
+    paddingTop: Spacing.sm,
     paddingHorizontal: 16,
     paddingBottom: 12,
     gap: 4,
@@ -4770,9 +4963,6 @@ const styles = StyleSheet.create({
   pickerTitle: {
     fontSize: 22,
     fontWeight: "900",
-  },
-  pickerHelp: {
-    color: "#666",
   },
   pickerMapWrap: {
     flex: 1,
@@ -4785,7 +4975,6 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 16,
-    backgroundColor: "white",
     justifyContent: "center",
     alignItems: "center",
     shadowColor: "#000",
@@ -4824,12 +5013,6 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 10,
     borderTopWidth: 1,
-    borderTopColor: "#eee",
-    backgroundColor: "white",
-  },
-  pickerCoords: {
-    color: "#444",
-    fontWeight: "700",
   },
   pickerRow: {
     flexDirection: "row",
@@ -4837,22 +5020,15 @@ const styles = StyleSheet.create({
   },
   pickerBtn: {
     flex: 1,
-    backgroundColor: "black",
     paddingVertical: 13,
     borderRadius: 14,
     alignItems: "center",
   },
   pickerBtnGhost: {
-    backgroundColor: "white",
     borderWidth: 1,
-    borderColor: "#ddd",
   },
   pickerBtnText: {
-    color: "white",
     fontWeight: "900",
-  },
-  pickerBtnTextGhost: {
-    color: "black",
   },
   fabIcon: {
     fontSize: 30,

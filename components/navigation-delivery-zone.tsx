@@ -24,13 +24,14 @@ export function OfflineDeliveryZoneMap({ stop, zone }: { stop: LatLng; zone: Lat
       </View>;
 }
 
-export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D, offline = false }: {
+export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D, offline = false, backLabel }: {
   stop: LatLng;
   zone: LatLng;
   onClose: () => void;
   show3D: boolean;
   onChange3D: (show: boolean) => void;
   offline?: boolean;
+  backLabel?: string;
 }) {
   const { colors, colorScheme } = useAppTheme();
   const [mapType, setMapType] = useState<"standard" | "hybrid">("hybrid");
@@ -44,6 +45,7 @@ export function NavigationDeliveryZone({ stop, zone, onClose, show3D, onChange3D
       deliveryZoneLatitude: zone.latitude,
       deliveryZoneLongitude: zone.longitude,
       onBack: onClose,
+      backLabel,
       onOpen2D: () => onChange3D(false),
     }} />;
   }

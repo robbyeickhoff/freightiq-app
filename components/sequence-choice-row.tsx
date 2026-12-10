@@ -4,11 +4,12 @@ import { AppIcon } from "@/components/ui/app-icon";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 
-export function SequenceChoiceRow({ label, detail, selected, checked, expanded, disabled, onPress, large, roomy }: {
+export function SequenceChoiceRow({ label, detail, selected, checked, expanded, disabled, onPress, large, roomy, destructive }: {
   label: string;
   detail?: string;
   large?: boolean;
   roomy?: boolean;
+  destructive?: boolean;
   selected?: boolean;
   checked?: boolean;
   expanded?: boolean;
@@ -19,7 +20,7 @@ export function SequenceChoiceRow({ label, detail, selected, checked, expanded, 
   const content = (
     <>
       <View style={styles.copy}>
-        <Text style={[styles.label, large && styles.largeLabel, { color: colors.textPrimary }]}>{label}</Text>
+        <Text style={[styles.label, large && styles.largeLabel, { color: destructive ? colors.danger : colors.textPrimary }]}>{label}</Text>
         {detail ? <Text style={[large ? Typography.body : Typography.supporting, { color: colors.textSecondary }]}>{detail}</Text> : null}
       </View>
       {checked !== undefined ? (

@@ -56,7 +56,7 @@ function visit(node: ts.Node) {
   if (
     ts.isCallExpression(node) &&
     node.expression.getText(routeSource) === "useEffect" &&
-    node.arguments[0]?.getText(routeSource).includes("void readFreightIqRouteStops(ids)")
+    node.arguments[0]?.getText(routeSource).includes("await readFreightIqRouteStops(ids, controller.signal)")
   ) {
     effect = node.arguments[0].getText(routeSource);
   }
@@ -74,7 +74,11 @@ for (const cancelled of [false, true]) {
       reject = r;
     });
     const context = vm.createContext({
-      route,
+      routeDetailsFocused: true,
+      routeStopIdsKey: JSON.stringify(route.stops.map((stop) => stop.id)),
+      AbortController,
+      FreightIqReadError: class extends Error {},
+      clearTimeout,
       readFreightIqRouteStops: () => pending,
       setUnavailableStopIds: () => assert.fail("Read refusal must not classify stops as missing"),
       refreshStops: () => assert.fail("Read refusal must not overwrite the route"),
@@ -92,6 +96,6 @@ for (const cancelled of [false, true]) {
       route.stops.map((stop) => stop.id),
       ["second", "first"],
     );
-    assert.deepEqual(errors, cancelled ? [] : ["Please wait 12 seconds."]);
+    assert.deepEqual(errors, cancelled ? [null] : [null, "Please wait 12 seconds."]);
   });
 }

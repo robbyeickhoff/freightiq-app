@@ -718,6 +718,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const [failedSearchSources, setFailedSearchSources] = useState<string[]>([]);
   const [searchReadMessage, setSearchReadMessage] = useState<string | null>(null);
   const [searchInputFocused, setSearchInputFocused] = useState(false);
+  const [recentsExpanded, setRecentsExpanded] = useState(false);
   const recentSearchEmpty = !query.trim();
   useEffect(() => {
     if (!__DEV__ || !searchInputFocused) return;
@@ -3207,14 +3208,10 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   ];
   const selectedCoreIntelCount = selectedCoreIntel.filter((item) => item.complete).length;
   const selectedCoreIntelStatus = selectedReportStatsLoading
-    ? "Checking core intel"
+    ? "Checking fields…"
     : selectedReportStatsUnavailable
-      ? "Core intel unavailable"
-      : selectedCoreIntelCount === 4
-        ? "Core intel complete"
-        : selectedCoreIntelCount === 3
-          ? "3 of 4 core intel"
-          : "Needs core intel";
+      ? "Fields unavailable"
+      : `${selectedCoreIntelCount} of 4 fields`;
 
   useEffect(() => {
     if (!entranceHighlightOn) return;
@@ -3803,9 +3800,13 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
           value={query}
           onChangeText={(value) => {
             if (selectedStopId || tempSearchPin) prepareForNewSearch();
+            if (value.trim()) setRecentsExpanded(false);
             setQuery(value);
           }}
-          onBlur={() => setSearchInputFocused(false)}
+          onBlur={() => {
+            setSearchInputFocused(false);
+            setRecentsExpanded(false);
+          }}
           onFocus={() => {
             prepareForNewSearch();
             setSearchInputFocused(true);
@@ -3833,7 +3834,10 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
           <AppCard contentStyle={styles.scopeCard} elevation="floating">
             <AppSegmentedControl
               accessibilityLabel="Search scope"
-              onChange={setSearchScope}
+              onChange={scope => {
+                setRecentsExpanded(false);
+                setSearchScope(scope);
+              }}
               options={SEARCH_SCOPE_OPTIONS}
               segmentStyle={styles.scopeSegment}
               textStyle={styles.scopeLabel}
@@ -3845,41 +3849,55 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         {isHomeSearch && userId ? <HomeBaseNavigationShortcut key={userId} userId={userId} searchResult /> : null}
 
         {userId && searchInputFocused && !query.trim() &&
-          (searchScope === "all" || searchScope === "stops") ? (
-          <AppCard contentStyle={styles.recentCard} elevation="floating">
-            <View style={styles.recentHeader}>
-              <Text accessibilityRole="header" style={[styles.recentTitle, { color: colors.textPrimary }]}>Recents</Text>
-              {recent.length ? (
-                <AppButton accessibilityLabel="Clear recent stops" onPress={() => clearRecentStops(userId)}
-                  size="compact" variant="tertiary">Clear</AppButton>
-              ) : null}
-            </View>
-            {recent.length === 0 ? (
-              <Text style={{ color: colors.textSecondary }}>Saved stops you open will appear here.</Text>
-            ) : null}
-            <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 200 }}>
-              {recent.map(entry => {
-                const stop = pins.find(pin => pin.id === entry.id) ?? entry;
-                return (
-                  <Pressable accessibilityRole="button" key={stop.id}
-                    style={[styles.recentRow, { borderTopColor: colors.border }]}
-                    onPress={() => selectFreightIqSearchResult(stop)}>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={[styles.recentName, { color: colors.textPrimary }]} numberOfLines={1}>
-                        {displayStopName(stop.name)}
-                      </Text>
-                      {stop.address ? (
-                        <Text style={[styles.recentMeta, { color: colors.textSecondary }]} numberOfLines={1}>
-                          {formatAddressForDisplay(stop.address)}
+          (searchScope === "all" || searchScope === "stops") &&
+          recent.length > 0 ? (
+          !recentsExpanded ? (
+            <AppButton size="compact" variant="secondary" style={{ alignSelf: "flex-start" }}
+              accessibilityState={{ expanded: false }} onPress={() => setRecentsExpanded(true)}>
+              <Text style={[Typography.buttonLabel, { color: colors.textPrimary }]}>Recents</Text>
+              <View style={{ transform: [{ rotate: "90deg" }] }}>
+                <AppIcon name="chevronRight" color={colors.textSecondary} size={16} />
+              </View>
+            </AppButton>
+          ) : (
+            <AppCard contentStyle={styles.recentCard} elevation="floating">
+              <View style={styles.recentHeader}>
+                <AppButton size="compact" variant="tertiary" accessibilityState={{ expanded: true }}
+                  onPress={() => setRecentsExpanded(false)}>
+                  <Text style={[Typography.buttonLabel, { color: colors.textPrimary }]}>Recents</Text>
+                  <View style={{ transform: [{ rotate: "-90deg" }] }}>
+                    <AppIcon name="chevronRight" color={colors.textSecondary} size={16} />
+                  </View>
+                </AppButton>
+                <AppButton accessibilityLabel="Clear recent stops" onPress={() => {
+                  setRecentsExpanded(false);
+                  clearRecentStops(userId);
+                }} size="compact" variant="tertiary">Clear</AppButton>
+              </View>
+              <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 200 }}>
+                {recent.map(entry => {
+                  const stop = pins.find(pin => pin.id === entry.id) ?? entry;
+                  return (
+                    <Pressable accessibilityRole="button" key={stop.id}
+                      style={[styles.recentRow, { borderTopColor: colors.border }]}
+                      onPress={() => selectFreightIqSearchResult(stop)}>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={[styles.recentName, { color: colors.textPrimary }]} numberOfLines={1}>
+                          {displayStopName(stop.name)}
                         </Text>
-                      ) : null}
-                    </View>
-                    <AppIcon name="chevronRight" color={colors.textSecondary} size={18} />
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </AppCard>
+                        {stop.address ? (
+                          <Text style={[styles.recentMeta, { color: colors.textSecondary }]} numberOfLines={1}>
+                            {formatAddressForDisplay(stop.address)}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <AppIcon name="chevronRight" color={colors.textSecondary} size={18} />
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </AppCard>
+          )
         ) : null}
 
         {mergeMode && mergeSourceStopId ? (
@@ -4170,25 +4188,38 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                         usesAccessibilityLayout && styles.previewAccessibilityStack,
                       ]}
                     >
-                      <View style={styles.previewCompletionCopy}>
-                        <AppIcon
-                          color={
-                            selectedCoreIntelCount === 4 ? colors.success : colors.textSecondary
-                          }
-                          name={selectedCoreIntelCount === 4 ? "check" : "incomplete"}
-                          size={18}
-                        />
-                        <Text style={[styles.previewCompletionText, { color: colors.textPrimary }]}>
-                          {selectedCoreIntelStatus}
-                        </Text>
-                      </View>
-                      <Text
-                        style={[styles.previewCompletionCount, { color: colors.textSecondary }]}
-                      >
-                        {selectedReportStatsLoading || selectedReportStatsUnavailable
-                          ? "— of 4"
-                          : `${selectedCoreIntelCount} of 4`}
+                      <Text style={[styles.previewCompletionCount, { color: colors.textSecondary }]}>
+                        {selectedCoreIntelStatus}
                       </Text>
+                      <AppButton
+                        size="compact"
+                        accessibilityLabel={selectedCoreIntelCount === 4 ? "Edit Core Intel" : "Add Core Intel"}
+                        style={{ alignSelf: "flex-start", maxWidth: "100%", borderColor: colors.accentStrong }}
+                        onPress={async () => {
+                          if (!(await requireSignedIn())) return;
+
+                          router.push({
+                            pathname: "/(tabs)/stop",
+                            params: {
+                              id: selectedStop?.id,
+                              lat: String(selectedStop?.lat),
+                              lng: String(selectedStop?.lng),
+                              name: selectedStop?.name,
+                              address: selectedStop?.address ?? "",
+                              quickIntel: "1",
+                              openedAt: String(Date.now()),
+                              returnToPreview: "1",
+                              previewRouteOrigin: routePreviewReturnView ?? undefined,
+                            },
+                          });
+                        }}
+                        variant="secondary"
+                      >
+                        <Text style={[Typography.buttonLabel, { color: colors.textPrimary, flexShrink: 1 }]}>
+                          {selectedCoreIntelCount === 4 ? "Edit Core Intel" : "Add Core Intel"}
+                        </Text>
+                        <AppIcon name="chevronRight" color={colors.accentStrong} size={16} />
+                      </AppButton>
                     </View>
 
                     <View style={styles.previewCoreGrid}>
@@ -4260,36 +4291,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                     </View>
                   </View>
                 )}
-
-                {selectedStop?.id !== "temp-search-result" &&
-                selectedReportStatsStatus === "resolved" &&
-                selectedEntranceStatus === "resolved" &&
-                selectedCoreIntelCount < 4 ? (
-                  <AppButton
-                    fullWidth
-                    onPress={async () => {
-                      if (!(await requireSignedIn())) return;
-
-                      router.push({
-                        pathname: "/(tabs)/stop",
-                        params: {
-                          id: selectedStop?.id,
-                          lat: String(selectedStop?.lat),
-                          lng: String(selectedStop?.lng),
-                          name: selectedStop?.name,
-                          address: selectedStop?.address ?? "",
-                          quickIntel: "1",
-                          openedAt: String(Date.now()),
-                          returnToPreview: "1",
-                          previewRouteOrigin: routePreviewReturnView ?? undefined,
-                        },
-                      });
-                    }}
-                    variant="secondary"
-                  >
-                    Add missing core intel
-                  </AppButton>
-                ) : null}
 
                 {selectedStop?.id === "temp-search-result" ? (
                   <View style={{ gap: 8 }}>
@@ -5173,7 +5174,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
 
-  recentTitle: { fontWeight: "900", fontSize: 16 },
 
   recentRow: {
     flexDirection: "row",
@@ -5561,19 +5561,8 @@ const styles = StyleSheet.create({
     gap: 12,
   },
 
-  previewCompletionCopy: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    flex: 1,
-  },
-
-  previewCompletionText: {
-    fontSize: 13,
-    fontWeight: "800",
-  },
-
   previewCompletionCount: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: "700",
   },

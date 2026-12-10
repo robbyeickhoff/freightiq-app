@@ -109,3 +109,20 @@ test('numbered highway aliases keep house, route family, number, direction and u
     assert.equal(result.result.candidates.length, 0, street);
   }
 });
+
+test('numbered street variants are retried after cleaning office punctuation', async () => {
+ const c=feature({name:'120 Third Avenue',full_address:'120 Third Avenue, Postal Town, CO 80000'});
+ c.properties.context.address.name='120 Third Avenue';
+ const r=await run({...input,street:'120 3rd Ave,, OFC'},url=>url.searchParams.get('address_line1')==='120 third Ave'?[c]:[]);
+ assert.equal(r.urls[0].searchParams.get('address_line1'),'120 3rd Ave');
+ assert.equal(r.requests,2);
+ assert.equal(r.result.candidates.length,1);
+ assert.equal(r.result.precise,true);
+});
+
+test('a close map street typo can be chosen and is not auto-applied', async () => {
+ const c=feature();
+ const r=await run({...input,street:'120 N Exampel St'},()=>[c]);
+ assert.equal(r.result.candidates.length,1);
+ assert.equal(r.result.precise,false);
+});

@@ -3,7 +3,7 @@ import { useManifestDraftSummary } from "@/utils/use-manifest-draft-summary";
 import { abbreviateAddress, displayRouteStreet, displayStopName } from "@/utils/address-display";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import type { BottomTabNavigationProp } from "expo-router/js-tabs";
-import { useNavigation, type ParamListBase } from "expo-router/react-navigation";
+import { useIsFocused, useNavigation, type ParamListBase } from "expo-router/react-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   Alert,
@@ -24,7 +24,7 @@ import MapView, { Marker, type MapViewProps, type Region } from "react-native-ma
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { useRouteLearningPilotAccess } from "@/utils/use-route-learning-pilot-access";
-import { sameDeliveryOrder } from "@/utils/route-correction-evidence";
+import { crossedStops, sameDeliveryOrder } from "@/utils/route-correction-evidence";
 import { SequenceCorrectionPrompt } from "@/components/sequence-correction-prompt";
 import { TodayRouteSuggestion } from "@/components/today-route-suggestion";
 import { MAX_SUGGESTION_STOPS } from "@/utils/today-route-suggestion";
@@ -50,7 +50,7 @@ import { useTodayRoute } from "@/context/todays-route-context";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { recordFoundingDriverActivity } from "@/utils/founding-driver-activity";
 import { readFreightIqRouteStops, readFreightIqStopReports } from "@/utils/freightiq-stop-reads";
-import { freightIqReadMessage } from "@/utils/freightiq-read-protocol";
+import { FreightIqReadError, freightIqReadMessage } from "@/utils/freightiq-read-protocol";
 import {
   availableNavigationProviders,
   navigationProviderLabel,
@@ -60,7 +60,7 @@ import {
 } from "@/utils/navigation-apps";
 import type { TodayRouteStop } from "@/utils/todays-route";
 import { hasEmbeddedNavigation } from "@/utils/embedded-navigation";
-import { SequenceChoiceRow } from "@/components/sequence-choice-row";
+import { SequenceChoiceRow, SequenceRowDivider } from "@/components/sequence-choice-row";
 import { OfflineRouteDownload } from "@/components/offline-route-download";
 import { orderedNavigationStops } from "@/utils/route-plan";
 import { RoutePlanSheet } from "@/components/route-plan-sheet";
@@ -244,9 +244,9 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   const [trackRouteMarkerChanges, setTrackRouteMarkerChanges] = useState(Platform.OS === "android");
   const [showRouteList, setShowRouteList] = useState(true);
   const [sequencing, setSequencing] = useState(false);
-  const sequenceStart = useRef<{ userId: string | null; routeKey: string; ids: string[]; movedIds: Set<string> } | null>(null);
+  const sequenceStart = useRef<{ userId: string | null; routeKey: string; ids: string[]; moves: Map<string, Set<string>> } | null>(null);
   const [correctionPrompt, setCorrectionPrompt] = useState<{
-    userId: string; routeKey: string; before: string[]; stops: TodayRouteStop[]; movedIds: string[];
+    userId: string; routeKey: string; before: string[]; stops: TodayRouteStop[]; movedIds: string[]; relativeMoves: Record<string, string>;
   } | null>(null);
   const [positionStopId, setPositionStopId] = useState<string | null>(null);
   const [sequenceSaving, setSequenceSaving] = useState(false);
@@ -297,19 +297,28 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     return navigation.addListener("tabPress", () => setShowRouteList(true));
   }, [isTab, navigation]);
 
+  const routeDetailsFocused = useIsFocused();
+  // Refresh when the stops change, not when refreshed details or drag order
+  // produce a new array for the same stops.
+  const routeStopIdsKey = JSON.stringify(
+    [...new Set(route.stops.filter((stop) => stop.freightIqStop !== false).map((stop) => stop.id))].sort(),
+  );
+
   useEffect(() => {
-    const ids = route.stops.filter((stop) => stop.freightIqStop !== false).map((stop) => stop.id);
-    if (ids.length === 0) {
+    if (!routeDetailsFocused) return;
+    const ids: string[] = JSON.parse(routeStopIdsKey);
+    setRouteReadError(null);
+    if (!ids.length) {
       setUnavailableStopIds(new Set());
-      setRouteReadError(null);
       return;
     }
 
-    let mounted = true;
-    void readFreightIqRouteStops(ids)
-      .then((data) => {
-        if (!mounted) return;
-        setRouteReadError(null);
+    const controller = new AbortController();
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    async function refreshRouteDetails(retryTransientFailure: boolean) {
+      try {
+        const data = await readFreightIqRouteStops(ids, controller.signal);
+        if (controller.signal.aborted) return;
         const rows = data.map((row) => ({
           address: row.address ?? "",
           id: row.id,
@@ -319,16 +328,24 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
         }));
         setUnavailableStopIds(new Set(ids.filter((id) => !rows.some((row) => row.id === id))));
         void refreshStops(rows).catch(() => undefined);
-      })
-      .catch((error) => {
-        if (mounted)
-          setRouteReadError(freightIqReadMessage(error, "Could not refresh stop information."));
-      });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const transient = error instanceof FreightIqReadError &&
+          ["FREIGHTIQ_READ_ABORTED", "FREIGHTIQ_READ_UNAVAILABLE", "57014", "PGRST003"].includes(error.code);
+        if (transient && retryTransientFailure) {
+          retryTimer = setTimeout(() => void refreshRouteDetails(false), 1500);
+          return;
+        }
+        setRouteReadError(freightIqReadMessage(error, "Could not refresh stop information."));
+      }
+    }
 
+    void refreshRouteDetails(true);
     return () => {
-      mounted = false;
+      controller.abort();
+      clearTimeout(retryTimer);
     };
-  }, [refreshStops, route.stops, routeReadRetry]);
+  }, [refreshStops, route.createdAt, routeDetailsFocused, routeStopIdsKey, routeReadRetry, userId]);
 
   const upcoming = useMemo(
     () => route.stops.filter((stop) => stop.status === "upcoming"),
@@ -706,19 +723,29 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   function toggleSequencing() {
     const ids = upcoming.map(stop => stop.id);
     if (!sequencing) {
-      sequenceStart.current = { userId, routeKey, ids, movedIds: new Set() };
+      sequenceStart.current = { userId, routeKey, ids, moves: new Map() };
       setSequencing(true);
       return;
     }
     setSequencing(false);
     const start = sequenceStart.current;
-    sequenceStart.current = null;
     if (canSuggestOrder && userId && start?.userId === userId && start.routeKey === routeKey &&
         ids.length >= 3 && ids.length <= MAX_SUGGESTION_STOPS && ids.length === start.ids.length &&
         ids.every(id => start.ids.includes(id)) && !sameDeliveryOrder(start.ids, ids)) {
-      const movedIds = [...start.movedIds].filter(id => ids.indexOf(id) !== start.ids.indexOf(id));
-      if (movedIds.length) setCorrectionPrompt({ userId, routeKey, before: start.ids, stops: upcoming, movedIds });
+      const relativeMoves: Record<string, string> = {};
+      const movedIds = [...start.moves].flatMap(([id, crossed]) => {
+        if (ids.indexOf(id) !== start.ids.indexOf(id)) return [id];
+        const [anchor] = crossedStops(start.ids, ids, id, [...crossed].reverse());
+        if (!anchor) return [];
+        relativeMoves[id] = anchor;
+        return [id];
+      });
+      if (movedIds.length) {
+        setCorrectionPrompt({ userId, routeKey, before: start.ids, stops: upcoming, movedIds, relativeMoves });
+        return;
+      }
     }
+    sequenceStart.current = null;
   }
 
   async function saveSequence(stops: TodayRouteStop[], suggestedFrom?: string[], movedId?: string) {
@@ -732,10 +759,16 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
         setAppliedSequence({ userId, routeKey, ids });
         if (sequenceStart.current) {
           sequenceStart.current.ids = ids;
-          sequenceStart.current.movedIds.clear();
+          sequenceStart.current.moves.clear();
         }
-      } else if (movedId) {
-        sequenceStart.current?.movedIds.add(movedId);
+      } else if (movedId && sequenceStart.current) {
+        const moves = sequenceStart.current.moves;
+        const crossed = moves.get(movedId) ?? new Set<string>();
+        for (const id of crossedStops(upcoming.map(stop => stop.id), ordered.map(stop => stop.id), movedId)) {
+          crossed.delete(id);
+          crossed.add(id);
+        }
+        moves.set(movedId, crossed);
       }
       return true;
     } catch {
@@ -972,9 +1005,11 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <View style={[styles.headerCopy, isTab && styles.headerCopyTab]}>
           <Text style={[styles.title, { color: colors.textPrimary }]}>Today’s Route</Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            {completed.length} of {route.stops.length} done
-          </Text>
+          {!routeComplete ? (
+            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+              {completed.length} of {route.stops.length} done
+            </Text>
+          ) : null}
         </View>
         <AppButton size="icon" variant="tertiary" accessibilityLabel="Add stop" onPress={() => { setRoutePlanMode("search"); setRoutePlanOpen(true); }}>
           <AppIcon name="add" color={colors.accentStrong} />
@@ -1004,11 +1039,18 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
       {routeReadError ? (
         <View style={styles.staleBanner}>
           <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>
-            {routeReadError} Your route and stop order are unchanged.
+            {routeReadError.startsWith("Request cancelled")
+              ? "Stop details took too long to load."
+              : routeReadError}
           </Text>
-          <AppButton variant="tertiary" onPress={() => setRouteReadRetry((value) => value + 1)}>
-            Try again
-          </AppButton>
+          <View style={styles.sequenceActions}>
+            <AppButton size="compact" variant="secondary" onPress={() => {
+              setRouteReadError(null);
+              setRouteReadRetry((value) => value + 1);
+            }}>
+              Try Again
+            </AppButton>
+          </View>
         </View>
       ) : null}
       {isStale ? (
@@ -1297,7 +1339,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
           data={upcoming}
           extraData={openStopId}
           keyExtractor={(item) => item.id}
-          ListHeaderComponent={
+          ListHeaderComponent={routeComplete ? null : (
             <View style={styles.listHeader}>
               {nextStop ? (
                 <>
@@ -1344,17 +1386,26 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                     </Text>
                   ) : null}
                 </>
-              ) : (
-                <Text accessibilityRole="header" style={[styles.allDone, { color: colors.success }]}>All stops completed</Text>
-              )}
+              ) : null}
             </View>
-          }
+          )}
           ListFooterComponent={sequencing && !routeComplete ? null :
             <View style={[styles.footer, routeComplete && styles.completedFooter]}>
               {completed.length > 0 ? (
                 <>
                   <AppCard clipContent>
-                    <SequenceChoiceRow large label="Completed Stops" expanded={completedExpanded}
+                    {routeComplete ? (
+                      <>
+                        <View style={styles.completionStatus}>
+                          <AppIcon name="complete" size={22} color={colors.success} />
+                          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.success, flexShrink: 1 }]}>
+                            All stops completed
+                          </Text>
+                        </View>
+                        <SequenceRowDivider />
+                      </>
+                    ) : null}
+                    <SequenceChoiceRow large label={routeComplete ? `Completed Stops · ${completed.length}` : "Completed Stops"} expanded={completedExpanded}
                       onPress={() => setCompletedDisclosure({ key: completedDisclosureKey, expanded: !completedExpanded })} />
                   </AppCard>
                   {completedExpanded ? completed.map((stop) => (
@@ -1399,15 +1450,24 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                 </>
               ) : null}
               {routeComplete ? (
-                <AppCard contentStyle={styles.completedRouteActions}>
-                  {userId && isReady ? <HomeBaseNavigationShortcut key={userId} userId={userId} /> : null}
-                  <AppButton size="compact" variant="secondary" disabled={!isReady}
-                    style={{ alignSelf: "flex-start", maxWidth: "100%", borderRadius: 22, borderColor: colors.danger }}
-                    textStyle={{ ...Typography.supporting, fontWeight: "700", color: colors.danger }} onPress={confirmClearRoute}>
-                    Clear Today’s Route
-                  </AppButton>
-                  {isReady ? offlineAction : null}
-                </AppCard>
+                <>
+                  {userId && isReady ? (
+                    <View style={styles.homeBaseAction}>
+                      <HomeBaseNavigationShortcut key={userId} userId={userId} />
+                    </View>
+                  ) : null}
+                  <AppCard clipContent>
+                    {canImportManifest ? (
+                      <>
+                        <SequenceChoiceRow label={hasPendingManifest ? "Manifest draft · Review" : "Import Manifest"}
+                          onPress={() => router.push("/import-manifest")} />
+                        <SequenceRowDivider />
+                      </>
+                    ) : null}
+                    {isReady ? offlineAction : null}
+                    <SequenceChoiceRow label="Clear Today’s Route" destructive disabled={!isReady} onPress={confirmClearRoute} />
+                  </AppCard>
+                </>
               ) : (
                 <AppButton size="compact" onPress={confirmClearRoute}
                   textStyle={{ color: colors.danger }}
@@ -1424,7 +1484,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
         />
       )}
 
-      {!sequencing ? <View style={styles.routeUtilities}>
+      {!sequencing && !routeComplete ? <View style={styles.routeUtilities}>
         {canImportManifest ? (
           <View style={styles.manifestToolbar}>
             <AppButton
@@ -1441,7 +1501,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
             </AppButton>
           </View>
         ) : null}
-        {!routeComplete ? offlineAction : null}
+        {offlineAction}
       </View> : null}
 
       {!sequencing && upcoming.length > 0 ? <View style={[styles.executionBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
@@ -1497,7 +1557,15 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
         correctionPrompt.routeKey === `${route.date}:${route.createdAt}` &&
         sameDeliveryOrder(correctionPrompt.stops.map(stop => stop.id), upcoming.map(stop => stop.id)) ? (
           <SequenceCorrectionPrompt {...correctionPrompt} canShare={canUseLearningPilot}
-            onClose={() => setCorrectionPrompt(null)} />
+            onBackToSequence={savedIds => {
+              savedIds.forEach(id => sequenceStart.current?.moves.delete(id));
+              setCorrectionPrompt(null);
+              setSequencing(true);
+            }}
+            onClose={() => {
+              sequenceStart.current = null;
+              setCorrectionPrompt(null);
+            }} />
         ) : null}
       <Modal visible={Boolean(positionStopId)} animationType="slide" onRequestClose={() => setPositionStopId(null)}>
         <SafeAreaProvider>
@@ -1762,7 +1830,8 @@ const styles = StyleSheet.create({
   routeActionLabel: { ...Typography.buttonLabel },
   footer: { gap: Spacing.sm, paddingTop: Spacing.md },
   completedFooter: { paddingTop: 0 },
-  completedRouteActions: { alignItems: "flex-start", gap: Spacing.sm, padding: Spacing.md },
+  completionStatus: { flexDirection: "row", alignItems: "center", gap: Spacing.sm, padding: Spacing.md },
+  homeBaseAction: { alignItems: "center" },
   completedCard: {
     alignItems: "center",
     flexDirection: "row",
@@ -1774,7 +1843,6 @@ const styles = StyleSheet.create({
   completedCopy: { flex: 1 },
   completedActions: { alignItems: "center", flexDirection: "row", gap: Spacing.xs },
   completedName: { ...Typography.supporting, fontWeight: "600" },
-  allDone: { ...Typography.sectionTitle, textAlign: "center" },
   emptyState: {
     alignItems: "center",
     flex: 1,

@@ -20,3 +20,19 @@ test('other links and navigation starts remain untouched', () => {
     assert.equal(redirect({path, initial: true}), path);
   }
 });
+
+test('warm Island tap leaves the focused guidance screen and its destination intact', () => {
+  const releaseNavigation = context.exports.preserveFocusedNavigation();
+  try {
+    for (const path of ['mfi://active-navigation?fromLiveActivity=1', 'mfi-dev://active-navigation?fromLiveActivity=1']) {
+      assert.equal(redirect({path, initial: false}), '');
+      assert.equal(redirect({path, initial: true}), '/');
+    }
+    const direct = 'mfi://active-navigation?direct=home-base';
+    assert.equal(redirect({path: direct, initial: false}), direct);
+  } finally {
+    releaseNavigation();
+  }
+  const warmLink = 'mfi://active-navigation?fromLiveActivity=1';
+  assert.equal(redirect({path: warmLink, initial: false}), warmLink);
+});

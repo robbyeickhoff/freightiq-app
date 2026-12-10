@@ -22,6 +22,7 @@ export type EmbeddedYardView = {
   deliveryZoneLatitude: number;
   deliveryZoneLongitude: number;
   onBack: () => void;
+  backLabel?: string;
   onOpen2D: () => void;
 };
 
@@ -56,13 +57,14 @@ export function YardView3D({ embedded }: { embedded?: EmbeddedYardView }) {
       : "stop-intel";
   const returnToPreview = String(params.returnToPreview ?? "") === "1";
   const fromGuidance = params.fromGuidance === "1";
+  const fromCoreIntel = params.fromCoreIntel === "1";
   const returnLabel =
-    fromGuidance ? "Back to Intel"
+    embedded?.backLabel ?? (fromCoreIntel ? "Back to Core Intel" : fromGuidance ? "Back to Intel"
       : embedded ? "Back to Intel" : deliveryZoneSource === "preview"
       ? "Back to Stop"
       : deliveryZoneSource === "route"
         ? "Back to Route Map"
-        : "Back to Intel";
+        : "Back to Intel");
   const isEnabled = supportsYardView3D();
   const hasValidCoordinates = [
     stopLatitude,
@@ -120,6 +122,7 @@ export function YardView3D({ embedded }: { embedded?: EmbeddedYardView }) {
 
   function open2DMap() {
     if (embedded) { embedded.onOpen2D(); return; }
+    if (fromCoreIntel) { router.back(); return; }
     router.replace({
       pathname: "/(tabs)/(map)",
       params: {

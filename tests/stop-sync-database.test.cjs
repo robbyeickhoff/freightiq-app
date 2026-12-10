@@ -38,6 +38,16 @@ test(
         fs.readFileSync("supabase/migrations/20261130174800_add_offline_stop_changes.sql", "utf8"),
       );
       await db.exec(fs.readFileSync('supabase/migrations/20261130175050_limit_offline_stop_sync_responses.sql','utf8'));
+      await db.exec(
+        fs.readFileSync("supabase/migrations/20261210131953_bound_offline_stop_sync_lock_wait.sql", "utf8"),
+      );
+      await db.exec(
+        fs.readFileSync("supabase/migrations/20261210132548_avoid_waiting_on_offline_stop_sync_locks.sql", "utf8"),
+      );
+      const { rows: [syncFunction] } = await db.query(
+        "select proconfig from pg_proc where oid = 'public.apply_offline_stop_change_v1(uuid,uuid,text,text,jsonb,jsonb,uuid)'::regprocedure",
+      );
+      assert.ok(syncFunction.proconfig.includes("lock_timeout=500ms"));
     let id = 1;
       const ids = () => `10000000-0000-4000-8000-${String(id++).padStart(12, "0")}`;
       const apply = async (change, kind, payload, expected = {}, after = null) =>

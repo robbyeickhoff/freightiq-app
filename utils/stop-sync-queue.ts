@@ -90,6 +90,8 @@ export async function updateStopChange(
   });
 }
 const running = new Set<string>();
+const retryAfter = new Map<string, number>();
+const retryDelayMs = 30_000;
 export async function drainStopChanges(
   userId: string,
   deps: {
@@ -97,9 +99,12 @@ export async function drainStopChanges(
     apply: (item: StopChange) => Promise<unknown>;
     synced: (item: StopChange) => void;
     storage?: Storage;
+    now?: () => number;
   },
 ) {
-  if (running.has(userId)) return;
+  const now = deps.now ?? Date.now;
+  if (running.has(userId) || now() < (retryAfter.get(userId) ?? 0)) return;
+  retryAfter.delete(userId);
   running.add(userId);
   try {
     const items = await loadStopChanges(userId, deps.storage);
@@ -123,13 +128,17 @@ export async function drainStopChanges(
           if (error?.code === "40001" && error.details) conflict = JSON.parse(error.details);
         } catch {}
         const permanent = ["40001", "42501", "22023", "23505"].includes(error?.code);
+        if (!permanent) {
+          retryAfter.set(userId, now() + retryDelayMs);
+          return;
+        }
         await updateStopChange(
           userId,
           item.id,
           {
-            state: permanent ? "review" : "waiting",
+            state: "review",
             conflict,
-            message: permanent ? "This change needs review. Your local copy is safe." : undefined,
+            message: "This change needs review. Your local copy is safe.",
           },
           deps.storage,
         );

@@ -1,6 +1,7 @@
 """Local OR-Tools service for FreightIQ's Suggest Order preview."""
 import json
 import math
+import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -48,7 +49,7 @@ def solve(costs, finish):
     params = pywrapcp.DefaultRoutingSearchParameters()
     params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
     params.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
-    params.time_limit.FromMilliseconds(350)
+    params.time_limit.FromSeconds(1)
     solution = routing.SolveWithParameters(params)
     if not solution:
         return None
@@ -84,7 +85,10 @@ def sequence(payload):
     }
 
 
-OWNER_ACCESS_URL = "https://finjqunyuyfxiesumuxk.supabase.co/functions/v1/extract-mobile-manifest"
+PILOT_ACCESS_URL = (
+    "https://finjqunyuyfxiesumuxk.supabase.co/rest/v1/"
+    "route_learning_pilot_accounts?select=user_id&limit=1"
+)
 
 
 class handler(BaseHTTPRequestHandler):
@@ -93,15 +97,19 @@ class handler(BaseHTTPRequestHandler):
         if not authorization.startswith("Bearer ") or len(authorization) > 8192:
             self.send_error(401)
             return
+        api_key = os.environ.get("SUPABASE_PUBLISHABLE_KEY")
+        if not api_key:
+            self.send_error(503)
+            return
+        # The signed-in user's RLS policy exposes only their own membership row.
         request = Request(
-            OWNER_ACCESS_URL,
-            data=b'{"action":"access"}',
-            headers={"Authorization": authorization, "Content-Type": "application/json"},
-            method="POST",
+            PILOT_ACCESS_URL,
+            headers={"Authorization": authorization, "apikey": api_key},
         )
         try:
             with urlopen(request, timeout=2) as response:
-                allowed = json.load(response).get("allowed") is True
+                membership = json.load(response)
+                allowed = isinstance(membership, list) and len(membership) == 1
         except (URLError, ValueError, TimeoutError):
             allowed = False
         if not allowed:

@@ -1,8 +1,9 @@
+import { preserveFocusedNavigation } from "./+native-intent";
 import { abbreviateAddress, abbreviateRoadText, displayPreviewInstruction, displayRouteStreet, displayStopName } from "@/utils/address-display";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { requireNativeView } from "expo";
 import * as Location from "expo-location";
-import { Redirect, Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActionSheetIOS, Platform, ActivityIndicator, Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewProps } from "react-native";
 import MapView, { Marker, Polyline } from "react-native-maps";
@@ -19,6 +20,7 @@ import { QUICK_OPERATIONS_REPORTS } from "@/utils/operations-board";
 import { embeddedNavigationModule, hasEmbeddedNavigation } from "@/utils/embedded-navigation";
 import { RoutePlanSheet } from "@/components/route-plan-sheet";
 import type { TodayRouteStop } from "@/utils/todays-route";
+import { navigationSpeedLimits } from "@/utils/verified-speed-limits";
 import { readDirectNavigation } from "@/utils/direct-navigation";
 import { readNavigationRoadRestriction } from "@/utils/stop-road-restriction";
 import { orderedNavigationStops, routePlanSignature, type PlannedLeg, type RouteCoordinate } from "@/utils/route-plan";
@@ -26,6 +28,7 @@ import { orderedNavigationStops, routePlanSignature, type PlannedLeg, type Route
 type Request = {
   id: string; stopId: string; name: string; latitude: number; longitude: number;
   originLatitude: number; originLongitude: number; dark: boolean; preview: boolean;
+  speedLimits: Awaited<ReturnType<typeof navigationSpeedLimits>>;
   restrictedRoad?: RouteCoordinate[]; exclusionPoints?: RouteCoordinate[];
   stops: { id: string; name: string; street: string; latitude: number; longitude: number }[];
 };
@@ -40,6 +43,7 @@ const NavigationView = hasEmbeddedNavigation
 
 export default function ActiveNavigationScreen() {
   const router = useRouter();
+  useFocusEffect(preserveFocusedNavigation);
   const { fromLiveActivity, previewStart, direct, returnTo } =
     useLocalSearchParams<{ fromLiveActivity?: string; previewStart?: string; direct?: string; returnTo?: string }>();
   const directDestination = useMemo(() => readDirectNavigation(direct), [direct]);
@@ -110,9 +114,11 @@ export default function ActiveNavigationScreen() {
         const { restriction, warning } = (active.freightIqStop === false || (directDestination && !directDestination.freightIqStop))
           ? { restriction: null, warning: "" }
           : await readNavigationRoadRestriction(userId, active.id);
+        const speedLimits = await navigationSpeedLimits(userId);
         if (!current) return;
         setRestrictionNotice(restriction ? warning : "");
         const next = {
+          speedLimits,
           restrictedRoad: restriction?.coordinates ?? [],
           exclusionPoints: restriction?.exclusionPoints ?? [],
           id: `${active.id}:${Date.now()}`, stopId: active.id, name: active.name,
@@ -208,7 +214,7 @@ export default function ActiveNavigationScreen() {
       });
     }
   };
-  if (openedByStaleActivity && isReady) {
+  if ((openedByStaleActivity || (direct === undefined && !active)) && isReady) {
     return <Redirect href="/(tabs)/route" />;
   }
 
@@ -246,9 +252,9 @@ export default function ActiveNavigationScreen() {
           {!guidanceStarted && <AppButton variant="secondary" onPress={() => router.back()}>{backLabel}</AppButton>}
         </View> : null}
         {!isReady ? <ActivityIndicator style={styles.emptyState} color={colors.textPrimary} /> : null}
-        {isReady && !active ? <View style={styles.emptyState}>
-          <Text style={[styles.title, { color: colors.textPrimary }]}>{direct !== undefined && !directDestination ? "Destination unavailable" : "No active stop"}</Text>
-          <Text style={{ color: colors.textSecondary }}>{direct !== undefined && !directDestination ? missingDestinationMessage : "Navigation has ended."}</Text>
+        {isReady && direct !== undefined && !directDestination ? <View style={styles.emptyState}>
+          <Text style={[styles.title, { color: colors.textPrimary }]}>Destination unavailable</Text>
+          <Text style={{ color: colors.textSecondary }}>{missingDestinationMessage}</Text>
         </View> : null}
         {!NavigationView && active ? <Text style={{ color: colors.textPrimary }}>Embedded navigation needs the new iPhone development build.</Text> : null}
         {!guidanceStarted && !routeChoice && choices.length > 0 && request && active ? (
@@ -335,7 +341,8 @@ export default function ActiveNavigationScreen() {
             <NavigationAction icon="map" label="Report a Map Issue" onPress={() => setFeedbackRequest((value) => value + 1)} />
           </View>
         </ScrollView> : null}
-      </> : <AppButton onPress={() => router.back()}>Back</AppButton>}
+      </> : <AppButton size="compact" variant="secondary" style={{ alignSelf: "center" }}
+        onPress={() => router.back()}>{returnTo === "route" ? "Back to Route" : "Back to Map"}</AppButton>}
       </View>}
     </SafeAreaView>
   );

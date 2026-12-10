@@ -210,6 +210,48 @@ struct FreightIQNavigationStop: Record {
   @Field var longitude = 0.0
 }
 
+struct FreightIQVerifiedSpeedLimit: Record {
+  @Field var mph = 0
+  @Field var points: [FreightIQRoadCoordinate] = []
+}
+
+private func verifiedSpeedLimit(at location: CLLocation, segments: [FreightIQVerifiedSpeedLimit]) -> Int? {
+  guard (0...15).contains(location.horizontalAccuracy), (0..<360).contains(location.course),
+        (0...5).contains(-location.timestamp.timeIntervalSinceNow) else { return nil }
+  let latitude = location.coordinate.latitude
+  let longitude = location.coordinate.longitude
+  let longitudeScale = 111_320 * cos(latitude * .pi / 180)
+  let course = location.course * .pi / 180
+  let east = sin(course)
+  let north = cos(course)
+  var match: Int?
+  for segment in segments where (5...85).contains(segment.mph) {
+    var matches = false
+    for (index, pair) in zip(segment.points, segment.points.dropFirst()).enumerated() {
+      let (start, end) = pair
+      let x = (start.longitude - longitude) * longitudeScale
+      let y = (start.latitude - latitude) * 111_320
+      let dx = (end.longitude - start.longitude) * longitudeScale
+      let dy = (end.latitude - start.latitude) * 111_320
+      let length = hypot(dx, dy)
+      guard length > 0, (dx * east + dy * north) / length >= 0.7071 else { continue }
+      let projection = -(x * dx + y * dy) / (length * length)
+      // Do not extend the posted zone before its first point or after its last point.
+      guard !(index == 0 && projection < 0),
+            !(index == segment.points.count - 2 && projection > 1) else { continue }
+      let fraction = max(0, min(1, projection))
+      if hypot(x + fraction * dx, y + fraction * dy) <= 15 {
+        matches = true
+        break
+      }
+    }
+    guard matches else { continue }
+    if let match, match != segment.mph { return nil }
+    match = segment.mph
+  }
+  return match
+}
+
 struct FreightIQNavigationRequest: Record {
   @Field var id = ""
   @Field var stopId = ""
@@ -221,6 +263,7 @@ struct FreightIQNavigationRequest: Record {
   @Field var dark = false
   @Field var preview = false
   @Field var stops: [FreightIQNavigationStop] = []
+  @Field var speedLimits: [FreightIQVerifiedSpeedLimit] = []
   @Field var restrictedRoad: [FreightIQRoadCoordinate] = []
   @Field var exclusionPoints: [FreightIQRoadCoordinate] = []
 
@@ -418,6 +461,22 @@ private final class DeliveryNavigationController: NavigationViewController {
     didSet { view.setNeedsLayout() }
   }
   private var cameraStateSubscription: AnyCancellable?
+  var verifiedSpeedLimits: [FreightIQVerifiedSpeedLimit] = []
+  private var speedLimitSubscription: AnyCancellable?
+  private let speedDisplay = UIStackView()
+  private var speedDisplayLeading: NSLayoutConstraint?
+  private var speedDisplayBesideSDKSign: NSLayoutConstraint?
+  private let currentSpeedBadge = UIStackView()
+  private let currentSpeedValue = UILabel()
+  private let currentSpeedUnit = UILabel()
+  private var currentSpeedExpiry: DispatchWorkItem?
+  private let speedLimitBadge = UIStackView()
+  private let speedLimitValue = UILabel()
+  private let speedLimitFormatter: NumberFormatter = {
+    let formatter = NumberFormatter()
+    formatter.roundingIncrement = 5
+    return formatter
+  }()
   var onReportCondition: (() -> Void)?
   private let conditionButton = UIButton(type: .system)
   private var lastHeadingUpBearing: CLLocationDirection?
@@ -427,10 +486,138 @@ private final class DeliveryNavigationController: NavigationViewController {
   private let recenterButton = UIButton(type: .system)
   private var wayNameBottom: NSLayoutConstraint?
 
+  private func configureSpeedLimitBadge() {
+    let legend = UILabel()
+    legend.text = "SPEED\nLIMIT"
+    legend.numberOfLines = 2
+    legend.font = .systemFont(ofSize: 9, weight: .bold)
+    speedLimitValue.font = .monospacedDigitSystemFont(ofSize: 23, weight: .bold)
+    for label in [legend, speedLimitValue] {
+      label.textColor = .black
+      label.textAlignment = .center
+      speedLimitBadge.addArrangedSubview(label)
+    }
+    speedLimitBadge.translatesAutoresizingMaskIntoConstraints = false
+    speedLimitBadge.axis = .vertical
+    speedLimitBadge.alignment = .center
+    speedLimitBadge.isLayoutMarginsRelativeArrangement = true
+    speedLimitBadge.layoutMargins = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
+    speedLimitBadge.backgroundColor = .white
+    speedLimitBadge.layer.borderColor = UIColor.black.cgColor
+    speedLimitBadge.layer.borderWidth = 1.5
+    speedLimitBadge.layer.cornerRadius = 5
+    speedLimitBadge.isUserInteractionEnabled = false
+    speedLimitBadge.isAccessibilityElement = true
+    speedLimitBadge.isHidden = true
+
+    currentSpeedValue.font = .monospacedDigitSystemFont(ofSize: 23, weight: .bold)
+    currentSpeedValue.textColor = UIColor(red: 1, green: 0.82, blue: 0.49, alpha: 1)
+    currentSpeedUnit.font = .systemFont(ofSize: 10, weight: .semibold)
+    currentSpeedUnit.textColor = .white
+    for label in [currentSpeedValue, currentSpeedUnit] {
+      label.textAlignment = .center
+      currentSpeedBadge.addArrangedSubview(label)
+    }
+    currentSpeedBadge.axis = .vertical
+    currentSpeedBadge.alignment = .center
+    currentSpeedBadge.isLayoutMarginsRelativeArrangement = true
+    currentSpeedBadge.layoutMargins = UIEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
+    currentSpeedBadge.backgroundColor = UIColor(red: 0.067, green: 0.082, blue: 0.098, alpha: 1)
+    currentSpeedBadge.layer.cornerRadius = 8
+    currentSpeedBadge.isAccessibilityElement = true
+    currentSpeedBadge.isHidden = true
+
+    speedDisplay.axis = .horizontal
+    speedDisplay.spacing = 4
+    speedDisplay.alignment = .fill
+    speedDisplay.isUserInteractionEnabled = false
+    speedDisplay.translatesAutoresizingMaskIntoConstraints = false
+    speedDisplay.addArrangedSubview(speedLimitBadge)
+    speedDisplay.addArrangedSubview(currentSpeedBadge)
+    navigationView.addSubview(speedDisplay)
+    let sdkSign = navigationView.speedLimitView
+    let leading = speedDisplay.leadingAnchor.constraint(equalTo: sdkSign.centerXAnchor, constant: -22)
+    speedDisplayLeading = leading
+    speedDisplayBesideSDKSign = speedDisplay.leadingAnchor.constraint(equalTo: sdkSign.trailingAnchor, constant: 4)
+    let minimumSignWidth = speedLimitBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+    minimumSignWidth.priority = .defaultHigh
+    NSLayoutConstraint.activate([
+      leading,
+      speedDisplay.topAnchor.constraint(equalTo: sdkSign.topAnchor),
+      minimumSignWidth,
+    ])
+
+    speedLimitSubscription = mapboxNavigation.navigation().locationMatching
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] state in
+        guard let self else { return }
+        let verified = verifiedSpeedLimit(at: state.location, segments: self.verifiedSpeedLimits)
+        let showsSDKSign = verified == nil && state.speedLimit.signStandard != .mutcd && state.speedLimit.value != nil
+        if let leading = self.speedDisplayLeading, let beside = self.speedDisplayBesideSDKSign,
+           beside.isActive != showsSDKSign {
+          if showsSDKSign {
+            leading.isActive = false
+            beside.isActive = true
+          } else {
+            beside.isActive = false
+            leading.isActive = true
+          }
+        }
+        let usesKilometers = verified == nil && (state.speedLimit.value.map { $0.unit == .kilometersPerHour }
+          ?? (Locale.current.usesMetricSystem))
+        self.updateCurrentSpeed(state.location, usesKilometers: usesKilometers)
+        if let mph = verified {
+          self.showsSpeedLimits = false
+          self.speedLimitValue.text = String(mph)
+          self.speedLimitBadge.accessibilityLabel = "Speed limit, \(mph) miles per hour"
+          self.speedLimitBadge.isHidden = false
+          return
+        }
+        let limit = state.speedLimit
+        let useRoadSign = limit.signStandard == .mutcd
+        self.showsSpeedLimits = !useRoadSign
+        guard useRoadSign, let speed = limit.value, speed.value >= 0 else {
+          self.speedLimitBadge.isHidden = true
+          return
+        }
+        if speed.value.isInfinite || speed.value == 0 {
+          self.speedLimitValue.text = "∞"
+          self.speedLimitBadge.accessibilityLabel = "No posted speed limit"
+        } else {
+          self.speedLimitValue.text = self.speedLimitFormatter.string(for: speed.value) ?? "\(speed.value)"
+          let spokenSpeed = MeasurementFormatter()
+          spokenSpeed.unitOptions = .providedUnit
+          spokenSpeed.unitStyle = .long
+          self.speedLimitBadge.accessibilityLabel = "Speed limit, \(spokenSpeed.string(from: speed))"
+        }
+        self.speedLimitBadge.isHidden = false
+      }
+  }
+
+  private func updateCurrentSpeed(_ location: CLLocation, usesKilometers: Bool) {
+    currentSpeedExpiry?.cancel()
+    let age = -location.timestamp.timeIntervalSinceNow
+    guard (0..<5).contains(age), (0...100).contains(location.speed) else {
+      currentSpeedBadge.isHidden = true
+      return
+    }
+    let unit: UnitSpeed = usesKilometers ? .kilometersPerHour : .milesPerHour
+    let speed = Measurement(value: location.speed, unit: UnitSpeed.metersPerSecond).converted(to: unit)
+    let rounded = Int(speed.value.rounded())
+    currentSpeedValue.text = String(rounded)
+    currentSpeedUnit.text = usesKilometers ? "km/h" : "mph"
+    currentSpeedBadge.accessibilityLabel = "Current speed, \(rounded) \(usesKilometers ? "kilometers per hour" : "miles per hour")"
+    currentSpeedBadge.isHidden = false
+    let expiry = DispatchWorkItem { [weak self] in self?.currentSpeedBadge.isHidden = true }
+    currentSpeedExpiry = expiry
+    DispatchQueue.main.asyncAfter(deadline: .now() + (5 - age), execute: expiry)
+  }
+
   override func viewDidLoad() {
     super.viewDidLoad()
     guard let navigationMapView else { return }
     let camera = navigationMapView.navigationCamera
+    configureSpeedLimitBadge()
 
     // Mapbox uses Resume's hidden state to decide when to show its road label.
     for case let resume as ResumeButton in navigationView.subviews {
@@ -917,6 +1104,7 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
       predictiveCacheManager: provider.predictiveCacheManager
     ))
     navigation.delegate = self
+    navigation.verifiedSpeedLimits = next.speedLimits
     navigation.stepStops = next.stops
     navigation.sendsNotifications = false
     navigation.bottomOcclusion = self.bottomInset

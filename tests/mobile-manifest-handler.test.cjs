@@ -31,3 +31,124 @@ test('address geocoding requires permanent mode and precise full-component ident
   const out=await(await t.handler(req(body))).json();assert.equal(out.candidates.length,1);assert.equal(out.precise,confidence==='exact');
  }
 });
+
+test('saved-stop lookup is owner-only and independent of the geocoder', async () => {
+  let lookups = 0;
+  const body = {action: 'saved_stops', address: {street: '110 Prospect Creek', city: 'Telluride', state: 'CO', postalCode: '81435'}};
+  const findSavedStops = async address => {
+    lookups++;
+    assert.equal(address.street, body.address.street);
+    return [{id: 'warehouse'}];
+  };
+  for (const [extra, status] of [
+    [{identify: async () => null}, 401],
+    [{ownerIds: ['other']}, 403],
+    [{reserve: async () => false}, 429],
+  ]) {
+    const t = setup({...extra, findSavedStops});
+    assert.equal((await t.handler(req(body))).status, status);
+  }
+  assert.equal(lookups, 0);
+  const t = setup({permanentGeocoding: false, findSavedStops});
+  const result = await t.handler(req(body));
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), {candidates: [{id: 'warehouse'}]});
+  assert.equal(lookups, 1);
+  assert.equal(t.counts().paid, 0);
+});
+
+test('owner AI review forwards only anonymous input and reserves separate usage', async () => {
+ const matrix = [[0,4,7],[5,0,3],[6,3,0]];
+ const input = {baseline:[0,1,2],start:0,finish:null,pinnedFirst:0,pinnedLast:null,
+  durations:matrix,distances:matrix,zones:[0,1,0],guidance:[],address:'PRIVATE_ADDRESS'};
+ const seen = [];
+ const t = setup({
+  sequenceAIModel:'test-model', sequenceAIExtraSeconds:45,
+  reserve:async(_id,kind)=>{seen.push(kind);return true;},
+  fetch:async(_url,{body})=>{
+   const payload=JSON.parse(body);
+   assert.equal(payload.store,false);
+   assert.equal(payload.text.format.strict,true);
+   assert.equal(payload.input.includes('PRIVATE_ADDRESS'),false);
+   return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({order:[0,2,1],explanation:'Clear the first zone.'})}]}]});
+  },
+ });
+ const result=await t.handler(req({action:'review_sequence',input}));
+ assert.equal(result.status,200);
+ assert.deepEqual(await result.json(),{proposal:{order:[0,2,1],explanation:'Clear the first zone.'},extraSeconds:45});
+ assert.deepEqual(seen,['sequence_ai']);
+});
+
+test('invalid or unavailable sequence AI leaves route and manifest flows usable', async () => {
+ const request={action:'draft_sequence_rule',input:{cells:[[3800,-10800],[3801,-10801],[3802,-10802]],before:[0,2,1],after:[0,1,2],moved:1,reasons:['right-turn']}};
+ const disabled=setup();
+ assert.deepEqual(await (await disabled.handler(req(request))).json(),{proposal:null});
+ const denied=setup({sequenceAIModel:'test',ownerIds:['other']});
+ assert.equal((await denied.handler(req(request))).status,403);
+ const malformed=setup({sequenceAIModel:'test'});
+ assert.equal((await malformed.handler(req({...request,input:{...request.input,moved:0}}))).status,400);
+ assert.equal(malformed.counts().reservations,0);
+ const outage=setup({sequenceAIModel:'test',fetch:async()=>new Response(null,{status:503})});
+ assert.deepEqual(await (await outage.handler(req(request))).json(),{proposal:null});
+ const bad=setup({sequenceAIModel:'test',fetch:async()=>Response.json({status:'completed',output:[{content:[{
+  type:'output_text',text:JSON.stringify({pair:2,explanation:'Unsupported pair'})
+ }]}]})});
+ assert.deepEqual(await (await bad.handler(req(request))).json(),{proposal:null,extraSeconds:null});
+ const good=setup({sequenceAIModel:'test',fetch:async()=>Response.json({status:'completed',output:[{content:[{
+  type:'output_text',text:JSON.stringify({pair:0,explanation:'Use the earlier approach.'})
+ }]}]})});
+ assert.deepEqual(await (await good.handler(req(request))).json(),{
+  proposal:{earlier:1,later:2,explanation:'Use the earlier approach.'},extraSeconds:null});
+});
+
+const rightTurnDefinition = [{code:'right-turn',meaning:
+ 'The driver preferred this stop order because taking a right turn made it easier to enter the stop, leave it on the way to the next delivery, or both.'
+}];
+
+test('rule drafting reviews the full order while validating pairs for the selected move', async () => {
+ const before = [0,1,2,3,4,5,6,7,8,9];
+ const after = [0,1,2,3,4,7,5,6,8,9];
+ const cells = before.map(index => [3800 + index,-10800]);
+ cells[6] = cells[7];
+ const routeAfter = [0,1,2,3,4,7,5,6,9,8];
+ const input = {before,after,routeAfter,cells,moved:7,reasons:['right-turn'],address:'PRIVATE_ADDRESS'};
+ const t = setup({sequenceAIModel:'test',fetch:async(_url,{body})=>{
+  const payload = JSON.parse(body);
+  assert.deepEqual(JSON.parse(payload.input),{
+   suggestedOrder:before,editedOrder:routeAfter,editedOrderScope:'all_driver_edits',
+   selectedMoveOrder:after,movedStop:7,reasons:rightTurnDefinition,pairs:[{earlier:7,later:5}]
+  });
+  return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({
+   pair:0,explanation:'Prefer the earlier delivery for the right-turn approach.'
+  })}]}]});
+ }});
+ const result = await t.handler(req({action:'draft_sequence_rule',input}));
+ assert.deepEqual((await result.json()).proposal,{
+  earlier:7,later:5,explanation:'Prefer the earlier delivery for the right-turn approach.'
+ });
+ assert.equal((await t.handler(req({action:'draft_sequence_rule',input:{...input,routeAfter:[0,1,2,3,4,7,5,6,9,9]}}))).status,400);
+ cells[5] = cells[7];
+ const noPair = setup({sequenceAIModel:'test',fetch:async()=>assert.fail('provider called without an eligible pair')});
+ assert.equal((await (await noPair.handler(req({action:'draft_sequence_rule',input}))).json()).proposal,null);
+});
+
+test('route-flow drafting sends the complete edited order without pair choices', async () => {
+ const input = {
+  before:[0,1,2,3,4,5],after:[0,4,1,2,3,5],routeAfter:[0,4,2,1,3,5],
+  cells:[[3800,-10800],[3801,-10800],[3802,-10800],[3803,-10800],[3804,-10800],[3805,-10800]],
+  moved:4,reasons:['right-turn'],ruleFormat:'route_flow',
+ };
+ const t = setup({sequenceAIModel:'test',fetch:async(_url,{body})=>{
+  const request = JSON.parse(body);
+  assert.match(request.instructions, /Explain the driver’s selected reason in plain language/);
+  assert.deepEqual(JSON.parse(request.input),{
+   suggestedOrder:input.before,editedOrder:input.routeAfter,editedOrderScope:'all_driver_edits',
+   selectedMoveOrder:input.after,movedStop:4,reasons:rightTurnDefinition
+  });
+  return Response.json({status:'completed',output:[{content:[{type:'output_text',
+   text:JSON.stringify({reusable:true,explanation:'Serve the side road before continuing.'})
+  }]}]});
+ }});
+ assert.deepEqual((await (await t.handler(req({action:'draft_sequence_rule',input}))).json()).proposal,
+  {explanation:'Serve the side road before continuing.'});
+});

@@ -4,26 +4,29 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { SequenceChoiceRow, SequenceRowDivider } from "@/components/sequence-choice-row";
 import { AppButton } from "@/components/ui/app-button";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppCard } from "@/components/ui/app-card";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { displayStopName } from "@/utils/address-display";
-import { routeCorrectionReasons, scopeCorrectionOrder, type RouteCorrectionReason } from "@/utils/route-correction-evidence";
+import { routeCorrectionReasons, scopeCorrectionOrder, scopeRelativeCorrection, type RouteCorrectionReason } from "@/utils/route-correction-evidence";
 import { archiveCorrectionReview, type CorrectionReviewRecord } from "@/utils/route-correction-review";
 import { submitPilotCorrection } from "@/utils/route-learning-pilot";
-import { draftSequenceRule, type ConfirmedSequenceRule } from "@/utils/confirmed-sequence-rules";
+import { draftRouteFlowRule, type ConfirmedSequenceRule } from "@/utils/confirmed-sequence-rules";
 import { saveConfirmedSequenceRule } from "@/utils/confirmed-sequence-rule-storage";
 import { learningCell } from "@/utils/route-learning-scope";
 import { requestSequenceRule, sequenceAIEnabled } from "@/utils/sequence-ai-client";
 import type { TodayRouteStop } from "@/utils/todays-route";
 
-export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, routeKey, canShare, onClose }: {
+export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMoves, userId, routeKey, canShare, onBackToSequence, onClose }: {
   before: string[];
   stops: TodayRouteStop[];
   movedIds: string[];
+  relativeMoves: Record<string, string>;
   userId: string;
   routeKey: string;
   canShare: boolean;
+  onBackToSequence: (savedIds: string[]) => void;
   onClose: () => void;
 }) {
   const { colors } = useAppTheme();
@@ -34,12 +37,16 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, rout
   const [recordedAt, setRecordedAt] = useState(() => new Date().toISOString());
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<ConfirmedSequenceRule>();
+  const [draftUnavailable, setDraftUnavailable] = useState(false);
   const [message, setMessage] = useState("");
   const after = stops.map(stop => stop.id);
   const movedStops = stops.filter(stop => movedIds.includes(stop.id));
   const hasPendingStops = movedStops.some(stop => !statusByStop[stop.id]);
   const canCopy = movedStops.some(stop => stop.id !== selected && !statusByStop[stop.id]);
-  const scopedOrder = selected ? scopeCorrectionOrder(before, after, [selected]) : undefined;
+  const relativeAnchor = selected ? relativeMoves[selected] : undefined;
+  const scopedOrder = selected ? relativeAnchor
+    ? scopeRelativeCorrection(before, after, selected, relativeAnchor)
+    : scopeCorrectionOrder(before, after, [selected]) : undefined;
   const text = { ...Typography.supporting, color: colors.textPrimary };
 
   function copySelectedReasons() {
@@ -60,6 +67,7 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, rout
     setStatusByStop(current => ({ ...current, [stopId]: status }));
     setSelected(undefined);
     setDraft(undefined);
+    setDraftUnavailable(false);
     setRecordedAt(new Date().toISOString());
   }
 
@@ -67,21 +75,27 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, rout
     if (!selected || !scopedOrder || saving) return;
     setSaving(true);
     setMessage("");
+    setDraftUnavailable(false);
     const mapIndex = (id: string) => after.indexOf(id);
     const evidence = {
       before: before.map(mapIndex),
       after: scopedOrder.map(mapIndex),
+      routeAfter: after.map(mapIndex),
+      ruleFormat: "route_flow",
       cells: stops.map(learningCell),
       moved: mapIndex(selected),
       reasons: reasonsByStop[selected] ?? [],
     };
     try {
       const result = await requestSequenceRule(evidence, new AbortController().signal);
-      const rule = draftSequenceRule(result?.proposal, evidence, `${routeKey}:${recordedAt}`);
+      const rule = draftRouteFlowRule(result?.proposal, evidence, `${routeKey}:${recordedAt}`);
       if (rule) {
         setDraft(rule);
       } else {
-        setMessage("No rule draft is available. You can still save or share this correction.");
+        setDraftUnavailable(true);
+        setMessage(result?.proposal
+          ? "This move needs clearer approach and exit areas to save it as a rule. You can still save or share your reasons."
+          : "No rule draft is available. You can still save or share your reasons.");
       }
     } finally {
       setSaving(false);
@@ -140,11 +154,20 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, rout
     }
   }
 
+  function backToSequence() {
+    if (saving) return;
+    onBackToSequence(Object.keys(statusByStop));
+  }
+
   return (
-    <Modal visible animationType="slide" onRequestClose={() => { if (copyTargets) setCopyTargets(null); else if (!saving) onClose(); }}>
+    <Modal visible animationType="slide" onRequestClose={() => {
+      if (copyTargets) setCopyTargets(null);
+      else backToSequence();
+    }}>
       <SafeAreaProvider>
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
           <View style={{ padding: Spacing.md, gap: Spacing.xs }}>
+            <DestinationBackButton label="Back to Sequence" onPress={backToSequence} />
             <Text accessibilityRole="header" style={{ ...Typography.screenTitle, color: colors.textPrimary }}>
               Why did you change the order?
             </Text>
@@ -162,10 +185,15 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, rout
               const rowDetail = status ?? (copyTargets && selected === stop.id
                 ? "Copying from this stop" : reasons.length ? `${reasons.length} selected` : undefined);
               const disabled = saving || !scopedOrder;
+              const position = after.indexOf(stop.id);
+              const anchor = stops.find(item => item.id === relativeMoves[stop.id]);
+              const movement = anchor
+                ? `Stop ${position + 1} · Moved ${position < after.indexOf(anchor.id) ? "before" : "after"} ${displayStopName(anchor.name)}`
+                : `Stop ${before.indexOf(stop.id) + 1} → Stop ${position + 1}`;
               return (
                 <AppCard key={stop.id} clipContent>
                   <SequenceChoiceRow large label={displayStopName(stop.name)}
-                    detail={`Stop ${before.indexOf(stop.id) + 1} → Stop ${after.indexOf(stop.id) + 1}${rowDetail ? ` · ${rowDetail}` : ""}`}
+                    detail={`${movement}${rowDetail ? ` · ${rowDetail}` : ""}`}
                     expanded={status || copyTargets ? undefined : expanded}
                     checked={canReceiveCopy ? copyTargets?.includes(stop.id) : undefined}
                     disabled={saving}
@@ -174,20 +202,25 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, rout
                       : status || copyTargets ? undefined : () => {
                         setSelected(expanded ? undefined : stop.id);
                         setDraft(undefined);
+                        setDraftUnavailable(false);
                         setMessage("");
                       }} />
                   {expanded ? (
                     <>
-                      {!draft ? (Object.keys(routeCorrectionReasons) as RouteCorrectionReason[]).map(item => (
+                      {!draft ? (Object.keys(routeCorrectionReasons) as RouteCorrectionReason[]).filter(item => item !== "other").map(item => (
                         <View key={item}>
                           <SequenceRowDivider />
                           <SequenceChoiceRow label={routeCorrectionReasons[item]} selected={reasons.includes(item)}
-                            disabled={saving} onPress={() => setReasonsByStop(current => {
-                              const choices = current[stop.id] ?? [];
-                              return { ...current, [stop.id]: choices.includes(item)
-                                ? choices.filter(choice => choice !== item)
-                                : [...choices, item] };
-                            })} />
+                            disabled={saving} onPress={() => {
+                              setDraftUnavailable(false);
+                              setMessage("");
+                              setReasonsByStop(current => {
+                                const choices = current[stop.id] ?? [];
+                                return { ...current, [stop.id]: choices.includes(item)
+                                  ? choices.filter(choice => choice !== item)
+                                  : [...choices, item] };
+                              });
+                            }} />
                         </View>
                       )) : null}
                       {reasons.length ? (
@@ -201,18 +234,28 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, rout
                                 style={{ ...text, borderColor: colors.border, borderWidth: 1, borderRadius: 10, padding: Spacing.sm }}
                                 onChangeText={value => setDraft({ ...draft, text: value })} />
                               <Text style={{ ...text, color: colors.textSecondary }}>
-                                Applies on the same approach when both delivery areas are on your route.
+                                {canShare
+                                  ? "Save the written rule on this phone, or send the proposed order and reasons for review."
+                                  : "Save this rule on your phone for future routes."}
                               </Text>
                               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: Spacing.sm }}>
-                                <AppButton size="compact" disabled={saving || !draft.text.trim()} onPress={() => void confirmRule()}>
-                                  Always Do It This Way
+                                <AppButton size="compact" variant="secondary"
+                                  style={{ borderColor: saving || !draft.text.trim() ? colors.border : colors.accentStrong }}
+                                  disabled={saving || !draft.text.trim()} onPress={() => void confirmRule()}>
+                                  Save for Me
                                 </AppButton>
                                 {canShare ? (
-                                  <AppButton size="compact" variant="secondary" disabled={saving}
-                                    onPress={() => void save("shared", draft)}>Send for Review</AppButton>
+                                  <AppButton size="compact" variant="secondary"
+                                    style={{ borderColor: saving || !draft.text.trim() ? colors.border : colors.accentStrong }}
+                                    disabled={saving || !draft.text.trim()} onPress={() => void save("shared", draft)}>Send for Review</AppButton>
                                 ) : null}
                                 <AppButton size="compact" variant="secondary" disabled={saving}
-                                  onPress={() => finishStop(stop.id, "Today Only")}>Today Only</AppButton>
+                                  onPress={() => { setDraft(undefined); setMessage(""); }}>Edit Reasons</AppButton>
+                                <AppButton size="compact" variant="secondary"
+                                  style={{ borderColor: saving ? colors.border : colors.accentStrong }}
+                                  disabled={saving} onPress={() => finishStop(stop.id, "Today Only")}>
+                                  Today Only
+                                </AppButton>
                               </View>
                             </View>
                           ) : (
@@ -223,9 +266,9 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, rout
                                   Copy Reasons to Other Moves
                                 </AppButton>
                               ) : null}
-                              {canShare ? (
+                              {sequenceAIEnabled ? (
                                 <Text style={{ ...text, color: colors.textSecondary }}>
-                                  Save on this phone or send this stop’s reasons to FreightIQ for review.
+                                  Draft a rule for future routes, or remember your reasons on this phone.
                                 </Text>
                               ) : null}
                               <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: Spacing.sm }}>
@@ -233,13 +276,13 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, rout
                                   Remember for Me
                                 </AppButton>
                                 {sequenceAIEnabled ? (
-                                  <AppButton size="compact" variant="secondary" disabled={disabled} onPress={() => void draftRule()}>
+                                  <AppButton size="compact" variant="secondary" style={{ alignSelf: "flex-start", borderColor: disabled ? colors.border : colors.accentStrong }} disabled={disabled} onPress={() => void draftRule()}>
                                     Draft a Rule
                                   </AppButton>
                                 ) : null}
-                                {canShare ? (
+                                {canShare && (!sequenceAIEnabled || draftUnavailable) ? (
                                   <AppButton size="compact" variant="secondary" style={{ alignSelf: "flex-start", borderColor: disabled ? colors.border : colors.accentStrong }} disabled={disabled} onPress={() => void save("shared")}>
-                                    Send for Review
+                                    Send Reasons for Review
                                   </AppButton>
                                 ) : null}
                               </View>
@@ -261,8 +304,8 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, userId, rout
                 <AppButton size="compact" variant="secondary" onPress={() => setCopyTargets(null)}>Cancel</AppButton>
               </View>
             ) : (
-              <AppButton size="compact" variant={hasPendingStops ? "tertiary" : "secondary"}
-                style={hasPendingStops ? undefined : { borderColor: colors.accentStrong }}
+              <AppButton size="compact" variant="secondary"
+                style={{ borderColor: saving ? colors.border : colors.accentStrong }}
                 disabled={saving} onPress={onClose}>
                 {hasPendingStops ? Object.keys(statusByStop).length ? "Skip Remaining" : "Skip" : "Done"}
               </AppButton>
