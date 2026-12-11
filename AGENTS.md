@@ -9,6 +9,7 @@ It is not a replacement for project documentation. Use it to orient yourself, th
 - Read `docs/EngineeringPlaybook.md` for the engineering workflow and safety rules.
 - Read `docs/CurrentBuild.md` for the authoritative active FreightIQ objective.
 - Read `docs/ProductVision.md` for long-term product direction.
+- Read and apply [FreightIQ mobile button styles](docs/architecture/FreightIQMobileButtonStyles.md) when building or polishing mobile app screens.
 
 ## Working Standard
 
