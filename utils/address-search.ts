@@ -1,6 +1,7 @@
 // Keep provider variations visible as candidates; never invent a destination or coordinates.
 import { ADDRESS_TERMS } from "./address-terms";
 import { alternateNumberedStreet, cleanLocationSearchQuery, normalizeAddressText, sameStreetAddress } from "./address-identity";
+import { withoutNameApostrophes } from "./search-name";
 const expandedTerms: Record<string, string> = {};
 for (const [word, canonical] of Object.entries(ADDRESS_TERMS)) {
   expandedTerms[canonical] ??= word;
@@ -75,6 +76,7 @@ export async function searchAddressVariations(
 ): Promise<AddressSuggestion[]> {
   query = cleanLocationSearchQuery(query);
   const parts = addressParts(query);
+  if (!isStreetAddressQuery(query)) return suggest(withoutNameApostrophes(query));
   const expandedQuery = parts?.partial ? normalize(parts.street) + parts.locality : query;
   // A standalone S is otherwise often interpreted as "Street" by the provider.
   const primaryResults = await suggest(parts?.partial && /^\S+ (north|south|east|west|northeast|northwest|southeast|southwest)$/.test(normalize(parts.street))

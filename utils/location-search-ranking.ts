@@ -1,4 +1,5 @@
 import { normalizeAddressText } from "./address-identity";
+import { withoutNameApostrophes } from "./search-name";
 
 export type LocationSearchRank = {
   source: "freightiq" | "place";
@@ -8,7 +9,7 @@ export type LocationSearchRank = {
   distanceMeters?: number;
 };
 function words(value: string) {
-  return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return withoutNameApostrophes(value).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 export function locationTextMatch(name: string, address: string, query: string): number {
   const q = words(query), n = words(name), a = normalizeAddressText(address);

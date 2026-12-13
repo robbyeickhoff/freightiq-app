@@ -18,3 +18,11 @@ test('unknown or invalid distance is never considered nearby; stable ties preser
 test('Stops-only list uses same nearby and distance priorities without hiding results',()=>{
  const data=[row('distant','freightiq',300000),row('near2','freightiq',5000),row('near1','freightiq',1000)];assert.deepEqual(Array.from(rank(data,'Acme'),x=>x.id),['near1','near2','distant']);
 });
+test('business and locality ranking ignore straight, curly, or missing apostrophes', () => {
+  for (const name of ["Ruth's Toffee", 'Ruth’s Toffee', 'Ruths Toffee']) {
+    assert.equal(c.exports.locationTextMatch(name, '', 'RUTHS TOFFEE'), 4);
+  }
+  const results = [row('near', 'place', 100, 'Acme', 'Other Town'),
+    row('target', 'place', 60000, 'Acme', 'O’Fallon')];
+  assert.equal(rank(results, 'Acme OFallon')[0].id, 'target');
+});

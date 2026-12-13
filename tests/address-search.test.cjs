@@ -125,3 +125,13 @@ test('moderate street misspelling keeps a plausible nearby provider match', asyn
   const result = await searchAddressVariations('101 Campbel Ln, Ridgway CO 81432', async () => [match]);
   assert.equal(result[0], match);
 });
+test('place names use the same provider query with or without apostrophes', async () => {
+  const calls = [];
+  for (const name of ["Ruth's Toffee", 'Ruth’s Toffee', 'Ruths Toffee', '584 O’Neil Rd']) {
+    await searchAddressVariations(name, async query => {
+      calls.push(query);
+      return [{ ...candidate, name: query, address: query }];
+    });
+  }
+  assert.deepEqual(calls, ['Ruths Toffee', 'Ruths Toffee', 'Ruths Toffee', '584 O’Neil Rd']);
+});
