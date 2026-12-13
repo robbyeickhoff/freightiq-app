@@ -1,4 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { withIntelStorage } from "./stop-intel-storage";
 import { supabase } from "./supabase";
 import { loadStopChanges } from "./stop-sync-queue";
 
@@ -8,6 +8,7 @@ export async function localStopRead<T>(
   kind: "stop" | "report" | "editor" | "permission",
   stopId: string,
   read: () => Promise<T>,
+  options?: { requireLive?: boolean },
 ): Promise<T> {
   const user = (await supabase.auth.getSession()).data.session?.user.id;
   if (!user) return read();
@@ -18,10 +19,12 @@ export async function localStopRead<T>(
     base = await read();
     if ((await supabase.auth.getSession()).data.session?.user.id !== user)
       throw new Error("Account changed.");
-    await AsyncStorage.setItem(key, JSON.stringify(base)).catch(() => undefined);
+    await withIntelStorage(user, store => store.setItem(key, JSON.stringify(base))).catch(() => undefined);
   } catch (error) {
+    // Reconnecting must confirm a live baseline before applying queued changes.
+    if (options?.requireLive) throw error;
     if ((await supabase.auth.getSession()).data.session?.user.id !== user) throw error;
-    const raw = await AsyncStorage.getItem(key);
+    const raw = await withIntelStorage(user, store => store.getItem(key));
     if (raw === null && !changes.some((x) => x.kind === "create")) throw error;
     base = raw === null ? null : JSON.parse(raw);
   }

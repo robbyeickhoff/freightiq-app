@@ -12,6 +12,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
 
 import { StopSyncStatus } from "@/components/stop-sync-status";
+import { migrateStopIntel } from "@/utils/stop-intel-storage";
 import { AppLockGate } from "@/components/app-lock-gate";
 import {
   NavigationPreferenceProvider,
@@ -254,6 +255,13 @@ function RootNavigator() {
   }, []);
 
   useEffect(() => installDevDrivingAlertCleanup(), []);
+
+  useEffect(() => {
+    // Don't block startup. Interrupted upgrades retry on the next launch and on access.
+    void migrateStopIntel().catch(() => {
+      if (__DEV__) console.warn("Stop Intel storage upgrade incomplete. Will retry.");
+    });
+  }, []);
 
   useEffect(() => {
     const subscription = Notifications.addNotificationReceivedListener((notification) => {

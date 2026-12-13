@@ -44,6 +44,9 @@ test(
       await db.exec(
         fs.readFileSync("supabase/migrations/20261210132548_avoid_waiting_on_offline_stop_sync_locks.sql", "utf8"),
       );
+      await db.exec(
+        fs.readFileSync("supabase/migrations/20261211031000_use_http_conflict_for_offline_stop_sync.sql", "utf8"),
+      );
       const { rows: [syncFunction] } = await db.query(
         "select proconfig from pg_proc where oid = 'public.apply_offline_stop_change_v1(uuid,uuid,text,text,jsonb,jsonb,uuid)'::regprocedure",
       );
@@ -70,7 +73,7 @@ test(
       await apply(edit, "details", { name: "Clark’s Market" }, { name: "Clark’s" }, creation);
       await assert.rejects(
         apply(ids(), "details", { name: "Wrong" }, { name: "Clark’s" }),
-        (e) => e.code === "40001",
+        (e) => e.code === "PT409",
       );
       assert.equal(
         (await db.query("select name from public.mfi_stops")).rows[0].name,
@@ -92,7 +95,7 @@ test(
     assert.deepEqual(Object.keys(posted.state),["report"]);
     // An unrelated preceding report must not authorize overwriting a newer DZ.
     await db.exec('update public.mfi_stops set entrance_lat=38,entrance_lng=-108');
-    await assert.rejects(apply(ids(),'zone',{lat:37.1,lng:-107.1},{entrance_lat:null,entrance_lng:null},report),e=>e.code==='40001');
+    await assert.rejects(apply(ids(),'zone',{lat:37.1,lng:-107.1},{entrance_lat:null,entrance_lng:null},report),e=>e.code==='PT409');
     await db.exec('update public.mfi_stops set entrance_lat=null,entrance_lng=null');
 
       await apply(

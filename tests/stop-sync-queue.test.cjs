@@ -3,41 +3,49 @@ const test = require("node:test"),
   fs = require("node:fs"),
   ts = require("typescript"),
   vm = require("node:vm");
-function harness() {
-  const values = new Map();
-  let serial = 0,
-    fail = false;
+const { Buffer } = require("node:buffer");
+const { compile } = require("./helpers/manifest-storage.cjs");
+const { storageCrypto } = require("./helpers/storage-crypto.cjs");
+const queue = compile("utils/stop-sync-queue.ts");
+const adapter = compile("utils/stop-sync-storage.ts");
+const slot = (id = "owner") => "freightiq:stop-changes:v1:" + id;
+const keyName = (id = "owner") => "freightiq.sync.v1." + id;
+const protectedError = /^Error: Could not access saved stop changes/;
+
+function harness(platform = "ios") {
+  const values = new Map(), keys = new Map(), writes = [];
+  let serial = 0, fail = false;
   const storage = {
-    getItem: async (k) => values.get(k) ?? null,
+    getItem: async k => values.get(k) ?? null,
     setItem: async (k, v) => {
       if (fail) throw Error("disk full");
+      writes.push(v);
       values.set(k, v);
     },
+    removeItem: async k => { values.delete(k); },
   };
-  function load() {
-    const exports = {};
-    vm.runInNewContext(
-      ts.transpileModule(fs.readFileSync("utils/stop-sync-queue.ts", "utf8"), {
-        compilerOptions: { module: ts.ModuleKind.CommonJS },
-      }).outputText,
-      {
-        exports,
-        require: (n) =>
-          n.includes("async-storage")
-            ? { __esModule: true, default: storage }
-            : n === "expo-crypto"
-              ? { randomUUID: () => `change-${++serial}` }
-              : require(n),
-        Date,
-        Set,
-        Map,
-        JSON,
-        Error,
-      },
-    );
-    return exports;
+  const secure = {
+    AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 19,
+    getItemAsync: async k => keys.get(k) ?? null,
+    setItemAsync: async (k, v, options) => {
+      assert.equal(options.requireAuthentication, false);
+      assert.equal(options.keychainAccessible, 19);
+      assert.equal(Buffer.from(v, "base64").length, 32);
+      assert.ok(k.startsWith("freightiq.sync.v1."));
+      keys.set(k, v);
+    },
+    deleteItemAsync: async k => { keys.delete(k); },
+  };
+  function load(crypto = storageCrypto(compile, platform)) {
+    return queue({
+      "@react-native-async-storage/async-storage": storage,
+      "expo-crypto": { randomUUID: () => `change-${++serial}` },
+      "./stop-sync-storage": adapter({
+        ...crypto, "expo-secure-store": secure, "react-native": { Platform: { OS: platform } },
+      }),
+    });
   }
-  return { q: load(), reload: load, storage, fail: () => (fail = true) };
+  return { q: load(), reload: load, storage, keys, secure, values, writes, fail: () => (fail = true) };
 }
 const input = (extra = {}) => ({
   userId: "owner",
@@ -63,7 +71,7 @@ test("durable local save survives restart and concurrent edits preserve order/de
 test("disk failure never claims a durable local save", async () => {
   const h = harness();
   h.fail();
-  await assert.rejects(h.q.queueStopChange(input()), /disk full/);
+  await assert.rejects(h.q.queueStopChange(input()), protectedError);
 });
 test("network failure retains queued work and restart retries the same operation ID", async () => {
   const h = harness(),
@@ -118,26 +126,28 @@ test("a busy database pauses the queue and retries the same change before later 
   assert.deepEqual(attempted, [first.id, first.id, second.id]);
   assert.equal((await h.q.loadStopChanges("owner")).length, 0);
 });
-test("conflict blocks only that stop and retains details for explicit review", async () => {
-  const h = harness();
-  await h.q.queueStopChange(input());
-  await h.q.queueStopChange(input({ kind: "details" }));
-  await h.q.queueStopChange(input({ stopId: "other" }));
-  const applied = [];
-  await h.q.drainStopChanges("owner", {
-    currentUser: async () => "owner",
-    apply: async (x) => {
-      applied.push(x.stopId);
-      if (x.stopId === "stop") throw { code: "40001", details: '{"name":"Other business"}' };
-    },
-    synced: () => {},
+for (const code of ["40001", "PT409"]) {
+  test(`${code} blocks only that stop and retains details for explicit review`, async () => {
+    const h = harness();
+    await h.q.queueStopChange(input());
+    await h.q.queueStopChange(input({ kind: "details" }));
+    await h.q.queueStopChange(input({ stopId: "other" }));
+    const applied = [];
+    await h.q.drainStopChanges("owner", {
+      currentUser: async () => "owner",
+      apply: async (x) => {
+        applied.push(x.stopId);
+        if (x.stopId === "stop") throw { code, details: '{"name":"Other business"}' };
+      },
+      synced: () => {},
+    });
+    assert.deepEqual(applied, ["stop", "other"]);
+    const queued = await h.q.loadStopChanges("owner");
+    assert.equal(queued.length, 2);
+    assert.equal(queued[0].state, "review");
+    assert.equal(queued[0].conflict.name, "Other business");
   });
-  assert.deepEqual(applied, ["stop", "other"]);
-  const queued = await h.q.loadStopChanges("owner");
-  assert.equal(queued.length, 2);
-  assert.equal(queued[0].state, "review");
-  assert.equal(queued[0].conflict.name, "Other business");
-});
+}
 test("account switch during a response neither clears old work nor announces it to the new user", async () => {
   const h = harness();
   await h.q.queueStopChange(input());
@@ -220,4 +230,189 @@ test("local creation closes normally after durable storage, without waiting on a
   await sandbox.createStopPin({ id: "stop", name: "Clark’s", lat: 37, lng: -107 }, null);
   assert.deepEqual(order, ["error"]);
   assert.equal(sandbox.pendingCreatedStopNavigationRef.current, null);
+});
+
+
+test("keeping the server version removes only the confirmed conflict and linked edits", async () => {
+  const h = harness();
+  const first = await h.q.queueStopChange(input());
+  const unrelated = await h.q.queueStopChange(input({ stopId: "other" }));
+  const linked = await h.q.queueStopChange(input({ kind: "details" }));
+  await h.q.updateStopChange("owner", first.id, { state: "review" });
+  await assert.rejects(h.q.discardStopChangeChain("owner", [first.id]), /review changed/);
+  const items = await h.q.loadStopChanges("owner");
+  const ids = h.q.stopChangeChain(items, first);
+  assert.equal(ids.join(","), [first.id, linked.id].join(","));
+  await h.q.discardStopChangeChain("owner", ids);
+  assert.equal((await h.q.loadStopChanges("owner")).map((item) => item.id).join(","), unrelated.id);
+});
+
+function oldQueue() {
+  return ["create", "details", "report", "zone", "move"].map((kind, i) => input({
+    kind, id: "old-" + i, afterId: i ? "old-" + (i - 1) : null,
+    createdAt: "2026-12-01T02:03:04Z",
+    state: i === 2 ? "review" : "waiting",
+    ...(i === 2 ? {
+      expected: { report: { notes: "original value" } },
+      payload: { notes: "private delivery 🚚".repeat(300), contact_name: "Synthetic Contact" },
+      conflict: { report: { notes: "server value" } }, message: "Review edit",
+    } : {}),
+  }));
+}
+function checkEncrypted(h) {
+  assert.ok(h.writes.length);
+  for (const value of h.writes) {
+    assert.match(value, /^fiq\.sync\.v1:[A-Za-z0-9+/]+=*$/);
+    assert.doesNotMatch(value, /Clark|private delivery|Synthetic Contact|original value|server value|old-2/);
+  }
+}
+
+for (const os of ["ios", "android"]) {
+  test(os + " upgrades waiting and review records, preserves dependencies and retries the reviewed version", async () => {
+    const h = harness(os), legacy = oldQueue();
+    h.values.set(slot(), JSON.stringify(legacy));
+    const [first, second] = await Promise.all([h.q.loadStopChanges("owner"), h.q.loadStopChanges("owner")]);
+    assert.deepEqual(first, legacy);
+    assert.deepEqual(second, legacy);
+    assert.equal(h.writes.length, 1);
+    const restarted = h.reload();
+    assert.deepEqual(await restarted.loadStopChanges("owner"), legacy);
+    const applied = [];
+    const deps = {
+      currentUser: async () => "owner", apply: async item => applied.push(item), synced: () => {},
+    };
+    await restarted.drainStopChanges("owner", deps);
+    assert.deepEqual(applied.map(x => x.id), ["old-0", "old-1"]);
+    const review = (await restarted.loadStopChanges("owner"))[0];
+    assert.deepEqual(review, legacy[2]);
+    await restarted.updateStopChange("owner", review.id, {
+      state: "waiting", expected: review.conflict, conflict: undefined, message: undefined, afterId: null,
+    });
+    await h.reload().drainStopChanges("owner", deps);
+    assert.deepEqual(applied.map(x => x.id), legacy.map(x => x.id));
+    assert.deepEqual(applied[2].expected, legacy[2].conflict);
+    assert.deepEqual(applied[2].payload, legacy[2].payload);
+    assert.equal(applied[3].afterId, "old-2");
+    checkEncrypted(h);
+    assert.equal(h.values.size + h.keys.size, 0);
+  });
+
+  test(os + " preserves simultaneous offline edits during upgrade and separates accounts", async () => {
+    const h = harness(os);
+    h.values.set(slot(), JSON.stringify(oldQueue()));
+    const [, a, b] = await Promise.all([
+      h.q.loadStopChanges("owner"),
+      h.q.queueStopChange(input({ kind: "details" })),
+      h.q.queueStopChange(input({ kind: "report" })),
+      h.q.queueStopChange(input({ userId: "other" })),
+    ]);
+    assert.equal(a.afterId, "old-4");
+    assert.equal(b.afterId, a.id);
+    assert.deepEqual(await h.reload().loadStopChanges("owner"), [...oldQueue(), a, b]);
+    assert.notEqual(h.keys.get(keyName()), h.keys.get(keyName("other")));
+    await h.q.drainStopChanges("other", { currentUser: async () => "other", apply: async () => {}, synced: () => {} });
+    assert.equal(h.keys.size, 1);
+    assert.equal((await h.reload().loadStopChanges("owner")).length, 7);
+    checkEncrypted(h);
+  });
+}
+
+test("missing key, altered ciphertext and swapping account slots never send or replace saved edits", async () => {
+  const h = harness();
+  const item = await h.q.queueStopChange(input());
+  const encrypted = h.values.get(slot()), secret = h.keys.get(keyName());
+  h.keys.delete(keyName());
+  await assert.rejects(h.q.queueStopChange(input()), protectedError);
+  assert.equal(h.keys.size, 0);
+  assert.equal(h.values.get(slot()), encrypted);
+  h.keys.set(keyName(), secret);
+  h.keys.set(keyName("other"), secret);
+  h.values.set(slot("other"), encrypted);
+  await assert.rejects(h.q.loadStopChanges("other"), protectedError);
+  let attempts = 0;
+  for (const bad of [encrypted.slice(0, 32) + (encrypted[32] === "x" ? "y" : "x") + encrypted.slice(33),
+    encrypted.slice(0, 50), "", "[", "fiq.sync.v2:unknown", JSON.stringify([{ ...item, userId: "other" }])]) {
+    h.values.set(slot(), bad);
+    await assert.rejects(h.q.drainStopChanges("owner", {
+      currentUser: async () => "owner", apply: async () => { attempts++; }, synced: () => {},
+    }), protectedError);
+    await assert.rejects(h.q.queueStopChange(input()), protectedError);
+    assert.equal(h.values.get(slot()), bad);
+  }
+  assert.equal(attempts, 0);
+  h.values.set(slot(), encrypted);
+  assert.deepEqual(await h.reload().loadStopChanges("owner"), [item]);
+});
+
+test("the original survives locked storage, failed key verification, crypto errors and failed writes", async () => {
+  const fail = async () => { throw Error("native error with private delivery"); };
+  for (const [layer, name, replacement] of [
+    ["secure", "getItemAsync", fail], ["secure", "setItemAsync", fail],
+    ["secure", "setItemAsync", async () => {}],
+    ["crypto", "aesEncryptAsync", fail], ["crypto", "aesDecryptAsync", async () => new Uint8Array()],
+    ["storage", "setItem", fail], ["storage", "setItem", async () => {}],
+  ]) {
+    const h = harness(), raw = JSON.stringify(oldQueue()), modules = storageCrypto(compile, "ios");
+    const target = layer === "crypto" ? modules["expo-crypto"] : h[layer];
+    const original = target[name];
+    h.values.set(slot(), raw);
+    target[name] = replacement;
+    await assert.rejects(h.reload(modules).loadStopChanges("owner"), protectedError);
+    assert.equal(h.values.get(slot()), raw);
+    target[name] = original;
+    assert.deepEqual(await h.reload().loadStopChanges("owner"), oldQueue());
+    checkEncrypted(h);
+  }
+});
+
+test("restart after interrupted replacement restores every queued change", async () => {
+  const h = harness(), save = h.storage.setItem;
+  h.values.set(slot(), JSON.stringify(oldQueue()));
+  h.storage.setItem = async (...args) => { await save(...args); throw Error("interrupted"); };
+  await assert.rejects(h.q.loadStopChanges("owner"), protectedError);
+  checkEncrypted(h);
+  assert.deepEqual(await h.reload().loadStopChanges("owner"), oldQueue());
+});
+
+test("failed local acknowledgement retains the same receipt ID and never announces a false sync", async () => {
+  const h = harness(), sent = [], announced = [], remove = h.storage.removeItem;
+  const created = await h.q.queueStopChange(input());
+  const deps = {
+    currentUser: async () => "owner", apply: async item => sent.push(item.id),
+    synced: item => announced.push(item.id),
+  };
+  h.storage.removeItem = async () => {};
+  await h.q.drainStopChanges("owner", deps);
+  assert.deepEqual(announced, []);
+  assert.deepEqual(await h.reload().loadStopChanges("owner"), [created]);
+  h.storage.removeItem = remove;
+  await h.reload().drainStopChanges("owner", deps);
+  assert.deepEqual(sent, [created.id, created.id]);
+  assert.deepEqual(announced, [created.id]);
+  assert.equal(h.values.size + h.keys.size, 0);
+});
+
+test("an edit made while a sync request is in flight survives acknowledgement and restart", async () => {
+  const h = harness(), first = await h.q.queueStopChange(input());
+  const remote = Promise.withResolvers(), started = Promise.withResolvers();
+  const run = h.q.drainStopChanges("owner", {
+    currentUser: async () => "owner",
+    apply: async () => { started.resolve(); await remote.promise; },
+    synced: () => {},
+  });
+  await started.promise;
+  const second = await h.q.queueStopChange(input({ kind: "details" }));
+  remote.resolve();
+  await run;
+  assert.equal(second.afterId, first.id);
+  assert.deepEqual(await h.reload().loadStopChanges("owner"), [second]);
+  checkEncrypted(h);
+});
+
+test("web keeps its existing JSON queue without accessing mobile key storage", async () => {
+  const h = harness("web");
+  const created = await h.q.queueStopChange(input());
+  assert.deepEqual(JSON.parse(h.values.get(slot())), [created]);
+  assert.deepEqual(await h.reload().loadStopChanges("owner"), [created]);
+  assert.equal(h.keys.size, 0);
 });

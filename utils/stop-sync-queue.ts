@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Crypto from "expo-crypto";
+import { openStopQueue, type QueueStorage as Storage } from "./stop-sync-storage";
 
 export type StopChangeKind = "create" | "details" | "report" | "zone" | "move";
 export type StopChange = {
@@ -16,8 +17,6 @@ export type StopChange = {
   message?: string;
   createdAt: string;
 };
-type Storage = Pick<typeof AsyncStorage, "getItem" | "setItem">;
-const key = (user: string) => `freightiq:stop-changes:v1:${user}`;
 const listeners = new Set<() => void>();
 export function subscribeStopChanges(listener: () => void) {
   listeners.add(listener);
@@ -28,7 +27,7 @@ export function subscribeStopChanges(listener: () => void) {
 function changed() {
   listeners.forEach((fn) => fn());
 }
-// Queue writes are serialized; network requests never hold the storage lock.
+// Reads can also migrate a legacy queue, so serialize them with writes; network requests never hold the storage lock.
 let storageLock: Promise<unknown> = Promise.resolve();
 function locked<T>(fn: () => Promise<T>): Promise<T> {
   const next = storageLock.then(fn, fn);
@@ -39,22 +38,14 @@ export async function loadStopChanges(
   userId: string,
   storage: Storage = AsyncStorage,
 ): Promise<StopChange[]> {
-  const raw = await storage.getItem(key(userId));
-  if (!raw) return [];
-  const items = JSON.parse(raw);
-  if (
-    !Array.isArray(items) ||
-    items.some((x) => x.userId !== userId || !x.id || !x.stopId || !x.payload || !x.expected)
-  )
-    throw new Error("Could not read saved stop changes. Your saved data has not been replaced.");
-  return items;
+  return locked(async () => (await openStopQueue(userId, storage)).items);
 }
 export async function queueStopChange(
   input: Omit<StopChange, "id" | "afterId" | "state" | "createdAt">,
   storage: Storage = AsyncStorage,
 ) {
   return locked(async () => {
-    const items = await loadStopChanges(input.userId, storage);
+    const { items, save } = await openStopQueue(input.userId, storage);
     const previous = [...items].reverse().find((x) => x.stopId === input.stopId);
     const item: StopChange = {
       ...input,
@@ -63,7 +54,7 @@ export async function queueStopChange(
       state: "waiting",
       createdAt: new Date().toISOString(),
     };
-    await storage.setItem(key(input.userId), JSON.stringify([...items, item]));
+    await save([...items, item]);
     changed();
     return item;
   });
@@ -77,18 +68,40 @@ export async function updateStopChange(
   storage: Storage = AsyncStorage,
 ) {
   return locked(async () => {
-    const items = await loadStopChanges(userId, storage);
-    await storage.setItem(
-      key(userId),
-      JSON.stringify(
-        patch === null
-          ? items.filter((x) => x.id !== id)
-          : items.map((x) => (x.id === id ? { ...x, ...patch } : x)),
-      ),
+    const { items, save } = await openStopQueue(userId, storage);
+    await save(
+      patch === null
+        ? items.filter((x) => x.id !== id)
+        : items.map((x) => (x.id === id ? { ...x, ...patch } : x)),
     );
     changed();
   });
 }
+export function stopChangeChain(items: StopChange[], root: StopChange): string[] {
+  const ids = new Set([root.id]);
+  for (const item of items) {
+    if (item.stopId === root.stopId && item.afterId && ids.has(item.afterId)) ids.add(item.id);
+  }
+  return [...ids];
+}
+
+export async function discardStopChangeChain(
+  userId: string,
+  ids: string[],
+  storage: Storage = AsyncStorage,
+) {
+  return locked(async () => {
+    const { items, save } = await openStopQueue(userId, storage);
+    const root = items.find((item) => item.id === ids[0] && item.state === "review");
+    if (!root || JSON.stringify(stopChangeChain(items, root)) !== JSON.stringify(ids)) {
+      throw new Error("The review changed. Reopen it before discarding.");
+    }
+    const discarded = new Set(ids);
+    await save(items.filter((item) => !discarded.has(item.id)));
+    changed();
+  });
+}
+
 const running = new Set<string>();
 const retryAfter = new Map<string, number>();
 const retryDelayMs = 30_000;
@@ -123,11 +136,12 @@ export async function drainStopChanges(
         await updateStopChange(userId, item.id, null, deps.storage);
         deps.synced(item);
       } catch (error: any) {
+        const needsConflictReview = error?.code === "40001" || error?.code === "PT409";
         let conflict: Record<string, any> | undefined;
         try {
-          if (error?.code === "40001" && error.details) conflict = JSON.parse(error.details);
+          if (needsConflictReview && error.details) conflict = JSON.parse(error.details);
         } catch {}
-        const permanent = ["40001", "42501", "22023", "23505"].includes(error?.code);
+        const permanent = needsConflictReview || ["42501", "22023", "23505"].includes(error?.code);
         if (!permanent) {
           retryAfter.set(userId, now() + retryDelayMs);
           return;

@@ -44,3 +44,21 @@ test('cancel/account change after network read prevents storage writes', async (
   t.deps.save = async () => writes++;
   await assert.rejects(saveRouteIntel([a],t.deps), /cancelled/); assert.equal(writes,0);
 });
+
+test('one pending creation does not block downloading Intel for synced route stops', async () => {
+  const t = setup();
+  const result = await saveRouteIntel([a, b], { ...t.deps, pendingCreateIds: new Set(['a']) });
+  assert.deepEqual(t.calls, [['b']]);
+  assert.equal(result.saved[0].stopId, 'b');
+  assert.equal(result.failed.length, 0);
+  assert.equal(result.deferred.join(','), 'Alpha');
+});
+
+test('a route with only pending creations preserves previously saved snapshots', async () => {
+  const t = setup();
+  await saveRouteIntel([b], t.deps);
+  const result = await saveRouteIntel([a], { ...t.deps, pendingCreateIds: new Set(['a']) });
+  assert.deepEqual(t.calls, [['b']]);
+  assert.equal(result.saved[0].stopId, 'b');
+  assert.equal(result.deferred.join(','), 'Alpha');
+});

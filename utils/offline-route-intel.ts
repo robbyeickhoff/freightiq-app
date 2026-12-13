@@ -11,10 +11,17 @@ export async function saveRouteIntel(stops: TodayRouteStop[], dependencies: {
   read: (ids: string[]) => Promise<OfflineSnapshotPayload[]>;
   save: (payloads: OfflineSnapshotPayload[]) => Promise<unknown>;
   load: () => Promise<OfflineStopSnapshot[]>;
+  pendingCreateIds?: ReadonlySet<string>;
 }) {
-  const targets = routeIntelStops(stops);
+  const intelStops = routeIntelStops(stops);
+  const deferred = intelStops.filter(stop => dependencies.pendingCreateIds?.has(stop.id)).map(stop => stop.name);
+  const targets = intelStops.filter(stop => !dependencies.pendingCreateIds?.has(stop.id));
   await dependencies.check();
-  if (!targets.length) return { saved: [], failed: [] };
+  if (!targets.length) {
+    const saved = deferred.length ? await dependencies.load() : [];
+    await dependencies.check();
+    return { saved, failed: [], deferred };
+  }
   let payloads: OfflineSnapshotPayload[];
   try {
     // One bounded guarded read retains the existing 50-stop/500-report ceiling.
@@ -26,7 +33,7 @@ export async function saveRouteIntel(stops: TodayRouteStop[], dependencies: {
     await dependencies.check(); // Cancellation/account changes stop the whole operation.
     const saved = await dependencies.load();
     await dependencies.check();
-    return { saved, failed: targets.map((stop) => stop.name) };
+    return { saved, failed: targets.map((stop) => stop.name), deferred };
   }
   const saved = await dependencies.load();
   await dependencies.check();
@@ -34,5 +41,5 @@ export async function saveRouteIntel(stops: TodayRouteStop[], dependencies: {
     const snapshot = saved.find((item) => item.stopId === stop.id);
     return !snapshot || JSON.stringify({ id: snapshot.stopId, stop: snapshot.stop, reports: snapshot.reports }) !== JSON.stringify({ id: payloads[index].id, stop: payloads[index].stop, reports: payloads[index].reports });
   }).map((stop) => stop.name);
-  return { saved, failed };
+  return { saved, failed, deferred };
 }

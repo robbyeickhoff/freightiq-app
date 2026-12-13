@@ -19,8 +19,8 @@ function harness() {
     {
       exports,
       require: (n) =>
-        n.includes("async-storage")
-          ? { __esModule: true, default: storage }
+        n === "./stop-intel-storage"
+          ? { withIntelStorage: (_user, work) => work(storage) }
           : n === "./supabase"
             ? {
                 supabase: {

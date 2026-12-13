@@ -1,4 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { clearDownloadedIntel, withIntelStorage, type IntelStorage as Storage } from "./stop-intel-storage";
 
 import type { FreightIqReportReadRow, FreightIqStopReadRow } from "./freightiq-stop-reads";
 
@@ -6,11 +6,6 @@ export const OFFLINE_STOP_SCHEMA_VERSION = 1;
 export const MAX_OFFLINE_STOPS = 50;
 export const MAX_OFFLINE_REPORTS = 500;
 export const OFFLINE_REFRESH_RECOMMENDED_MS = 7 * 24 * 60 * 60 * 1000;
-
-type Storage = Pick<
-  typeof AsyncStorage,
-  "getItem" | "setItem" | "removeItem" | "multiGet" | "multiSet" | "multiRemove"
->;
 
 export type OfflineStopSnapshot = {
   schemaVersion: 1;
@@ -118,7 +113,7 @@ function parseIndex(raw: string | null, expectedUserId: string): OfflineIndex | 
           typeof item.stopId === "string" &&
           Boolean(item.stopId) &&
           typeof item.snapshotKey === "string" &&
-          item.snapshotKey.startsWith(`mfi:offline-stop:${expectedUserId}:`) &&
+          item.snapshotKey.startsWith(`mfi:offline-stop:${expectedUserId}:${item.stopId}:v1:`) &&
           validDate(item.savedAt),
       ) ||
       new Set(value.items.map((item) => (item as OfflineIndexItem).stopId)).size !==
@@ -132,10 +127,35 @@ function parseIndex(raw: string | null, expectedUserId: string): OfflineIndex | 
   }
 }
 
+export type OfflineStopSummary = { stopId: string; name: string; savedAt: string };
+
+// The index alone cannot prove the encrypted copy is readable. Validate in
+// small batches and discard reports before loading the next batch.
+export async function listOfflineStopSummaries(
+  userId: string,
+  storage?: Storage,
+): Promise<OfflineStopSummary[]> {
+  if (!storage) return withIntelStorage(userId, store => listOfflineStopSummaries(userId, store));
+  const index = parseIndex(await storage.getItem(indexKey(userId)), userId);
+  if (!index) return [];
+  const summaries: OfflineStopSummary[] = [];
+  const batchSize = 4;
+  for (let offset = 0; offset < index.items.length; offset += batchSize) {
+    const batch = index.items.slice(offset, offset + batchSize);
+    const values = new Map(await storage.multiGet(batch.map(item => item.snapshotKey)));
+    for (const { snapshotKey, stopId } of batch) {
+      const snapshot = parseOfflineStopSnapshot(values.get(snapshotKey) ?? null, userId, stopId);
+      if (snapshot) summaries.push({ stopId, name: snapshot.stop.name, savedAt: snapshot.savedAt });
+    }
+  }
+  return summaries;
+}
+
 export async function listOfflineStopSnapshots(
   userId: string,
-  storage: Storage = AsyncStorage,
+  storage?: Storage,
 ): Promise<OfflineStopSnapshot[]> {
+  if (!storage) return withIntelStorage(userId, store => listOfflineStopSnapshots(userId, store));
   const index = parseIndex(await storage.getItem(indexKey(userId)), userId);
   if (!index?.items.length) return [];
   const values = await storage.multiGet(index.items.map((item) => item.snapshotKey));
@@ -153,8 +173,9 @@ export async function listOfflineStopSnapshots(
 export async function getOfflineStopSnapshot(
   userId: string,
   stopId: string,
-  storage: Storage = AsyncStorage,
-) {
+  storage?: Storage,
+): Promise<OfflineStopSnapshot | null> {
+  if (!storage) return withIntelStorage(userId, store => getOfflineStopSnapshot(userId, stopId, store));
   const index = parseIndex(await storage.getItem(indexKey(userId)), userId);
   const item = index?.items.find((candidate) => candidate.stopId === stopId);
   if (!item) return null;
@@ -165,8 +186,9 @@ export async function saveOfflineStopSnapshots(
   userId: string,
   payloads: OfflineSnapshotPayload[],
   savedAt = new Date().toISOString(),
-  storage: Storage = AsyncStorage,
-) {
+  storage?: Storage,
+): Promise<OfflineStopSnapshot[]> {
+  if (!storage) return withIntelStorage(userId, store => saveOfflineStopSnapshots(userId, payloads, savedAt, store));
   const uniquePayloads = [...new Map(payloads.map((payload) => [payload.id, payload])).values()];
   if (
     !userId ||
@@ -190,7 +212,9 @@ export async function saveOfflineStopSnapshots(
     throw new Error("Could not confirm a complete offline copy.");
   }
 
-  const oldIndex = parseIndex(await storage.getItem(indexKey(userId)), userId);
+  const previous = await storage.getItem(indexKey(userId));
+  const oldIndex = parseIndex(previous, userId);
+  if (previous !== null && !oldIndex) throw new Error("Could not verify your saved offline stops.");
   const existingItems = oldIndex?.items ?? [];
   const incomingIds = new Set(uniquePayloads.map((payload) => payload.id));
   const retainedItems = existingItems.filter((item) => !incomingIds.has(item.stopId));
@@ -234,8 +258,9 @@ export async function saveOfflineStopSnapshots(
 export async function removeOfflineStopSnapshot(
   userId: string,
   stopId: string,
-  storage: Storage = AsyncStorage,
-) {
+  storage?: Storage,
+): Promise<void> {
+  if (!storage) return withIntelStorage(userId, store => removeOfflineStopSnapshot(userId, stopId, store));
   const index = parseIndex(await storage.getItem(indexKey(userId)), userId);
   if (!index) return;
   const removed = index.items.find((item) => item.stopId === stopId);
@@ -244,7 +269,8 @@ export async function removeOfflineStopSnapshot(
   if (removed) await storage.removeItem(removed.snapshotKey);
 }
 
-export async function clearOfflineStopSnapshots(userId: string, storage: Storage = AsyncStorage) {
+export async function clearOfflineStopSnapshots(userId: string, storage?: Storage): Promise<void> {
+  if (!storage) return clearDownloadedIntel(userId);
   const index = parseIndex(await storage.getItem(indexKey(userId)), userId);
   await storage.removeItem(indexKey(userId));
   if (index?.items.length) await storage.multiRemove(index.items.map((item) => item.snapshotKey));

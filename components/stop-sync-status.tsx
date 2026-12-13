@@ -1,18 +1,27 @@
-import { useEffect, useState } from "react";
-import { Alert, AppState, Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Alert, AppState, DeviceEventEmitter, Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAppTheme } from "@/context/theme-context";
 import { invalidateStopLocations } from "@/utils/stop-relocation";
 import { recordFoundingDriverActivity } from "@/utils/founding-driver-activity";
+import { composeLegacyContact, readStructuredContact } from "@/utils/contact-check-in";
 import { supabase } from "@/utils/supabase";
 import {
+  discardStopChangeChain,
   drainStopChanges,
+  stopChangeChain,
   loadStopChanges,
   subscribeStopChanges,
   updateStopChange,
   type StopChange,
 } from "@/utils/stop-sync-queue";
+
+const syncReviewReturnEvent = "freightiq:sync-review-return";
+
+export function reopenSyncReview() {
+  DeviceEventEmitter.emit(syncReviewReturnEvent);
+}
 
 export function StopSyncStatus() {
   const { colors } = useAppTheme();
@@ -22,6 +31,14 @@ export function StopSyncStatus() {
   const [retry, setRetry] = useState(0);
   const [notice, setNotice] = useState("");
   const [open, setOpen] = useState(false);
+  const reviewScroll = useRef<ScrollView>(null);
+  const reviewScrollY = useRef(0);
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener(syncReviewReturnEvent, () => {
+      if (items.length) setOpen(true);
+    });
+    return () => subscription.remove();
+  }, [items.length]);
   const [hiddenQueue, setHiddenQueue] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
@@ -123,6 +140,10 @@ export function StopSyncStatus() {
   }, [notice]);
   if (!user || (!items.length && !notice)) return null;
   const review = items.some((x) => x.state === "review");
+  const linkedToReview = new Set(
+    items.filter((item) => item.state === "review")
+      .flatMap((item) => stopChangeChain(items, item).slice(1)),
+  );
   const queueKey = JSON.stringify(items.map(({ id, state }) => [id, state]));
   if (!open && items.length && !review && hiddenQueue === queueKey) return null;
   return (
@@ -134,7 +155,7 @@ export function StopSyncStatus() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="View saved changes and sync status"
-          onPress={() => setOpen(true)}
+          onPress={() => { reviewScrollY.current = 0; setOpen(true); }}
           style={{
             backgroundColor: colors.surface,
             borderColor: colors.border,
@@ -163,18 +184,20 @@ export function StopSyncStatus() {
         animationType="slide"
         presentationStyle="pageSheet"
         onRequestClose={() => setOpen(false)}
+        onShow={() => reviewScroll.current?.scrollTo({ y: reviewScrollY.current, animated: false })}
       >
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.background, padding: 20 }}>
           <Pressable onPress={() => setOpen(false)} style={{ paddingVertical: 12 }}>
             <Text style={{ color: colors.accent, fontWeight: "600" }}>Done</Text>
           </Pressable>
           <Text style={{ color: colors.textPrimary, fontSize: 24, fontWeight: "700" }}>
-            Saved on this phone
+            {review ? "Review saved edits" : "Saved on this phone"}
           </Text>
-          <Text style={{ color: colors.textSecondary, marginVertical: 12 }}>
-            Changes sync automatically while FreightIQ is open. If you close the app, syncing
-            resumes when you reopen it.
-          </Text>
+          {!review ? (
+            <Text style={{ color: colors.textSecondary, marginTop: 8 }}>
+              Edits sync while FreightIQ is open.
+            </Text>
+          ) : null}
           {items.length && !review ? (
             <Pressable accessibilityRole="button" style={{ paddingVertical: 12 }} onPress={() => {
               setHiddenQueue(queueKey);
@@ -183,92 +206,140 @@ export function StopSyncStatus() {
               <Text style={{ color: colors.accent, fontWeight: "600" }}>Hide banner</Text>
             </Pressable>
           ) : null}
-          <ScrollView>
-            {items.map((item) => (
-              <View
-                key={item.id}
-                style={{ paddingVertical: 16, borderBottomWidth: 1, borderColor: colors.border }}
-              >
-                <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>{item.name}</Text>
-                <Text style={{ color: colors.textSecondary }}>
-                  {item.state === "review" ? item.message : "Waiting to sync"}
-                </Text>
-                {item.state === "review" ? (
-                  <Text style={{ color: colors.textSecondary }}>
-                    The stop may have changed or your permission may have changed. Your change has
-                    not been discarded.
+          <ScrollView
+            ref={reviewScroll}
+            onScroll={(event) => { reviewScrollY.current = event.nativeEvent.contentOffset.y; }}
+            scrollEventThrottle={16}
+          >
+            {items.filter((item) => !linkedToReview.has(item.id)).map((item) => {
+              const differences = item.conflict ? changedFields(item, item.conflict) : [];
+              const discardIds = item.state === "review" ? stopChangeChain(items, item) : [];
+              const linkedDifferences = items
+                .filter((queued) => queued.id !== item.id && discardIds.includes(queued.id))
+                .flatMap((queued) => changedFields(queued, queued.expected).map((field) => ({
+                  ...field,
+                  key: `${queued.id}:${field.label}`,
+                })));
+              const applyLabel = differences.length ? "Apply My Change" : "Try Saving Again";
+              const isLinked = Boolean(item.afterId && items.some((earlier) => earlier.id === item.afterId));
+              return (
+                <View
+                  key={item.id}
+                  style={{ paddingVertical: 16, borderBottomWidth: 1, borderColor: colors.border }}
+                >
+                  <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: "600" }}>{item.name}</Text>
+                  <Text style={{ color: colors.textSecondary, marginTop: 4 }}>
+                    {discardIds.length
+                      ? `${discardIds.length} saved ${discardIds.length === 1 ? "edit" : "edits"}`
+                      : isLinked ? "Waiting for an earlier edit" : "Waiting to sync"}
                   </Text>
-                ) : null}
-                {item.conflict ? (
-                  <View style={{ marginVertical: 12 }}>
-                    <Text style={{ color: colors.textPrimary }}>Current saved values</Text>
-                    <Text style={{ color: colors.textSecondary }}>{describe(item.conflict)}</Text>
-                    <Text style={{ color: colors.textPrimary, marginTop: 8 }}>
-                      Your saved change
-                    </Text>
-                    <Text style={{ color: colors.textSecondary }}>{describe(item.payload)}</Text>
+                  {linkedDifferences.map(({ key, label, before, after }) => (
+                    <View key={key} style={{ marginTop: 12 }}>
+                      <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>{label}</Text>
+                      <Text style={{ color: colors.textSecondary }}>Before this edit: {before}</Text>
+                      <Text style={{ color: colors.accentStrong }}>Queued next: {after}</Text>
+                    </View>
+                  ))}
+                  {item.conflict ? (
+                    <View style={{ marginVertical: 12 }}>
+                      {differences.map(({ label, before, after }) => (
+                        <View key={label} style={{ marginBottom: 8 }}>
+                          <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>{label}</Text>
+                          <Text style={{ color: colors.textSecondary }}>Last checked: {before}</Text>
+                          <Text style={{ color: colors.accentStrong }}>Your edit: {after}</Text>
+                        </View>
+                      ))}
+                      <Pressable
+                        style={{ paddingVertical: 12 }}
+                        onPress={() =>
+                          Alert.alert(
+                            differences.length ? "Apply your change?" : "Try saving again?",
+                            "This sends your saved edit to FreightIQ.",
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              {
+                                text: applyLabel,
+                                onPress: () => {
+                                  void updateStopChange(user, item.id, {
+                                    expected: item.conflict!,
+                                    afterId: null,
+                                    conflict: undefined,
+                                    state: "waiting",
+                                    message: undefined,
+                                  })
+                                    .then(() => setRetry((n) => n + 1))
+                                    .catch(() =>
+                                      setNotice("Could not update saved change. Please try again."),
+                                    );
+                                },
+                              },
+                            ],
+                          )
+                        }
+                      >
+                        <Text style={{ color: colors.accent }}>{applyLabel}</Text>
+                      </Pressable>
+                    </View>
+                  ) : !isLinked || item.state === "review" ? (
                     <Pressable
                       style={{ paddingVertical: 12 }}
-                      onPress={() =>
-                        Alert.alert(
-                          "Apply your change?",
-                          "Use your saved change in place of the current values shown here?",
-                          [
-                            { text: "Cancel", style: "cancel" },
-                            {
-                              text: "Apply My Change",
-                              onPress: () => {
-                                void updateStopChange(user, item.id, {
-                                  expected: item.conflict!,
-                                  afterId: null,
-                                  conflict: undefined,
-                                  state: "waiting",
-                                  message: undefined,
-                                })
-                                  .then(() => setRetry((n) => n + 1))
-                                  .catch(() =>
-                                    setNotice("Could not update saved change. Please try again."),
-                                  );
-                              },
-                            },
-                          ],
-                        )
-                      }
+                      onPress={() => {
+                        void updateStopChange(user, item.id, { state: "waiting", message: undefined })
+                          .then(() => setRetry((n) => n + 1))
+                          .catch(() => setNotice("Could not retry. Your change is still saved."));
+                      }}
                     >
-                      <Text style={{ color: colors.accent }}>Apply My Change</Text>
+                      <Text style={{ color: colors.accent }}>Retry</Text>
                     </Pressable>
-                  </View>
-                ) : (
+                  ) : null}
+                  {item.state === "review" ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      style={{ paddingVertical: 12 }}
+                      onPress={() => Alert.alert(
+                        discardIds.length === 1
+                          ? "Keep the server version and discard this edit from this phone?"
+                          : `Keep the server version and discard ${discardIds.length} edits from this phone?`,
+                        undefined,
+                        [
+                          { text: "Cancel", style: "cancel" },
+                          {
+                            text: "Keep Server Version",
+                            onPress: () => {
+                              void (async () => {
+                                if ((await supabase.auth.getSession()).data.session?.user.id !== user) return;
+                                await discardStopChangeChain(user, discardIds);
+                                if (discardIds.length === items.length) setOpen(false);
+                              })().catch(() => Alert.alert("Could not discard edits", "Reopen the review and try again."));
+                            },
+                          },
+                        ],
+                      )}
+                    >
+                      <Text style={{ color: colors.accent }}>Keep Server Version</Text>
+                    </Pressable>
+                  ) : null}
                   <Pressable
-                    style={{ paddingVertical: 12 }}
                     onPress={() => {
-                      void updateStopChange(user, item.id, { state: "waiting", message: undefined })
-                        .then(() => setRetry((n) => n + 1))
-                        .catch(() => setNotice("Could not retry. Your change is still saved."));
+                      setOpen(false);
+                      router.push({
+                        pathname: "/(tabs)/stop",
+                        params: {
+                          id: item.stopId,
+                          fromSyncReview: "1",
+                          name: item.name,
+                          lat: String(item.payload.lat ?? 0),
+                          lng: String(item.payload.lng ?? 0),
+                        },
+                      });
                     }}
+                    style={{ paddingVertical: 12 }}
                   >
-                    <Text style={{ color: colors.accent }}>Retry</Text>
+                    <Text style={{ color: colors.accent }}>View Stop Intel</Text>
                   </Pressable>
-                )}
-                <Pressable
-                  onPress={() => {
-                    setOpen(false);
-                    router.push({
-                      pathname: "/(tabs)/stop",
-                      params: {
-                        id: item.stopId,
-                        name: item.name,
-                        lat: String(item.payload.lat ?? 0),
-                        lng: String(item.payload.lng ?? 0),
-                      },
-                    });
-                  }}
-                  style={{ paddingVertical: 12 }}
-                >
-                  <Text style={{ color: colors.accent }}>View Stop</Text>
-                </Pressable>
-              </View>
-            ))}
+                </View>
+              );
+            })}
           </ScrollView>
         </SafeAreaView>
       </Modal>
@@ -276,35 +347,38 @@ export function StopSyncStatus() {
   );
 }
 
-function describe(values: Record<string, any>): string {
-  const labels: Record<string, string> = {
-    name: "Business",
-    address: "Address",
-    lat: "Latitude",
-    lng: "Longitude",
-    entrance_lat: "Delivery Zone latitude",
-    entrance_lng: "Delivery Zone longitude",
-    report: "Driver Intel",
-    deliver_from_type: "Delivery method",
-    deliver_from_details: "Delivery details",
-    delivery_type: "Delivery type",
-    approach_hint: "Approach",
-    back_in_required: "Back in",
-    truck_fit: "Truck fit",
-    contact: "Contact",
-    notes: "Notes",
-    check_in_notes: "Check-in notes",
-  };
-  return (
-    Object.entries(values)
-      .filter(([key]) => key in labels)
-      .map(([key, value]) => {
-        const text =
-          value === null ? "None" : typeof value === "object" ? describe(value) : String(value);
-        return `${labels[key]}: ${text}`;
-      })
-      .join("\n") || "No previous values"
-  );
+function changedFields(item: StopChange, server: Record<string, any>) {
+  const fields: [string, unknown, unknown][] = [];
+  const saved = item.payload;
+  const add = (label: string, before: unknown, after: unknown) => fields.push([label, before, after]);
+  if (item.kind === "report") {
+    const report = server.report ?? {};
+    const labels = {
+      deliver_from_type: "Delivery method",
+      deliver_from_details: "Delivery details",
+      delivery_type: "Delivery type",
+      approach_hint: "Approach",
+      back_in_required: "Back in",
+      truck_fit: "Truck fit",
+      notes: "Driver notes",
+    };
+    for (const [key, label] of Object.entries(labels)) add(label, report[key], saved[key]);
+    const before = readStructuredContact(report);
+    const after = readStructuredContact(saved);
+    add("Contacts", composeLegacyContact({ ...before, checkInNotes: "" }), composeLegacyContact({ ...after, checkInNotes: "" }));
+    add("Check-in notes", before.checkInNotes, after.checkInNotes);
+  } else if (item.kind === "zone") {
+    add("Delivery Zone latitude", server.entrance_lat, saved.lat);
+    add("Delivery Zone longitude", server.entrance_lng, saved.lng);
+  } else {
+    const labels = { name: "Business", address: "Address", lat: "Latitude", lng: "Longitude", entrance_lat: "Delivery Zone latitude", entrance_lng: "Delivery Zone longitude" };
+    for (const [key, label] of Object.entries(labels)) {
+      if (saved[key] != null || (item.kind === "move" && key in saved)) add(label, server[key], saved[key]);
+    }
+  }
+  const display = (value: unknown) => value == null || value === "" ? "None" : typeof value === "boolean" ? (value ? "Yes" : "No") : String(value);
+  return fields.map(([label, before, after]) => ({ label, before: display(before), after: display(after) }))
+    .filter(({ before, after }) => before !== after);
 }
 
 export function PendingStopStatus({ stopId }: { stopId: string }) {

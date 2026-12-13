@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createRequire } from "node:module";
 
-// @ts-expect-error Node strip-types requires the TypeScript extension.
-import * as offlineSnapshots from "../utils/offline-stop-snapshots.ts";
+// These parser tests inject a memory store. The mobile storage tests use the real adapter.
+const { compile } = createRequire(import.meta.url)("./helpers/manifest-storage.cjs");
+const offlineSnapshots: typeof import("../utils/offline-stop-snapshots") =
+  compile("utils/offline-stop-snapshots.ts")({ "./stop-intel-storage": {} });
 
 const {
   clearOfflineStopSnapshots,
@@ -131,4 +134,28 @@ test("refresh recommendation begins at seven days", () => {
     offlineSnapshotNeedsRefresh(new Date(saved).toISOString(), saved + 7 * 86400000),
     true,
   );
+});
+
+test("offline listings validate bounded batches without retaining reports or other accounts", async () => {
+  const storage = memoryStorage();
+  const saved = await saveOfflineStopSnapshots("a", Array.from({ length: MAX_OFFLINE_STOPS }, (_, i) => ({
+    ...payload(String(i)),
+    reports: Array.from({ length: 10 }, (_, j) => ({
+      id: String(j), stop_id: String(i), user_id: "a", created_at: "now", updated_at: "now",
+      notes: "Sensitive".repeat(100), deliver_from_type: null, deliver_from_details: null,
+      approach_hint: null, back_in_required: null, truck_fit: null, contact: null,
+      votes_up: 0, votes_down: 0, tractor_type: null, delivery_type: null, contact_name: null,
+      contact_phones: null, check_in_notes: null, contact_people: null, moderation_status: "published",
+      username: null, profile_tractor_type: null, vote_up_count: 0, vote_down_count: 0, caller_vote: 0,
+    })),
+  })), undefined, storage);
+  const batches: number[] = [];
+  const multiGet = storage.multiGet;
+  storage.multiGet = async keys => { batches.push(keys.length); return multiGet(keys); };
+  assert.deepEqual(await offlineSnapshots.listOfflineStopSummaries("b", storage), []);
+  const summaries = await offlineSnapshots.listOfflineStopSummaries("a", storage);
+  assert.deepEqual(summaries, saved.map(({ stopId, stop, savedAt }) => ({ stopId, name: stop.name, savedAt })));
+  assert.equal(batches.reduce((sum, n) => sum + n, 0), MAX_OFFLINE_STOPS);
+  assert.ok(Math.max(...batches) <= 4);
+  assert.equal((await getOfflineStopSnapshot("a", "4", storage))?.reports.length, 10);
 });

@@ -61,7 +61,7 @@ Driver chooses a stop or bounded map view
 → FreightIQ obtains one protected, complete snapshot
 → Saved stops are counted separately from map working data
 → Offline Intel clearly says Offline copy and when it was saved
-→ Reconnection refreshes only by deliberate action or opening one saved stop
+→ When service returns, the open Intel page returns to live data without a tap
 ```
 
 The driver should be able to answer four questions immediately:
@@ -164,6 +164,9 @@ using incidental working-cache content as a substitute.
 
 V1 avoids automatic bulk refresh:
 
+- while a saved copy is on screen, retry that stop every 15 seconds and on app resume.
+  Keep the copy read-only until live reports and stop details load. This updates the open
+  page only and leaves the downloaded snapshot and its saved time unchanged;
 - opening one deliberately saved stop while online may refresh that one snapshot after its normal
   guarded reads succeed;
 - **Manage Offline Stops** provides an explicit **Refresh All** action using the same bounded
@@ -213,6 +216,20 @@ The snapshot excludes:
   A confirmed relocation updates or invalidates the saved coordinates/Delivery Zone.
 - A reinstall or operating-system storage cleanup may remove offline snapshots. V1 does not promise
   cloud sync or cross-device recovery.
+
+### Mobile cache encryption
+
+Approved December 12 for local Dev implementation and testing. Protect downloaded
+snapshots, their index, the last confirmed edit values and new stop working copies
+with per-account AES-GCM keys in device secure storage. Bind each value to its
+storage slot. Storage keys still include identifiers. Keep the existing offline
+read and edit rules, download limits and refresh behavior.
+
+Upgrade existing records in small batches, verifying decryption before replacement
+and checking saved bytes afterward. Retry incomplete upgrades on launch. Seal old
+unowned working copies separately in place and retire them from reads. Never
+assign them to the next driver. Clearing downloads must work without decrypting
+the index and must preserve other accounts and waiting edits.
 
 ## 7. Legacy Working-Cache Treatment
 
@@ -325,8 +342,8 @@ Do not combine this work with:
 9. Log out and confirm cached shared Intel is unavailable before or after another account signs in.
 10. Block a fixture contributor online and confirm that contributor is absent from saved offline
     reports afterward.
-11. Reconnect and confirm ordinary live Intel replaces the offline presentation without duplicate
-    reports or stale markers.
+11. Reconnect with the saved Intel page open. Without tapping, confirm the read-only banner
+    clears and live Intel returns without duplicate reports or stale markers.
 
 ## 12. Approval Gates
 
