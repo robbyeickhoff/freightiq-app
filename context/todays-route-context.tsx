@@ -15,6 +15,7 @@ import {
 import { routeLearningPilotEnabled } from "@/utils/route-learning-pilot";
 import { archiveCorrectionReview } from "@/utils/route-correction-review";
 import { clearManifestDraft } from "@/utils/manifest-storage";
+import { clearStoredTodayRoute, readStoredTodayRoute, writeStoredTodayRoute } from "@/utils/todays-route-storage";
 import { supabase } from "@/utils/supabase";
 import { stopRouteDrivingAlerts } from "@/utils/operations-driving-alerts";
 import {
@@ -26,17 +27,14 @@ import {
   navigateToRouteStop,
   skipActiveRouteStop,
   carryRouteForward,
-  clearStoredTodayRoute,
   emptyTodayRoute,
   endRouteExecution,
   isRouteStale,
   moveUpcomingStop,
-  readStoredTodayRoute,
   refreshRouteStopSnapshots,
   removeRouteStop,
   reorderUpcomingStops,
   setRouteStopCompleted,
-  writeStoredTodayRoute,
   type AddRouteStopResult,
   type RouteStopInput,
   type RouteArrivalSource,
@@ -56,6 +54,8 @@ type TodayRouteContextValue = {
   clearRoute: () => Promise<void>;
   completeStop: (stopId: string, completed: boolean) => Promise<void>;
   isReady: boolean;
+  routeLoadFailed: boolean;
+  retryRouteLoad: () => void;
   isStale: boolean;
   moveStop: (stopId: string, offset: -1 | 1) => Promise<void>;
   removeStop: (stopId: string) => Promise<void>;
@@ -69,68 +69,85 @@ type TodayRouteContextValue = {
 
 const TodayRouteContext = createContext<TodayRouteContextValue | null>(null);
 
+type RouteAccount = {
+  userId: string | null;
+  route: TodayRoute;
+  loadId: number;
+  status: "loading" | "ready" | "failed";
+};
+
 export function TodayRouteProvider({ children }: PropsWithChildren) {
-  const [route, setRoute] = useState<TodayRoute>(() => emptyTodayRoute());
-  const [userId, setUserId] = useState<string | null>(null);
-  const [isReady, setIsReady] = useState(false);
+  const [{ route, userId, loadId, status }, setAccount] = useState<RouteAccount>(() => ({
+    userId: null, route: emptyTodayRoute(), loadId: 0, status: "loading",
+  }));
+  const isReady = status === "ready";
   const routeRef = useRef(route);
   const userIdRef = useRef<string | null>(null);
   const loadIdRef = useRef(0);
   const pendingWrite = useRef<Promise<unknown>>(Promise.resolve());
-  const loadedRef = useRef(false);
 
   const enqueue = useCallback(<T,>(action: () => Promise<T>): Promise<T> => {
-    const user = userIdRef.current;
-    const generation = loadIdRef.current;
+    // Bind even delayed button callbacks to the account that rendered them.
+    if (!isReady || !userId || loadId !== loadIdRef.current)
+      return Promise.reject(new Error("Route unavailable. Please try again."));
     const next = pendingWrite.current
       .catch(() => undefined)
       .then(() => {
-        if (
-          !loadedRef.current ||
-          !user ||
-          user !== userIdRef.current ||
-          generation !== loadIdRef.current
-        )
+        if (loadId !== loadIdRef.current)
           throw new Error("Route account changed. Please try again.");
         return action();
       });
     pendingWrite.current = next;
     return next;
-  }, []);
+  }, [isReady, loadId, userId]);
 
   const applyLoadedUser = useCallback(async (nextUserId: string | null) => {
     const oldUserId = userIdRef.current;
-    const loadId = ++loadIdRef.current;
-    setIsReady(false);
-    loadedRef.current = false;
+    const generation = ++loadIdRef.current;
+    const empty = emptyTodayRoute();
+    // Never publish the next identity with the previous driver's stops.
+    routeRef.current = empty;
     userIdRef.current = nextUserId;
-    setUserId(nextUserId);
+    const account = { userId: nextUserId, route: empty, loadId: generation };
+    setAccount({ ...account, status: nextUserId ? "loading" : "ready" });
+
+    if (oldUserId && oldUserId !== nextUserId) {
+      // Cleanup is serialized by manifest storage. Never delay a route load or
+      // retry an old cleanup after another switch back to the original driver.
+      void clearManifestDraft(oldUserId).catch(async () => {
+        if (generation === loadIdRef.current)
+          await clearManifestDraft(oldUserId).catch(() => undefined);
+      });
+    }
+    if (!nextUserId) return;
 
     try {
-      if (oldUserId && oldUserId !== nextUserId) await clearManifestDraft(oldUserId);
-      const nextRoute = nextUserId ? await readStoredTodayRoute(nextUserId) : emptyTodayRoute();
-      if (loadId !== loadIdRef.current) return;
+      const nextRoute = await readStoredTodayRoute(nextUserId);
+      if (generation !== loadIdRef.current) return;
       routeRef.current = nextRoute;
-      setRoute(nextRoute);
-    } finally {
-      if (loadId === loadIdRef.current) {
-        loadedRef.current = true;
-        setIsReady(true);
-      }
+      setAccount({ ...account, route: nextRoute, status: "ready" });
+    } catch {
+      // A failed read isn't an empty route. Don't let edits overwrite saved stops.
+      if (generation === loadIdRef.current) setAccount({ ...account, status: "failed" });
     }
   }, []);
 
+  const retryRouteLoad = useCallback(() => {
+    if (status === "failed" && loadId === loadIdRef.current) void applyLoadedUser(userId);
+  }, [applyLoadedUser, loadId, status, userId]);
+
   useEffect(() => {
-    let mounted = true;
-    void supabase.auth.getSession().then(({ data }) => {
-      if (mounted) void applyLoadedUser(data.session?.user.id ?? null);
-    });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    // INITIAL_SESSION supplies startup state without a competing getSession read.
+    const generation = loadIdRef;
+    let initialized = false;
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (initialized && event === "INITIAL_SESSION") return;
       const nextUserId = session?.user.id ?? null;
-      if (nextUserId !== userIdRef.current) void applyLoadedUser(nextUserId);
+      if (!initialized || nextUserId !== userIdRef.current) void applyLoadedUser(nextUserId);
+      initialized = true;
     });
     return () => {
-      mounted = false;
+      generation.current++;
       data.subscription.unsubscribe();
     };
   }, [applyLoadedUser]);
@@ -144,7 +161,7 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
     await writeStoredTodayRoute(activeUserId, nextRoute);
     if (activeUserId !== userIdRef.current || generation !== loadIdRef.current) return;
     routeRef.current = nextRoute;
-    setRoute(nextRoute);
+    setAccount(current => ({ ...current, route: nextRoute }));
     if (
       hadStops &&
       (nextRoute.stops.length === 0 ||
@@ -193,11 +210,12 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
       enqueue(async () => {
         const activeUserId = userIdRef.current;
         if (!activeUserId) return;
+        const generation = loadIdRef.current;
         await clearStoredTodayRoute(activeUserId);
-        if (activeUserId !== userIdRef.current) return;
+        if (generation !== loadIdRef.current) return;
         const nextRoute = emptyTodayRoute();
         routeRef.current = nextRoute;
-        setRoute(nextRoute);
+        setAccount(current => ({ ...current, route: nextRoute }));
         await stopRouteDrivingAlerts(activeUserId);
       }),
     [enqueue],
@@ -261,10 +279,10 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
           stops: current.stops.filter(stop => chosenIds.includes(stop.id)).map(({ id, address, lat, lng }) =>
             ({ id, address, lat, lng })),
         });
-        if (userId !== userIdRef.current) throw new Error("Route account changed. Please try again.");
+        if (loadId !== loadIdRef.current) throw new Error("Route account changed. Please try again.");
         await persist({ ...current, correctionEvidence });
       }),
-    [enqueue, persist],
+    [enqueue, loadId, persist],
   );
   const refreshStops = useCallback(
     async (stops: RouteStopInput[]) =>
@@ -323,6 +341,8 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
       clearRoute,
       completeStop,
       isReady,
+      routeLoadFailed: status === "failed",
+      retryRouteLoad,
       isStale: isRouteStale(route),
       moveStop,
       removeStop,
@@ -345,6 +365,8 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
       clearRoute,
       completeStop,
       isReady,
+      status,
+      retryRouteLoad,
       moveStop,
       removeStop,
       refreshStops,

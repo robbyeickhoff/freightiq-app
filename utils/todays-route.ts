@@ -1,7 +1,6 @@
 import { parseRouteCorrectionEvidence, type RouteCorrectionEvidence } from "./route-correction-evidence";
 import { normalizeAddressText } from "./address-identity";
 import { manifestDeliveryKey } from "./manifest-identity";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export const TODAY_ROUTE_STORAGE_VERSION = 2;
 export const TODAY_ROUTE_MAX_STOPS = 50;
@@ -398,23 +397,6 @@ export function carryRouteForward(route: TodayRoute, now = new Date()): TodayRou
 
 export function todayRouteStorageKey(userId: string): string {
   return `freightiq:todays-route:v1:${userId}`;
-}
-
-export async function readStoredTodayRoute(userId: string): Promise<TodayRoute> {
-  const key = todayRouteStorageKey(userId);
-  const raw = await AsyncStorage.getItem(key);
-  const parsed = parseTodayRoute(raw);
-  if (parsed) return parsed;
-  if (raw) await AsyncStorage.removeItem(key);
-  return emptyTodayRoute();
-}
-
-export async function writeStoredTodayRoute(userId: string, route: TodayRoute): Promise<void> {
-  await AsyncStorage.setItem(todayRouteStorageKey(userId), JSON.stringify(route));
-}
-
-export async function clearStoredTodayRoute(userId: string): Promise<void> {
-  await AsyncStorage.removeItem(todayRouteStorageKey(userId));
 }
 
 export function appendManifestStops(route: TodayRoute, inputs: RouteStopInput[], now = new Date()) {

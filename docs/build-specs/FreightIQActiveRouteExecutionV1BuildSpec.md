@@ -6,6 +6,29 @@
 > November 2, 2026. `docs/CurrentBuild.md` identifies this as the active objective. Operational and
 > publishing actions retain their separate approval gates.
 
+## Encrypted mobile route storage
+
+Approved December 12, 2026 for implementation and local testing. Keep the existing route model,
+per-account storage slot, save-before-progress behavior and offline operation. On iOS and
+Android, encrypt the entire saved record with AES-256-GCM and authenticate its storage slot.
+Keep a separate device-protected key per account, accessible after first unlock for guidance.
+The website, manifest drafts, saved rules, offline Intel, sync queue and account deletion
+remain outside this change.
+
+On first load for each account, validate the old route and verify an encrypted round trip before
+replacing it in place. Check the stored result. A failed read must preserve the record and
+block edits until retry. Clear Route and normal logout remove the record before deleting its key.
+An older app version cannot read this encrypted format. A lost device key cannot be recreated
+from the route. Avoid downgrading with a route in progress.
+
+Pixel Dev migrated the existing one-stop route. The iOS simulator verified the cipher with
+50 synthetic stops but could not write to Keychain due to missing entitlements.
+
+On December 12, the owner confirmed that both physical phones restored the route after
+a Dev restart. On each phone, the owner reordered stops offline, closed Dev, reconnected
+to Wi-Fi and reopened Dev. Both restored the new order. The Pixel’s encrypted record and
+stop order also matched before and after restart. No release approved.
+
 ## November 3 field-feedback amendment — approved
 
 This amendment supersedes the earlier manual Arrived control and unspecified add position below.

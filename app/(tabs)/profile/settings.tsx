@@ -21,7 +21,7 @@ import { AppIcon, type AppIconName } from "@/components/ui/app-icon";
 import { supabase } from "@/utils/supabase";
 import { navigationPreferenceLabel } from "@/utils/navigation-apps";
 import { clearAppLockPreference } from "@/utils/app-lock";
-import { clearStoredTodayRoute } from "@/utils/todays-route";
+import { clearStoredTodayRoute } from "@/utils/todays-route-storage";
 import { stopDrivingAlerts } from "@/utils/operations-driving-alerts";
 import { clearOfflineStopSnapshots } from "@/utils/offline-stop-snapshots";
 
