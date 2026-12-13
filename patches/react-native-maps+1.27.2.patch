@@ -1,3 +1,234 @@
+diff --git a/node_modules/react-native-maps/android/src/main/java/com/rnmaps/maps/MapView.java b/node_modules/react-native-maps/android/src/main/java/com/rnmaps/maps/MapView.java
+index ebf8780..5a267da 100644
+--- a/node_modules/react-native-maps/android/src/main/java/com/rnmaps/maps/MapView.java
++++ b/node_modules/react-native-maps/android/src/main/java/com/rnmaps/maps/MapView.java
+@@ -13,7 +13,6 @@ import android.location.Location;
+ import androidx.lifecycle.DefaultLifecycleObserver;
+ import androidx.lifecycle.LifecycleOwner;
+
+-import android.os.Bundle;
+ import android.util.Log;
+ import android.view.GestureDetector;
+ import android.view.MotionEvent;
+@@ -90,9 +89,8 @@ import com.rnmaps.fabric.event.*;
+ public class MapView extends com.google.android.gms.maps.MapView implements GoogleMap.InfoWindowAdapter,
+         GoogleMap.OnMarkerDragListener, OnMapReadyCallback, GoogleMap.OnPoiClickListener, GoogleMap.OnIndoorStateChangeListener, DefaultLifecycleObserver {
+     public GoogleMap map;
+-    private Bundle savedMapState;
+-    private ArrayList<MapFeature> savedFeatures = null;
+-    private boolean shouldRestorePadding = false;
++    private boolean created;
++    private boolean started;
+
+     private MarkerManager markerManager;
+     private MarkerManager.Collection markerCollection;
+@@ -150,7 +148,7 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
+     private final Map<TileOverlay, MapHeatmap> heatmapMap = new HashMap<>();
+     private final Map<TileOverlay, MapGradientPolyline> gradientPolylineMap = new HashMap<>();
+     private final GestureDetector gestureDetector;
+-    private boolean paused = false;
++    private boolean paused = true;
+     private boolean destroyed = false;
+     private final ThemedReactContext context;
+     private final FusedLocationSource fusedLocationSource;
+@@ -204,48 +202,49 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
+
+     @Override
+     public void onCreate(LifecycleOwner owner) {
++        // Re-registering with a resumed Activity replays onCreate on every tab return.
++        // The Google MapView belongs to this view, not to an attachment.
++        if (created || destroyed) return;
++        created = true;
+         super.onCreate(null);
+     }
+
+     @Override
+     public void onStart(LifecycleOwner owner) {
++        if (!created || started || destroyed) return;
+         super.onStart();
++        started = true;
+     }
+
+     @Override
+     public void onResume(LifecycleOwner owner) {
++        if (!started || !paused || destroyed) return;
+         if (hasPermissions() && map != null) {
+             //noinspection MissingPermission
+             map.setMyLocationEnabled(showUserLocation);
+             map.setLocationSource(fusedLocationSource);
+         }
+-        synchronized (MapView.this) {
+-            if (!destroyed) {
+-                MapView.this.onResume();
+-            }
+-            paused = false;
+-        }
++        super.onResume();
++        paused = false;
+     }
+
+-
+     @Override
+     public void onPause(LifecycleOwner owner) {
++        if (paused) return;
+         if (hasPermissions() && map != null) {
+             //noinspection MissingPermission
+             map.setMyLocationEnabled(false);
+         }
+-        synchronized (MapView.this) {
+-            if (!paused) {
+-                super.onPause();
+-                MapView.this.onPause();
+-                paused = true;
+-            }
+-        }
++        super.onPause();
++        paused = true;
+     }
+
+     @Override
+     public void onStop(LifecycleOwner owner) {
++        if (!started) return;
++        onPause(owner);
+         super.onStop();
++        started = false;
+     }
+
+     @Override
+@@ -320,73 +319,19 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
+     protected void onAttachedToWindow() {
+         super.onAttachedToWindow();
+
+-        // Reset lifecycle flags when reattaching
+-        synchronized (this) {
+-            paused = false;
+-        }
+-
+-        attachLifecycleObserver();
+-        if (savedMapState != null) {
+-            super.onCreate(savedMapState);
+-            super.onStart();
+-            super.onResume();
+-            prepareAttacherView();
+-            getMapAsync((map)->{
+-                onMapReady(map);
+-                if (savedFeatures != null && !savedFeatures.isEmpty()) {
+-                    for (int i = 0; i < savedFeatures.size(); i++) {
+-                        MapFeature savedFeature = savedFeatures.get(i);
+-                        if (savedFeature != null) {
+-                            addFeature(savedFeature, i);
+-                        }
+-                    }
+-                }
+-                savedFeatures = null;
+-            });
+-        }
++        // LifecycleRegistry delivers the appropriate start/resume callbacks.
++        if (!destroyed) attachLifecycleObserver();
+     }
+
+-    // Override onDetachedFromWindow to detach lifecycle observer
+     @Override
+     protected void onDetachedFromWindow() {
+-        synchronized (this) {
+-            // Save instance state if not already saved and map is ready
+-            if (map != null && isMapReady) {
+-                try {
+-                    if (savedMapState == null) {
+-                        savedMapState = new Bundle();
+-                    }
+-                    super.onSaveInstanceState(savedMapState);
+-                } catch (Exception e) {
+-                    Log.e("MapView", "Error saving state in onDetachedFromWindow: " + e.getMessage());
+-                    // Continue with cleanup even if state saving fails
+-                }
+-            }
+-
+-            // Pause safely if not already paused
+-            if (!paused) {
+-                onPause();
+-                paused = true;
+-            }
+-        }
+-
+-        // These operations don't need synchronization
+-        try {
+-            onStop();
+-        } catch (Exception e) {
+-            Log.e("MapView", "Error during stop in onDetachedFromWindow: " + e.getMessage());
+-        }
+-
+-        savedFeatures = new ArrayList<>(features);
+-        features.clear();
+-        shouldRestorePadding = true;
+-        removeView(attacherGroup);
+-        attacherGroup = null;
+-        super.onDetachedFromWindow();
++        // A hidden tab still owns its map, padding and marker views. React can
++        // continue to update that same feature list while the tab is hidden.
++        if (currentLifecycleOwner != null) onStop(currentLifecycleOwner);
+         detachLifecycleObserver();
++        super.onDetachedFromWindow();
+     }
+
+-    // Method to attach lifecycle observer
+     private void attachLifecycleObserver() {
+         Activity activity = context.getCurrentActivity();
+         if (activity instanceof LifecycleOwner && !isLifecycleObserverAttached) {
+@@ -785,17 +730,13 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
+             return;
+         }
+         destroyed = true;
+-        savedMapState = null;
+-        savedFeatures = null;
+         try {
+-            if (!paused) {
+-                onPause();
+-                paused = true;
+-            }
+-            onDestroy();
+-            detachLifecycleObserver();
++            if (currentLifecycleOwner != null) onStop(currentLifecycleOwner);
++            if (created) onDestroy();
+         } catch (Exception exception){
+             Log.e("MapView", "exception with destroying", exception);
++        } finally {
++            detachLifecycleObserver();
+         }
+     }
+
+@@ -843,11 +784,6 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
+                 baseBottomMapPadding != 0) {
+             if (setPaddingDeferred) {
+                 applyBaseMapPadding(baseLeftMapPadding, baseTopMapPadding, baseRightMapPadding, baseBottomMapPadding);
+-            } else if (shouldRestorePadding) {
+-                CameraUpdate cu = CameraUpdateFactory.newCameraPosition(map.getCameraPosition());
+-                map.setPadding(baseLeftMapPadding, baseTopMapPadding, baseRightMapPadding, baseBottomMapPadding);
+-                map.moveCamera(cu);
+-                shouldRestorePadding = false;
+             }
+         }
+     }
+@@ -1166,19 +1102,6 @@ public class MapView extends com.google.android.gms.maps.MapView implements Goog
+     }
+
+     private void safeAddFeature(int index, MapFeature mapFeature){
+-        if(paused || features.size() < index){
+-            if (savedFeatures == null) {
+-                savedFeatures = new ArrayList<>();
+-            }
+-
+-            // Ensure the list is large enough to set at the given index
+-            while(savedFeatures.size() <= index){
+-                savedFeatures.add(null);
+-            }
+-            savedFeatures.set(index, mapFeature);
+-            return;
+-        }
+-
+         // Ensure the list is large enough to set at the given index
+         while(features.size() <= index){
+             features.add(null);
 diff --git a/node_modules/react-native-maps/ios/AirMaps/AIRMap.mm b/node_modules/react-native-maps/ios/AirMaps/AIRMap.mm
 index f7da1e0..a449468 100644
 --- a/node_modules/react-native-maps/ios/AirMaps/AIRMap.mm

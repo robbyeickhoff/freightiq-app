@@ -1,16 +1,20 @@
+import type { PreviewIntelEntry } from "@/app/(tabs)/stop";
 import { PendingStopStatus } from "@/components/stop-sync-status";
 import { loadStopChanges, subscribeStopChanges } from "@/utils/stop-sync-queue";
 import { supportsYardView3D } from "@/utils/yard-view-availability";
 import { STOP_MARKER_ANCHOR, StopMapMarker, DeliveryZoneMapMarker } from "@/components/freightiq-map-markers";
-import { abbreviateAddress, displayStopName } from "@/utils/address-display";
+import { displayRouteEndpointAddress, displayStopName } from "@/utils/address-display";
 import { rankLocationSearchResults } from "@/utils/location-search-ranking";
 import { isLocalAddressPrefix, isStreetAddressQuery, searchNearbyAddressSuggestions, type AddressSuggestion } from "@/utils/address-search";
 import { hasEmbeddedNavigation } from "@/utils/embedded-navigation";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { workingIntel } from "@/utils/stop-intel-storage";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import * as Location from "expo-location";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused } from "expo-router/react-navigation";
+import { useMapSuspension } from "@/hooks/use-map-suspension";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -65,12 +69,14 @@ import {
   readGuardedFreightIq,
   readFreightIqStopStats,
   readFreightIqStopsInRegion,
+  type StopPinStatus,
 } from "@/utils/freightiq-stop-reads";
 import { searchSavedStops } from "@/utils/saved-stop-search";
 import {
   clearOfflineStopSnapshots,
   getOfflineStopSnapshot,
-  listOfflineStopSnapshots,
+  listOfflineStopSummaries,
+  type OfflineStopSummary,
   MAX_OFFLINE_STOPS,
   removeOfflineStopSnapshot,
   saveOfflineStopSnapshots,
@@ -185,8 +191,6 @@ type ClusterProps = {
   stopId?: string;
   name?: string;
   address?: string;
-  hasIntel?: boolean | null;
-  reportCount?: number;
   point_count?: number;
 };
 
@@ -198,6 +202,7 @@ type GeoPoint = {
 
 type ReportStats = {
   count: number;
+  liveNetVotes?: number;
   latestUsername: string | null;
   deliveryType: "Dock" | "Forklift" | "Liftgate" | "Mixed" | null;
   truckFit: "53'" | "48'" | "40'" | "28'" | "Mixed" | null;
@@ -274,10 +279,6 @@ const SEARCH_SCOPE_OPTIONS = [
 const MAPBOX_TOKEN = (Constants.expoConfig?.extra?.mapboxPublicToken as string | undefined) ?? "";
 const IS_3D_YARD_VIEW_ENABLED = supportsYardView3D();
 
-function stopKey(stopId: string) {
-  return `mfi:stop:${stopId}:v1`;
-}
-
 async function resolveWithin<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
   let timeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -333,10 +334,6 @@ function omitUnitedStatesSuffix(address: string) {
     .replace(/,\s*United States$/i, "")
     .replace(/\s+United States$/i, "")
     .trim();
-}
-
-function formatAddressForDisplay(address: string) {
-  return abbreviateAddress(omitUnitedStatesSuffix(address));
 }
 
 function formatNewStopAddress(pin: Pin | null) {
@@ -493,20 +490,45 @@ function findMatchingExistingStop(
   );
 }
 
-function StopMarkerVisual({ hasIntel, score }: { hasIntel: boolean | null; score: number }) {
-  let color = "#9ca3af";
+const pinKeyItems = [
+  { status: "empty", color: "red", label: "No Intel yet" },
+  { status: "intel", color: "green", label: "Intel available" },
+  { status: "upvoted", color: "#facc15", label: "Driver-recommended Intel" },
+] as const;
 
-  if (score >= 2) {
-    color = "#facc15";
-  } else if (hasIntel === true) {
-    color = "green";
-  } else if (hasIntel === false) {
-    color = "red";
+function StopMarkerVisual({ status, small = false }: { status: StopPinStatus | null; small?: boolean }) {
+  const color = pinKeyItems.find(item => item.status === status)?.color ?? "#9ca3af";
+  return <StopMapMarker color={color} small={small} />;
+}
+
+function stopLayerMessage(serverCount: number, hasStopsInView: boolean) {
+  if (!hasStopsInView) return "No stops in this area. Move the map or zoom out.";
+  if (serverCount >= 500) return "Showing 500 stops. Zoom in to narrow the area.";
+  return null;
+}
+
+function resolvedPreviewPinStatus(
+  stats: ReportStats | undefined,
+  hasZone: boolean | null,
+  savedScore?: { up: number; down: number },
+): StopPinStatus | null {
+  if (!stats) return null;
+  if (stats.count > 0) {
+    const netVotes = stats.liveNetVotes ?? (savedScore ? savedScore.up - savedScore.down : 0);
+    return netVotes >= 2 ? "upvoted" : "intel";
   }
+  // A missing Delivery Zone response is not proof that there is no Intel.
+  return hasZone === null ? null : hasZone ? "intel" : "empty";
+}
 
-  return (
-    <StopMapMarker color={color} />
-  );
+function viewportPinStatuses(rows: { id: string; pin_status?: StopPinStatus }[]) {
+  const statuses = new Map<string, StopPinStatus>();
+  for (const { id, pin_status } of rows) {
+    if (pin_status === "empty" || pin_status === "intel" || pin_status === "upvoted") {
+      statuses.set(String(id), pin_status);
+    }
+  }
+  return statuses;
 }
 
 function resolveStopHasIntel(
@@ -531,16 +553,17 @@ function resolveStopHasIntel(
   return null;
 }
 
-export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onRouteAddDone }: {
+export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onRouteAddDone, onOpenRouteAddIntel }: {
   routeAddMode?: boolean;
   onRouteStopAdded?: (stopId: string) => void;
   onRouteAddDone?: () => void;
+  onOpenRouteAddIntel?: (stop: Pin, entry: PreviewIntelEntry) => void;
 } = {}) {
   const router = useRouter();
   const { colorScheme, colors } = useAppTheme();
   const { navigationPreference } = useNavigationPreference();
   const { addStop, carryForward, route: todayRoute, startFresh, userId } = useTodayRoute();
-  const { fontScale, height: windowHeight } = useWindowDimensions();
+  const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
   const safeAreaInsets = useSafeAreaInsets();
   const reduceMotionEnabled = useReducedMotion();
   const usesAccessibilityLayout = fontScale >= 1.5;
@@ -549,6 +572,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const mergeSourceStopIdParam = String(params.mergeSourceStopId ?? "");
   const mergeStartedAtParam = String(params.mergeStartedAt ?? "");
   const hidePreviewParam = String(params.hidePreview ?? "") === "1";
+  const mapFocused = useIsFocused();
+  const mapSuspended = useMapSuspension(mapFocused || routeAddMode);
   const mapRef = useRef<MapView | null>(null);
   const searchInputRef = useRef<TextInput | null>(null);
 
@@ -562,10 +587,23 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
   const [mapInitialRegion, setMapInitialRegion] = useState<Region | null>(null);
   const [isMapReady, setIsMapReady] = useState(false);
+  useEffect(() => {
+    if (!mapSuspended) return;
+    setIsMapReady(false);
+    setMapInitialRegion(current => current ? regionRef.current : null);
+  }, [mapSuspended]);
   const [mapLayout, setMapLayout] = useState({ width: 0, height: 0 });
   const [pins, setPins] = useState<Pin[]>([]);
   const [showingStops, setShowingStops] = useState(false);
   const showingStopsRef = useRef(false);
+  const [keyExpanded, setKeyExpanded] = useState(false);
+  const [stopNotice, setStopNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!stopNotice) return;
+    const timer = setTimeout(() => setStopNotice(null), 4000);
+    return () => clearTimeout(timer);
+  }, [stopNotice]);
 
   function setStopLayerVisible(visible: boolean) {
     showingStopsRef.current = visible;
@@ -583,6 +621,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     null,
   );
 
+  const [pinStatuses, setPinStatuses] = useState(() => new Map<string, StopPinStatus>());
   const [intelByStopId, setIntelByStopId] = useState<Record<string, boolean>>({});
 
   const [scoreByStopId, setScoreByStopId] = useState<Record<string, { up: number; down: number }>>(
@@ -622,7 +661,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const [nearbyStopsOpen, setNearbyStopsOpen] = useState(false);
   const [mapToolsOpen, setMapToolsOpen] = useState(false);
   const [offlineStopsOpen, setOfflineStopsOpen] = useState(false);
-  const [offlineStops, setOfflineStops] = useState<OfflineStopSnapshot[]>([]);
+  const [offlineStops, setOfflineStops] = useState<OfflineStopSummary[]>([]);
   const [nearbyStops, setNearbyStops] = useState<Pin[]>([]);
   const [previewVisible, setPreviewVisible] = useState(true);
   const [routePreviewReturnView, setRoutePreviewReturnView] = useState<"list" | "map" | null>(null);
@@ -786,6 +825,16 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       const next = session?.user.id ?? null;
       if (account !== undefined && account !== next) {
         // Local pending pins are private to the account that created them.
+        stopLayerRequestIdRef.current += 1;
+        stopLayerLoadingRef.current = false;
+        setStopLayerLoading(false);
+        selectedReportStatsRequestIdRef.current += 1;
+        setPinStatuses(new Map());
+        setOfflineStops([]);
+        setOfflineStopsOpen(false);
+        confirmedDeliveryZoneStopIdsRef.current.clear();
+        resetSelectedEntranceState();
+        setReportStatsByStopId({});
         setPins([]);
         setSelectedStop(null);
         setSelectedStopId(null);
@@ -855,7 +904,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     try {
       const { data } = await supabase.auth.getSession();
       const userId = data.session?.user.id;
-      setOfflineStops(userId ? await listOfflineStopSnapshots(userId) : []);
+      const saved = userId ? await listOfflineStopSummaries(userId) : [];
+      if ((await supabase.auth.getSession()).data.session?.user.id === userId) setOfflineStops(saved);
     } catch {
       setOfflineStops([]);
     }
@@ -865,7 +915,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     try {
       const { data } = await supabase.auth.getSession();
       const userId = data.session?.user.id;
-      return userId ? await getOfflineStopSnapshot(userId, stopId) : null;
+      const saved = userId ? await getOfflineStopSnapshot(userId, stopId) : null;
+      return (await supabase.auth.getSession()).data.session?.user.id === userId ? saved : null;
     } catch {
       return null;
     }
@@ -901,6 +952,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       delete next[deletedStopId];
       return next;
     });
+    setPinStatuses((previous) => {
+      const next = new Map(previous);
+      next.delete(deletedStopId);
+      return next;
+    });
     confirmedDeliveryZoneStopIdsRef.current.delete(deletedStopId);
 
     setScoreByStopId((prev) => {
@@ -931,7 +987,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
         await AsyncStorage.setItem(PINS_KEY, JSON.stringify(safePins));
         await AsyncStorage.setItem(VIEW_CACHE_KEY, JSON.stringify(safeViewPins));
-        await AsyncStorage.removeItem(stopKey(deletedStopId));
+        await workingIntel(userId).removeItem(deletedStopId);
         const { data } = await supabase.auth.getSession();
         if (data.session?.user.id) {
           await removeOfflineStopSnapshot(data.session.user.id, deletedStopId);
@@ -1163,6 +1219,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   }, [mergeModeParam, mergeSourceStopIdParam, mergeStartedAtParam, hidePreviewParam]);
 
   useEffect(() => {
+    let active = true;
     (async () => {
       try {
         if (!pins.length) {
@@ -1171,17 +1228,13 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
           return;
         }
 
-        const keys = pins.map((p) => stopKey(p.id));
-        const pairs = await AsyncStorage.multiGet(keys);
+        const pairs = await workingIntel(userId).multiGet(pins.map(p => p.id));
+        if (!active) return;
 
         const intelFlags: Record<string, boolean> = {};
         const scores: Record<string, { up: number; down: number }> = {};
 
-        for (const [key, raw] of pairs) {
-          const id = key.replace("mfi:stop:", "").replace(":v1", "");
-          const pin = pins.find((x) => x.id === id);
-          if (!pin) continue;
-
+        for (const [id, raw] of pairs) {
           if (!raw) {
             intelFlags[id] = false;
             scores[id] = { up: 0, down: 0 };
@@ -1213,7 +1266,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         setScoreByStopId(scores);
       } catch {}
     })();
-  }, [pins, params.refreshAt]);
+    return () => { active = false; };
+  }, [pins, params.refreshAt, userId]);
 
   useEffect(() => {
     const focusStopId = String(params.focusStopId ?? "");
@@ -1418,35 +1472,30 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     router,
   ]);
 
-  // Read summaries only for the stop being opened. Map/cache changes must not
-  // spend the driver's detailed-read allowance on every previously cached pin.
-  async function loadCloudReportStatsForStops(stopIds: string[]) {
+  // Each summary counts as a detailed read. Only fetch the stop being opened or refreshed.
+  async function loadCloudReportStats(stopId: string, requestId: number) {
     try {
-      const rows = await readFreightIqStopStats(stopIds);
-      const rowsByStopId = Object.fromEntries(rows.map((row) => [row.stop_id, row]));
-      // A missing result is not evidence of zero reports. Preserve the cache and
-      // show the unavailable state if the server did not account for every stop.
-      if (stopIds.some((id) => !rowsByStopId[id])) return false;
+      const [row] = await resolveWithin(
+        readFreightIqStopStats([stopId]),
+        PREVIEW_REPORT_STATS_TIMEOUT_MS,
+        [],
+      );
+      // A missing result is not zero reports. A late result must not overwrite a newer one.
+      if (row?.stop_id !== stopId || requestId !== selectedReportStatsRequestIdRef.current) {
+        return false;
+      }
 
-      const scoreMap: Record<string, { up: number; down: number }> = {};
-
-      const next: Record<string, ReportStats> = {};
-      stopIds.forEach((id) => {
-        next[id] = {
-          count: Number(rowsByStopId[id]?.report_count ?? 0),
-          latestUsername: rowsByStopId[id]?.latest_username ?? null,
-          deliveryType: (rowsByStopId[id]?.delivery_type ?? null) as ReportStats["deliveryType"],
-          truckFit: (rowsByStopId[id]?.truck_fit ?? null) as ReportStats["truckFit"],
-          backInRequired: rowsByStopId[id]?.back_in_required ?? null,
-        };
-        scoreMap[id] = {
-          up: Number(rowsByStopId[id]?.vote_up_count ?? 0),
-          down: Number(rowsByStopId[id]?.vote_down_count ?? 0),
-        };
-      });
-
-      setScoreByStopId((previous) => ({ ...previous, ...scoreMap }));
-      setReportStatsByStopId((previous) => ({ ...previous, ...next }));
+      const score = { up: Number(row.vote_up_count ?? 0), down: Number(row.vote_down_count ?? 0) };
+      const stats: ReportStats = {
+        count: Number(row.report_count ?? 0),
+        liveNetVotes: score.up - score.down,
+        latestUsername: row.latest_username ?? null,
+        deliveryType: (row.delivery_type ?? null) as ReportStats["deliveryType"],
+        truckFit: (row.truck_fit ?? null) as ReportStats["truckFit"],
+        backInRequired: row.back_in_required ?? null,
+      };
+      setScoreByStopId((previous) => ({ ...previous, [stopId]: score }));
+      setReportStatsByStopId((previous) => ({ ...previous, [stopId]: stats }));
       return true;
     } catch (e) {
       if (isFreightIqReadThrottled(e)) return false;
@@ -1455,20 +1504,27 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     }
   }
 
-  async function loadCloudReportStats(stopId: string) {
-    return loadCloudReportStatsForStops([stopId]);
+  async function restorePreviewSummary(stopId: string, requestId: number) {
+    if (requestId !== selectedReportStatsRequestIdRef.current) return;
+    const snapshot = await loadSavedOfflineStop(stopId);
+    if (requestId !== selectedReportStatsRequestIdRef.current) return;
+    if (snapshot) applyOfflineReportSummary(snapshot);
+    setSelectedReportStatsStatus(snapshot ? "resolved" : "error");
   }
 
   const refreshPreviewAfterSyncRef = useRef<(refreshEntrance?: boolean) => Promise<void>>(async () => {});
   refreshPreviewAfterSyncRef.current = async (refreshEntrance = true) => {
     const stop = selectedStopRef.current;
-    if (!stop || !appIsActive || !previewVisible) return;
+    if (!stop || !mapFocused || !appIsActive || !previewVisible) return;
     const requestId = ++selectedReportStatsRequestIdRef.current;
-    const loaded = await loadCloudReportStats(stop.id);
+    const loaded = await loadCloudReportStats(stop.id, requestId);
     if (requestId !== selectedReportStatsRequestIdRef.current || selectedStopRef.current?.id !== stop.id) return;
     if (loaded) {
       setSelectedReportStatsStatus("resolved");
       if (refreshEntrance) await loadSelectedEntranceForStop(stop, undefined, true);
+    } else if (selectedReportStatsStatus === "loading") {
+      // This refresh superseded the initial request, so it must also settle the preview.
+      await restorePreviewSummary(stop.id, requestId);
     }
   };
   useEffect(() => {
@@ -1487,10 +1543,10 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     const unsubscribe = subscribeStopChanges(refresh);
     // A connection may return without an app-focus change. Retry only the failed,
     // visible preview, rather than polling all map stops.
-    const timer = selectedReportStatsStatus === "error" && appIsActive && previewVisible
+    const timer = selectedReportStatsStatus === "error" && mapFocused && appIsActive && previewVisible
       ? setInterval(refresh, 15000) : null;
     return () => { disposed = true; unsubscribe(); if (timer) clearInterval(timer); };
-  }, [selectedReportStatsStatus, appIsActive, previewVisible]);
+  }, [selectedReportStatsStatus, mapFocused, appIsActive, previewVisible]);
 
   useEffect(() => {
     try {
@@ -1503,8 +1559,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
           stopId: p.id,
           name: p.name,
           address: p.address,
-          hasIntel: resolveStopHasIntel(p.id, intelByStopId, reportStatsByStopId),
-          reportCount: reportStatsByStopId[p.id]?.count ?? 0,
         },
         geometry: { type: "Point", coordinates: [p.lng, p.lat] },
       }));
@@ -1516,10 +1570,10 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       setClusterPoints([]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pins, intelByStopId, reportStatsByStopId]);
+  }, [pins]);
 
   useEffect(() => {
-    if (Platform.OS !== "android") return;
+    if (Platform.OS !== "android" || mapSuspended) return;
 
     setTrackAndroidMarkerViewChanges(true);
 
@@ -1529,7 +1583,10 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
     return () => clearTimeout(timer);
   }, [
+    mapSuspended,
+    isMapReady,
     clusterPoints,
+    pinStatuses,
     intelByStopId,
     reportStatsByStopId,
     scoreByStopId,
@@ -1665,6 +1722,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
   async function refreshStopsInView() {
     if (stopLayerLoadingRef.current) return;
+    setStopNotice(null);
 
     if (showingStops) {
       stopLayerRequestIdRef.current += 1;
@@ -1695,7 +1753,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     }
 
     try {
-      const data = await readFreightIqStopsInRegion(region);
+      const data = await readFreightIqStopsInRegion(region, { includeIntel: true });
 
       if (requestId !== stopLayerRequestIdRef.current) return;
 
@@ -1714,20 +1772,21 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       visiblePins=mergePinsById(visiblePins,pending.filter(x=>x.kind==='create').map(x=>({
         id:x.stopId,name:x.name,address:x.payload.address??undefined,lat:x.payload.lat,lng:x.payload.lng,
       })));
-      await loadCloudReportStatsForStops(visiblePins.map((pin) => pin.id));
       if (requestId !== stopLayerRequestIdRef.current) return;
 
       setClusterPoints([]);
+      setPinStatuses(viewportPinStatuses(data));
       setPins(visiblePins);
-      setStopLayerVisible(true);
+      // Pending local stops can be outside the area queried from the server.
+      const [west, south, east, north] = bboxFromRegion(region);
+      const hasStopsInView = data.length > 0 || visiblePins.some(pin =>
+        pin.lat >= south && pin.lat <= north && pin.lng >= west && pin.lng <= east);
+      setStopLayerVisible(hasStopsInView);
       setSelectedStopId(null);
       setSelectedStop(null);
       resetSelectedEntranceState();
 
-      Alert.alert(
-        "Stops shown",
-        `${visiblePins.length} stop${visiblePins.length === 1 ? "" : "s"} shown in this view.`,
-      );
+      setStopNotice(stopLayerMessage(data.length, hasStopsInView));
     } catch (error) {
       if (requestId !== stopLayerRequestIdRef.current) return;
 
@@ -1898,7 +1957,9 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     setSelectedEntranceStatus("idle");
   }
 
-  async function loadSelectedEntranceForStop(p: Pin, cachedRaw?: string | null, keepVisible = false) {
+  async function loadSelectedEntranceForStop(
+    p: Pin, cachedRaw?: string | null, keepVisible = false, cachedOwner?: string | null,
+  ) {
     const requestId = selectedEntranceRequestIdRef.current + 1;
     selectedEntranceRequestIdRef.current = requestId;
     if (!keepVisible) {
@@ -1907,7 +1968,12 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     }
 
     try {
-      const raw = cachedRaw === undefined ? await AsyncStorage.getItem(stopKey(p.id)) : cachedRaw;
+      const owner = cachedOwner === undefined
+        ? (await supabase.auth.getSession()).data.session?.user.id ?? null
+        : cachedOwner;
+      if (requestId !== selectedEntranceRequestIdRef.current) return;
+      const cache = workingIntel(owner);
+      const raw = cachedRaw === undefined ? await cache.getItem(p.id) : cachedRaw;
       const data = await readFreightIqStop(p.id);
 
       if (requestId !== selectedEntranceRequestIdRef.current) return;
@@ -1922,7 +1988,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         delete localParsed.entranceLat;
         delete localParsed.entranceLng;
         localParsed.updatedAt = new Date().toISOString();
-        await AsyncStorage.setItem(stopKey(p.id), JSON.stringify(localParsed));
+        await cache.setItem(p.id, JSON.stringify(localParsed));
       }
 
       if (requestId === selectedEntranceRequestIdRef.current) {
@@ -1969,12 +2035,12 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     setIntelByStopId((previous) => ({ ...previous, [stop.id]: true }));
     void (async () => {
       try {
-        const raw = await AsyncStorage.getItem(stopKey(stop.id));
+        const raw = await workingIntel(userId).getItem(stop.id);
         const cached: StopIntel = raw ? JSON.parse(raw) : {};
         cached.entranceLat = entrance.lat;
         cached.entranceLng = entrance.lng;
         cached.updatedAt = new Date().toISOString();
-        await AsyncStorage.setItem(stopKey(stop.id), JSON.stringify(cached));
+        await workingIntel(userId).setItem(stop.id, JSON.stringify(cached));
       } catch {
         // The in-memory status still covers the active map session if local storage is unavailable.
       }
@@ -2155,23 +2221,20 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     setPreviewVisible(true);
 
     try {
-      const reportStatsPromise = resolveWithin(
-        loadCloudReportStats(p.id),
-        PREVIEW_REPORT_STATS_TIMEOUT_MS,
-        false,
-      );
+      const reportStatsPromise = loadCloudReportStats(p.id, reportStatsRequestId);
 
       let parsed: StopIntel | null = null;
       const raw = await resolveWithin(
-        AsyncStorage.getItem(stopKey(p.id)),
+        workingIntel(userId).getItem(p.id),
         PREVIEW_LOCAL_CACHE_TIMEOUT_MS,
         null,
       );
+      if (reportStatsRequestId !== selectedReportStatsRequestIdRef.current) return;
       if (raw) {
         parsed = JSON.parse(raw) as StopIntel;
       }
 
-      void loadSelectedEntranceForStop(p, raw);
+      void loadSelectedEntranceForStop(p, raw, false, userId);
 
       const up = typeof parsed?.votesUp === "number" ? parsed.votesUp : 0;
       const down = typeof parsed?.votesDown === "number" ? parsed.votesDown : 0;
@@ -2188,31 +2251,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
       const reportStatsLoaded = await reportStatsPromise;
 
-      if (reportStatsRequestId === selectedReportStatsRequestIdRef.current) {
-        if (reportStatsLoaded) {
-          setSelectedReportStatsStatus("resolved");
-        } else {
-          const snapshot = await loadSavedOfflineStop(p.id);
-          if (reportStatsRequestId !== selectedReportStatsRequestIdRef.current) return;
-          if (snapshot) {
-            applyOfflineReportSummary(snapshot);
-            setSelectedReportStatsStatus("resolved");
-          } else {
-            setSelectedReportStatsStatus("error");
-          }
-        }
-      }
+      if (reportStatsRequestId !== selectedReportStatsRequestIdRef.current) return;
+      if (reportStatsLoaded) setSelectedReportStatsStatus("resolved");
+      else await restorePreviewSummary(p.id, reportStatsRequestId);
     } catch {
-      if (reportStatsRequestId === selectedReportStatsRequestIdRef.current) {
-        const snapshot = await loadSavedOfflineStop(p.id);
-        if (reportStatsRequestId !== selectedReportStatsRequestIdRef.current) return;
-        if (snapshot) {
-          applyOfflineReportSummary(snapshot);
-          setSelectedReportStatsStatus("resolved");
-        } else {
-          setSelectedReportStatsStatus("error");
-        }
-      }
+      await restorePreviewSummary(p.id, reportStatsRequestId);
     }
   }
 
@@ -2936,6 +2979,12 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   ], query);
 
   const showPreview = !!selectedStopId && !!selectedStop && previewVisible;
+  const showStopKey = showingStops && !routeAddMode && !mergeMode && !deliveryZoneInspectionSource &&
+    !showPreview && !nearbyStopsOpen && !newPinOpen;
+
+  useEffect(() => {
+    if (!showStopKey) setKeyExpanded(false);
+  }, [showStopKey]);
 
   function showNavigationFallback(
     provider: NavigationProvider,
@@ -3223,10 +3272,40 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     return () => clearTimeout(timer);
   }, [entranceHighlightOn]);
 
+  const previewStats = selectedStopId && selectedStopId !== "temp-search-result" &&
+    selectedReportStatsStatus === "resolved" ? reportStatsByStopId[selectedStopId] : undefined;
+  const previewPinStatus = resolvedPreviewPinStatus(
+    previewStats,
+    selectedEntranceStatus === "resolved" ? !!selectedEntrance : null,
+    selectedStopId ? scoreByStopId[selectedStopId] : undefined,
+  );
+
+  // Only live preview results can replace the last known shared status.
+  useEffect(() => {
+    if (!selectedStopId || !previewPinStatus || previewStats?.liveNetVotes === undefined) return;
+    setPinStatuses((previous) => {
+      if (previous.get(selectedStopId) === previewPinStatus) return previous;
+      return new Map(previous).set(selectedStopId, previewPinStatus);
+    });
+  }, [selectedStopId, previewPinStatus, previewStats]);
+
+  function pinStatus(stopId: string): StopPinStatus | null {
+    const status = pinStatuses.get(stopId);
+    if (status) return status;
+    // Older servers and local-only pins may have no viewport information.
+    const votes = scoreByStopId[stopId];
+    if (votes && votes.up - votes.down >= 2) return "upvoted";
+    const intel = resolveStopHasIntel(stopId, intelByStopId, reportStatsByStopId);
+    return intel === null ? null : intel ? "intel" : "empty";
+  }
+
   const showRawPins = false;
   const showStopLayer = showingStops || mergeMode;
   const selectedStopHasConfirmedDeliveryZone =
     !!selectedStop && confirmedDeliveryZoneStopIdsRef.current.has(selectedStop.id);
+  const selectedPinStatus = deliveryZoneInspectionSource ? "intel"
+    : selectedStop ? pinStatus(selectedStop.id) ?? (selectedStopHasConfirmedDeliveryZone ? "intel" : null)
+    : null;
   const showSelectedStopMarker =
     !showStopLayer && !!selectedStop && selectedStop.id !== "temp-search-result";
   const selectedAddressAdded = selectedStop?.id === "temp-search-result" &&
@@ -3297,6 +3376,29 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       damping: 18,
       stiffness: 180,
     }).start();
+  }
+
+  function openPreviewIntel(entry: PreviewIntelEntry) {
+    if (!selectedStop) return;
+    if (routeAddMode && onOpenRouteAddIntel) {
+      onOpenRouteAddIntel(selectedStop, entry);
+      return;
+    }
+    router.push({
+      pathname: "/(tabs)/stop",
+      params: {
+        id: selectedStop.id,
+        lat: String(selectedStop.lat),
+        lng: String(selectedStop.lng),
+        name: selectedStop.name,
+        address: selectedStop.address ?? "",
+        ...(entry === "core" ? { quickIntel: "1" } : {}),
+        ...(entry === "reports" ? { viewReports: "1" } : {}),
+        openedAt: String(Date.now()),
+        returnToPreview: "1",
+        previewRouteOrigin: routePreviewReturnView ?? undefined,
+      },
+    });
   }
 
   function dismissPreviewCard() {
@@ -3463,21 +3565,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
               <AppButton
                 accessibilityLabel="View or edit stop Intel"
-                onPress={() =>
-                  router.push({
-                    pathname: "/(tabs)/stop",
-                    params: {
-                      id: selectedStop?.id,
-                      lat: String(selectedStop?.lat),
-                      lng: String(selectedStop?.lng),
-                      name: selectedStop?.name,
-                      address: selectedStop?.address ?? "",
-                      openedAt: String(Date.now()),
-                      returnToPreview: "1",
-                      previewRouteOrigin: routePreviewReturnView ?? undefined,
-                    },
-                  })
-                }
+                onPress={() => openPreviewIntel("intel")}
                 size="compact"
                 style={styles.previewActionTile}
                 variant="tertiary"
@@ -3553,7 +3641,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         </View>
       )}
 
-      {mapInitialRegion ? (
+      {mapInitialRegion && !mapSuspended ? (
         <MapView
           ref={(r) => {
             mapRef.current = r;
@@ -3595,7 +3683,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
               recomputeClusters(r);
             }, 120);
           }}
-          showsUserLocation
+          showsUserLocation={mapFocused && appIsActive}
           onPress={(e) => {
             Keyboard.dismiss();
 
@@ -3610,16 +3698,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
           {showStopLayer
             ? showRawPins
               ? sanitizePins(pins).map((p) => {
-                  const hasIntel = resolveStopHasIntel(p.id, intelByStopId, reportStatsByStopId);
-                  const score =
-                    (scoreByStopId[p.id]?.up ?? 0) - (scoreByStopId[p.id]?.down ?? 0);
-
+                  const status = pinStatus(p.id);
                   return (
                     <Marker
                       anchor={STOP_MARKER_ANCHOR}
-                      key={`raw-stop-${p.id}-${
-                        hasIntel === null ? "checking" : hasIntel ? "intel" : "no-intel"
-                      }-${score}`}
+                      key={`raw-stop-${p.id}-${status}`}
                       coordinate={{ latitude: p.lat, longitude: p.lng }}
                       stopPropagation
                       tracksViewChanges={
@@ -3631,10 +3714,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                         selectMapMarker(p);
                       }}
                     >
-                      <StopMarkerVisual
-                        hasIntel={hasIntel}
-                        score={score}
-                      />
+                      <StopMarkerVisual status={status} />
                     </Marker>
                   );
                 })
@@ -3665,17 +3745,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                   }
 
                   const stopId = f.properties.stopId as string;
-                  const hasIntel =
-                    typeof f.properties.hasIntel === "boolean" ? f.properties.hasIntel : null;
-                  const reportCount = Number(f.properties.reportCount ?? 0);
-                  const score =
-                    (scoreByStopId[stopId]?.up ?? 0) - (scoreByStopId[stopId]?.down ?? 0);
+                  const status = pinStatus(stopId);
                   return (
                     <Marker
                       anchor={STOP_MARKER_ANCHOR}
-                      key={`stop-${stopId}-${
-                        hasIntel === null ? "checking" : hasIntel ? "intel" : "no-intel"
-                      }-${reportCount}-${score}`}
+                      key={`stop-${stopId}-${status}`}
                       coordinate={{ latitude: lat, longitude: lng }}
                       stopPropagation
                       tracksViewChanges={
@@ -3687,10 +3761,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                         if (p) selectMapMarker(p);
                       }}
                     >
-                      <StopMarkerVisual
-                        hasIntel={hasIntel}
-                        score={score}
-                      />
+                      <StopMarkerVisual status={status} />
                     </Marker>
                   );
                 })
@@ -3699,18 +3770,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
           {showSelectedStopMarker && selectedStop ? (
             <Marker
                       anchor={STOP_MARKER_ANCHOR}
-              key={`selected-stop-${selectedStop.id}-${
-                deliveryZoneInspectionSource || selectedStopHasConfirmedDeliveryZone
-                  ? "dz-inspection"
-                  : resolveStopHasIntel(selectedStop.id, intelByStopId, reportStatsByStopId) === null
-                  ? "checking"
-                  : resolveStopHasIntel(selectedStop.id, intelByStopId, reportStatsByStopId)
-                    ? "intel"
-                    : "no-intel"
-              }-${
-                (scoreByStopId[selectedStop.id]?.up ?? 0) -
-                (scoreByStopId[selectedStop.id]?.down ?? 0)
-              }`}
+              key={`selected-stop-${selectedStop.id}-${selectedPinStatus}`}
               coordinate={{ latitude: selectedStop.lat, longitude: selectedStop.lng }}
               stopPropagation
               tracksViewChanges={
@@ -3723,19 +3783,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                 selectMapMarker(selectedStop);
               }}
             >
-              <StopMarkerVisual
-                hasIntel={
-                  deliveryZoneInspectionSource || selectedStopHasConfirmedDeliveryZone
-                    ? true
-                    : resolveStopHasIntel(selectedStop.id, intelByStopId, reportStatsByStopId)
-                }
-                score={
-                  deliveryZoneInspectionSource || selectedStopHasConfirmedDeliveryZone
-                    ? 0
-                    : (scoreByStopId[selectedStop.id]?.up ?? 0) -
-                      (scoreByStopId[selectedStop.id]?.down ?? 0)
-                }
-              />
+              <StopMarkerVisual status={selectedPinStatus} />
             </Marker>
           ) : null}
 
@@ -3749,7 +3797,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
               }}
               stopPropagation
               title={displayStopName(tempSearchPin.name)}
-              description={abbreviateAddress(tempSearchPin.address ?? "Search result")}
+              description={displayRouteEndpointAddress(tempSearchPin.address ?? "Search result")}
               tracksViewChanges={
                 Platform.OS === "android" ? trackAndroidMarkerViewChanges : false
               }
@@ -3887,7 +3935,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                         </Text>
                         {stop.address ? (
                           <Text style={[styles.recentMeta, { color: colors.textSecondary }]} numberOfLines={1}>
-                            {formatAddressForDisplay(stop.address)}
+                            {displayRouteEndpointAddress(stop.address)}
                           </Text>
                         ) : null}
                       </View>
@@ -3974,7 +4022,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                     {displayStopName(result.name)}
                   </Text>
                   <Text style={[styles.resultAddr, { color: colors.textSecondary }]} numberOfLines={2}>
-                    {formatAddressForDisplay(result.address ?? "No address saved")}
+                    {displayRouteEndpointAddress(result.address ?? "No address saved")}
                   </Text>
                   {stop ? <Text style={[styles.resultAddr, { color: colors.accentStrong }]}>FreightIQ stop</Text> : null}
                   {place?.fallbackQuery ? <Text style={[styles.resultAddr, { color: colors.textSecondary }]}>
@@ -4158,7 +4206,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                   style={[styles.previewAddress, { color: colors.textSecondary }]}
                   numberOfLines={previewCollapsed ? 1 : usesAccessibilityLayout ? undefined : 2}
                 >
-                  {formatAddressForDisplay(selectedStop?.address ?? "No address saved")}
+                  {displayRouteEndpointAddress(selectedStop?.address ?? "No address saved")}
                 </Text>
               </View>
             </View>
@@ -4198,20 +4246,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                         onPress={async () => {
                           if (!(await requireSignedIn())) return;
 
-                          router.push({
-                            pathname: "/(tabs)/stop",
-                            params: {
-                              id: selectedStop?.id,
-                              lat: String(selectedStop?.lat),
-                              lng: String(selectedStop?.lng),
-                              name: selectedStop?.name,
-                              address: selectedStop?.address ?? "",
-                              quickIntel: "1",
-                              openedAt: String(Date.now()),
-                              returnToPreview: "1",
-                              previewRouteOrigin: routePreviewReturnView ?? undefined,
-                            },
-                          });
+                          openPreviewIntel("core");
                         }}
                         variant="secondary"
                       >
@@ -4306,22 +4341,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                           selectedReportStatsStatus,
                           selectedReportStats.count,
                         )}`}
-                        onPress={() =>
-                          router.push({
-                            pathname: "/(tabs)/stop",
-                            params: {
-                              id: selectedStop?.id,
-                              lat: String(selectedStop?.lat),
-                              lng: String(selectedStop?.lng),
-                              name: selectedStop?.name,
-                              address: selectedStop?.address ?? "",
-                              viewReports: "1",
-                              openedAt: String(Date.now()),
-                              returnToPreview: "1",
-                              previewRouteOrigin: routePreviewReturnView ?? undefined,
-                            },
-                          })
-                        }
+                        onPress={() => openPreviewIntel("reports")}
                         style={({ pressed }) => [
                           styles.previewDetailRow,
                           pressed && styles.previewDetailRowPressed,
@@ -4480,6 +4500,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
       {!showPreview ? (
         <View
+          pointerEvents="box-none"
           style={[
             styles.floatingActions,
             deliveryZoneInspectionSource ? styles.floatingActionsInspection : null,
@@ -4487,17 +4508,57 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
           ]}
         >
           {!deliveryZoneInspectionSource ? (
-            <AppButton
-              accessibilityLabel={showingStops ? "Hide stops" : "Show stops"}
-              loading={stopLayerLoading}
-              maxFontSizeMultiplier={usesAccessibilityLayout ? 1.8 : undefined}
-              onPress={refreshStopsInView}
-              size="compact"
-              style={[styles.stopLayerButton, Elevation.floating]}
-              variant="secondary"
-            >
-              {showingStops ? "Hide Stops" : "Show Stops"}
-            </AppButton>
+            <View pointerEvents="box-none" style={[styles.stopControls, { maxWidth: (mapLayout.width || windowWidth) - 86 }]}>
+              {stopNotice ? (
+                <AppCard elevation="floating" pointerEvents="none" contentStyle={styles.stopInfoCard}>
+                  <Text accessibilityLiveRegion="polite" style={[Typography.supporting, { color: colors.textPrimary }]}>
+                    {stopNotice}
+                  </Text>
+                </AppCard>
+              ) : null}
+              {showStopKey && keyExpanded ? (
+                <AppCard elevation="floating" contentStyle={styles.stopInfoCard}>
+                  {pinKeyItems.map(({ status, label }) => (
+                    <View key={status} style={styles.stopKeyRow}>
+                      <StopMarkerVisual status={status} small />
+                      <Text style={[styles.stopKeyText, { color: colors.textPrimary }]}>{label}</Text>
+                    </View>
+                  ))}
+                </AppCard>
+              ) : null}
+              <View pointerEvents="box-none" style={styles.stopControlRow}>
+                {showStopKey ? (
+                  <AppButton
+                    accessibilityLabel="Stop pin key"
+                    accessibilityState={{ expanded: keyExpanded }}
+                    onPress={() => setKeyExpanded(expanded => !expanded)}
+                    size="compact"
+                    style={[styles.keyButton, Elevation.floating]}
+                    variant="secondary"
+                  >
+                    <View style={styles.keyDots}>
+                      {pinKeyItems.map(({ status, color }) => (
+                        <View key={status} style={[styles.keyDot, { backgroundColor: color }]} />
+                      ))}
+                    </View>
+                    <Text maxFontSizeMultiplier={1.8} style={[Typography.buttonLabel, { color: colors.accentStrong }]}>Key</Text>
+                    <AppIcon name="chevronRight" size={18} color={colors.accentStrong}
+                      style={{ transform: [{ rotate: keyExpanded ? "90deg" : "-90deg" }] }} />
+                  </AppButton>
+                ) : null}
+                <AppButton
+                  accessibilityLabel={showingStops ? "Hide stops" : "Show stops"}
+                  loading={stopLayerLoading}
+                  maxFontSizeMultiplier={usesAccessibilityLayout ? 1.8 : undefined}
+                  onPress={refreshStopsInView}
+                  size="compact"
+                  style={[styles.stopLayerButton, Elevation.floating]}
+                  variant="secondary"
+                >
+                  {showingStops ? "Hide Stops" : "Show Stops"}
+                </AppButton>
+              </View>
+            </View>
           ) : null}
 
           <AppCard clipContent elevation="floating">
@@ -4622,7 +4683,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                     {displayStopName(stop.name)}
                   </Text>
                   <Text style={styles.previewAddress} numberOfLines={2}>
-                    {formatAddressForDisplay(stop.address ?? "No address saved")}
+                    {displayRouteEndpointAddress(stop.address ?? "No address saved")}
                   </Text>
                 </Pressable>
               ))}
@@ -4712,14 +4773,14 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                   >
                     <View style={{ flex: 1, paddingRight: 12 }}>
                       <Text style={[styles.mapToolsSheetText, { color: colors.textPrimary }]}>
-                        {displayStopName(snapshot.stop.name)}
+                        {displayStopName(snapshot.name)}
                       </Text>
                       <Text style={[styles.mapToolsSecondaryText, { color: colors.textSecondary }]}>
                         Saved {new Date(snapshot.savedAt).toLocaleString()}
                       </Text>
                     </View>
                     <AppButton
-                      accessibilityLabel={`Remove offline copy of ${snapshot.stop.name}`}
+                      accessibilityLabel={`Remove offline copy of ${snapshot.name}`}
                       onPress={() => {
                         void (async () => {
                           const { data } = await supabase.auth.getSession();
@@ -5036,6 +5097,35 @@ const styles = StyleSheet.create({
   operationsPromptTitle: { fontSize: 18, fontWeight: "800" },
   operationsPromptActions: { flexDirection: "row", justifyContent: "flex-end", gap: 8 },
   operationsPromptActionsAccessible: { alignItems: "stretch", flexDirection: "column" },
+
+  stopControls: {
+    alignItems: "flex-end",
+    gap: 8,
+  },
+  stopControlRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: 6,
+  },
+  stopInfoCard: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 5,
+  },
+  stopKeyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  stopKeyText: {
+    ...Typography.supporting,
+    fontWeight: "600",
+    flexShrink: 1,
+  },
+  keyButton: { paddingHorizontal: 9, gap: 4 },
+  keyDots: { flexDirection: "row", gap: 2 },
+  keyDot: { width: 9, height: 9, borderRadius: 5, borderWidth: 1, borderColor: "white" },
 
   stopLayerButton: {
     minWidth: 112,

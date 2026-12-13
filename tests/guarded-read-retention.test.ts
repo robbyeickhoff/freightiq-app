@@ -67,7 +67,9 @@ assert.ok(effect);
 
 for (const cancelled of [false, true]) {
   test(`route refusal preserves existing route and does not mark stops missing${cancelled ? " after unmount" : ""}`, async () => {
-    const route = { stops: [{ id: "second" }, { id: "first" }] };
+    const reads: string[][] = [];
+    const writes: string[] = [];
+    let unsubscribed = 0;
     const errors: unknown[] = [];
     let reject!: (reason: unknown) => void;
     const pending = new Promise((_, r) => {
@@ -75,13 +77,20 @@ for (const cancelled of [false, true]) {
     });
     const context = vm.createContext({
       routeDetailsFocused: true,
-      routeStopIdsKey: JSON.stringify(route.stops.map((stop) => stop.id)),
+      routeStopIdsKey: JSON.stringify(["first", "second"]),
+      userId: "driver",
+      loadStopChanges: async () => [],
+      subscribeStopChanges: () => () => { unsubscribed++; },
+      setPendingCreates: () => {},
       AbortController,
       FreightIqReadError: class extends Error {},
       clearTimeout,
-      readFreightIqRouteStops: () => pending,
-      setUnavailableStopIds: () => assert.fail("Read refusal must not classify stops as missing"),
-      refreshStops: () => assert.fail("Read refusal must not overwrite the route"),
+      readFreightIqRouteStops: (ids: string[]) => {
+        reads.push([...ids]);
+        return pending;
+      },
+      setMissingCloudStopIds: () => writes.push("missing stops"),
+      refreshStops: async () => { writes.push("route"); },
       setRouteReadError: (value: unknown) => errors.push(value),
       freightIqReadMessage: (error: Error) => error.message,
     });
@@ -89,13 +98,15 @@ for (const cancelled of [false, true]) {
       compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
     }).outputText;
     vm.runInContext(output, context);
+    // Let the local pending-create lookup finish before rejecting the cloud read.
+    await new Promise(setImmediate);
+    assert.deepEqual(reads, [["first", "second"]]);
     if (cancelled) vm.runInContext("cleanup()", context);
     reject(new Error("Please wait 12 seconds."));
     await new Promise(setImmediate);
-    assert.deepEqual(
-      route.stops.map((stop) => stop.id),
-      ["second", "first"],
-    );
+    if (!cancelled) vm.runInContext("cleanup()", context);
+    assert.equal(unsubscribed, 1);
+    assert.deepEqual(writes, []);
     assert.deepEqual(errors, cancelled ? [null] : [null, "Please wait 12 seconds."]);
   });
 }

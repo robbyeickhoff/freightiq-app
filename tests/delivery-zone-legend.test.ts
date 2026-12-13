@@ -6,11 +6,9 @@ const mapSource = readFileSync(new URL("../app/(tabs)/(map)/index.tsx", import.m
 
 test("Delivery Zone inspection identifies both map markers without relying on color alone", () => {
   assert.match(mapSource, /deliveryZoneInspectionSource \? \(/);
-  assert.match(mapSource, /Map legend\. Green dot: Stop\. Blue bullseye: Delivery Zone\./);
-  assert.match(mapSource, />Stop<\/Text>/);
-  assert.match(mapSource, />Delivery Zone<\/Text>/);
-  assert.match(mapSource, /deliveryZoneLegendStopDot/);
-  assert.match(mapSource, /deliveryZoneLegendBullseyeOuter/);
+  assert.match(mapSource, /accessibilityLabel="Map legend\. Green pin: Stop\. Blue truck pin: Delivery Zone\."/);
+  assert.match(mapSource, /<StopMapMarker small\s*\/>\s*<Text[^>]*>Stop<\/Text>/);
+  assert.match(mapSource, /<DeliveryZoneMapMarker small\s*\/>\s*<Text[^>]*>Delivery Zone<\/Text>/);
   assert.match(mapSource, /accessibilityLabel="Delivery Zone"/);
 });
 

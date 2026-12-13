@@ -12,15 +12,20 @@ const source = ts.createSourceFile(
   ts.ScriptKind.TSX,
 );
 let handler = "";
+let reconnectEffect = "";
 function visit(node: ts.Node) {
-  if (ts.isFunctionDeclaration(node) && node.name?.text === "loadReports") {
-    handler = node.getText(source);
+  if (ts.isFunctionDeclaration(node) && ["loadReports", "loadEntrance"].includes(node.name?.text ?? "")) {
+    handler += node.getText(source) + "\n";
+  }
+  if (ts.isCallExpression(node) && node.expression.getText(source) === "useEffect" &&
+      node.arguments[0]?.getText(source).includes("reconnectIntel.current")) {
+    reconnectEffect = node.arguments[0].getText(source);
   }
   ts.forEachChild(node, visit);
 }
 visit(source);
-assert.ok(handler);
-const executable = ts.transpileModule(handler, {
+assert.ok(handler && reconnectEffect);
+const executable = ts.transpileModule(handler + "const reconnectIntel = {current: loadReports}; const start = " + reconnectEffect, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
 }).outputText;
 
@@ -45,6 +50,12 @@ function harness() {
     sessionUserId: "me",
     stopId: "stop",
     reportLoadRequestRef: { current: 0 },
+    entranceLoadRequestRef: { current: 0 },
+    workingIntel: () => ({ getItem: async () => null }),
+    readOwnedFreightIqStopEditor: async () => null,
+    readFreightIqStop: async () => ({
+      id: "stop", name: "Live stop", lat: 39, lng: -108, entrance_lat: 39.1, entrance_lng: -108.1,
+    }),
     ownReportBaseline: {current: null},
     inheritedCoreIntelRef: { current: {} },
     reportEditorInitializedRef: { current: false },
@@ -60,7 +71,6 @@ function harness() {
     readStructuredContact: () => ({ people: [], checkInNotes: "My check-in" }),
     createReportSnapshot: JSON.stringify,
     loadVotesForReports: async () => {},
-    loadReputationForUsers: async () => {},
     Alert: { alert: (...args: unknown[]) => alerts.push(args) },
   };
   for (const match of handler.matchAll(/\b(set[A-Z]\w*)\(/g)) {
@@ -76,6 +86,7 @@ function harness() {
     sandbox,
     alerts,
     own,
+    start: () => vm.runInContext("start()", context) as (() => void) | undefined,
     load: () => vm.runInContext("loadReports()", context) as Promise<void>,
   };
 }
@@ -153,4 +164,196 @@ test("a shared refresh preserves an in-progress own-report edit", async () => {
   await h.load();
   assert.equal(h.state.notes, "Unsaved entry");
   assert.equal(h.state.ownReportLoaded, true);
+});
+
+test("shared reports still load vote counts without a contributor score request", async () => {
+  const h = harness();
+  const calls: string[][] = [];
+  h.sandbox.loadVotesForReports = async (rows: { id: string }[]) => {
+    calls.push(Array.from(rows, (row) => row.id));
+  };
+  await h.load();
+  assert.deepEqual(calls, [["someone-else"]]);
+  assert.equal(h.state.reportsLoadError, false);
+  assert.equal(h.state.reportReadMessage, null);
+  assert.doesNotMatch(source.text, /reputation/i);
+});
+
+function offlinePage() {
+  const h = harness();
+  let tick: (() => Promise<void>) | undefined;
+  let listener: ((state: string) => void) | undefined;
+  let delay = 0;
+  h.state.offlineSavedAt = "saved";
+  Object.assign(h.sandbox, {
+    AbortController,
+    isFocused: true, reportsLoaded: true, entranceLoaded: true, offlineSavedAt: "saved",
+    isFreightIqReadThrottled: (error: any) => error.code === "FREIGHTIQ_READ_THROTTLED",
+    AppState: {
+      currentState: "active",
+      addEventListener: (_event: string, fn: typeof listener) => {
+        listener = fn;
+        return { remove: () => { listener = undefined; } };
+      },
+    },
+    setTimeout: (fn: typeof tick, ms: number) => {
+      assert.equal(tick, undefined);
+      tick = fn;
+      delay = ms;
+      return 1;
+    },
+    clearTimeout: () => { tick = undefined; },
+  });
+  return {
+    ...h,
+    delay: () => tick ? delay : null,
+    change: (state: string) => { h.sandbox.AppState.currentState = state; listener?.(state); },
+    fire: () => {
+      const run = tick;
+      assert.ok(run);
+      tick = undefined;
+      return run();
+    },
+  };
+}
+
+test("only a visible, fully loaded offline copy for a signed-in driver retries", () => {
+  for (const key of ["isFocused", "reportsLoaded", "entranceLoaded", "offlineSavedAt", "sessionUserId", "stopId"]) {
+    const page = offlinePage();
+    page.sandbox[key] = null;
+    assert.equal(page.start(), undefined);
+    assert.equal(page.delay(), null);
+  }
+});
+
+test("without a tap a failed shared read retries once, then restores reports and DZ together", async () => {
+  const page = offlinePage();
+  const reads: string[] = [];
+  const original = page.sandbox.readFreightIqStopReports;
+  page.sandbox.readFreightIqStopReports = async (id: string) => {
+    reads.push(id);
+    if (reads.length === 1) throw Error("offline");
+    return original();
+  };
+  page.sandbox.readOwnedFreightIqReport = async (id: string, options: { requireLive: boolean }) => {
+    reads.push(id + (options.requireLive ? "-live" : "-cache"));
+    return page.own;
+  };
+  const cleanup = page.start()!;
+  assert.equal(page.delay(), 15000);
+  const first = page.fire();
+  assert.equal(page.delay(), null);
+  await first;
+  assert.deepEqual(reads, ["stop"]);
+  assert.equal(page.state.offlineSavedAt, "saved");
+  assert.deepEqual(page.state.reports, [{ id: "cached-shared" }]);
+  assert.equal(page.delay(), 15000);
+  await page.fire();
+  assert.deepEqual(reads, ["stop", "stop", "stop-live"]);
+  assert.equal(page.state.offlineSavedAt, null);
+  assert.equal(page.state.entranceLat, 39.1);
+  assert.equal(page.state.currentStopName, "Live stop");
+  assert.equal(page.state.notes, "My saved Intel");
+  assert.equal(page.state.ownReportLoaded, true);
+  assert.equal((page.state.reports as unknown[]).length, 1);
+  assert.equal(page.alerts.length, 0);
+  cleanup();
+  assert.equal(page.delay(), null);
+});
+
+test("partial recovery never unlocks a stale copy, clears the draft or shows an alert", async () => {
+  for (const field of ["readOwnedFreightIqReport", "readOwnedFreightIqStopEditor", "readFreightIqStop"]) {
+    const page = offlinePage();
+    page.sandbox[field] = async () => { throw Error("dropped"); };
+    const cleanup = page.start()!;
+    await page.fire();
+    assert.equal(page.state.offlineSavedAt, "saved");
+    assert.equal(page.state.notes, "Unsaved entry");
+    assert.equal(page.alerts.length, 0);
+    assert.equal(page.delay(), 15000);
+    cleanup();
+  }
+});
+
+test("background pauses reads, returning retries immediately, blur cancels late results", async () => {
+  const page = offlinePage();
+  let signal!: AbortSignal;
+  let resolve!: (value: unknown) => void;
+  page.sandbox.readFreightIqStop = (_id: string, options: { signal: AbortSignal }) => {
+    signal = options.signal;
+    return new Promise(r => { resolve = r; });
+  };
+  const cleanup = page.start()!;
+  page.change("background");
+  assert.equal(page.delay(), null);
+  page.change("active");
+  assert.equal(page.delay(), 0);
+  const pending = page.fire();
+  await new Promise(setImmediate);
+  cleanup();
+  assert.ok(signal.aborted);
+  resolve({ name: "Late", lat: 33, lng: -111, entrance_lat: 33, entrance_lng: -111 });
+  await pending;
+  page.change("active");
+  assert.equal(page.delay(), null);
+  assert.equal(page.state.entranceLat, undefined);
+  assert.equal(page.state.offlineSavedAt, "saved");
+});
+
+test("recovery respects a server wait and preserves an unfinished report", async () => {
+  const page = offlinePage();
+  const read = page.sandbox.readFreightIqStopReports;
+  page.sandbox.readFreightIqStopReports = async () => {
+    throw { code: "FREIGHTIQ_READ_THROTTLED", retryAfterSeconds: 90 };
+  };
+  page.sandbox.reportEditorInitializedRef.current = true;
+  const cleanup = page.start()!;
+  await page.fire();
+  assert.ok(page.delay()! > 89000);
+  page.sandbox.readFreightIqStopReports = read;
+  await page.fire();
+  assert.equal(page.state.notes, "Unsaved entry");
+  assert.equal(page.state.offlineSavedAt, null);
+  cleanup();
+});
+
+test("a missing stop or a response for a different stop cannot enable editing", async () => {
+  for (const which of ["missing", "other-stop", "other-report"]) {
+    const page = offlinePage();
+    if (which === "other-report") {
+      page.sandbox.readFreightIqStopReports = async () => [{ ...page.own, stop_id: "other" }];
+    } else {
+      page.sandbox.readFreightIqStop = async () =>
+        which === "missing" ? null : { id: "other", lat: 39, lng: -108 };
+    }
+    const cleanup = page.start()!;
+    await page.fire();
+    assert.equal(page.state.offlineSavedAt, "saved");
+    assert.equal(page.state.ownReportLoaded, undefined);
+    assert.equal(page.state.currentStopName, undefined);
+    cleanup();
+  }
+});
+
+test("offline inherited fields refresh when the driver has no report", async () => {
+  const page = offlinePage();
+  page.sandbox.readOwnedFreightIqReport = async () => null;
+  page.sandbox.myReportId = null;
+  page.sandbox.readFreightIqStopReports = async () => { throw Error("offline"); };
+  page.sandbox.getOfflineStopSnapshot = async () => ({ savedAt: "saved", reports: [page.own] });
+  page.sandbox.getSharedCoreIntel = (rows: { truck_fit: string }[]) =>
+    ({ truckFit: rows[0].truck_fit, deliveryType: null, backInRequired: null });
+  await page.load();
+  assert.equal(page.state.truckFit, "53'");
+  assert.ok(page.state.savedReportSnapshot);
+  page.sandbox.reportEditorSnapshotRef.current = {
+    savedReportSnapshot: page.state.savedReportSnapshot,
+    currentReportSnapshot: page.state.savedReportSnapshot,
+  };
+  page.sandbox.readFreightIqStopReports = async () => [{ ...page.own, truck_fit: "40'" }];
+  const cleanup = page.start()!;
+  await page.fire();
+  assert.equal(page.state.truckFit, "40'");
+  assert.equal(page.state.offlineSavedAt, null);
+  cleanup();
 });

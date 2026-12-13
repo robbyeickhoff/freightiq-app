@@ -43,8 +43,7 @@ function harness() {
     lat: 39,
     lng: -108,
     entranceLoadRequestRef: { current: 0 },
-    AsyncStorage: { getItem: async () => null, setItem: async () => {} },
-    stopKey: (id: string) => id,
+    workingIntel: () => ({ getItem: async () => null, setItem: async () => {} }),
     readOwnedFreightIqStopEditor: async () => owned,
     readFreightIqStop: async () => {
       sharedReads++;

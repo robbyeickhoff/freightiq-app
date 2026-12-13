@@ -1,5 +1,89 @@
 # FreightIQ Bot Scrape Protection V1 Build Specification
 
+## December 12, 2026 — Show Stops pin colors (database live, app in Dev)
+
+Show Stops on Map and Add Stops opts into one additional field on the guarded
+`map_bounds` response. Only the bounded visible rows qualify. A saved Delivery Zone
+or any visible report gives `intel` (green), and at least two net upvotes across
+visible reports gives `upvoted` (yellow). Otherwise the result is `empty` (red).
+Unknown stays distinct from empty. No report details, vote counts or zone coordinates
+are added. This status stays in memory and a live selected preview can refresh it.
+Older clients and offline downloads keep the original response.
+
+Local rollback tests verified a single request for 500 stops charged metadata only,
+visibility filtering, vote thresholds and compatibility. No change to guard limits,
+voting, ranking or contributor reputation. Approved migration
+`20261212195358_include_map_intel_presence` applied on December 12. The live function
+matched the tested version and existing permissions were verified.
+
+Only the main Map shows the pin color key next to Hide Stops. The key starts
+collapsed and expands only on tap. Hiding stops or opening a preview resets it.
+The app no longer saves the expanded state. Add Stop keeps its colored pins.
+Delivery Zone views keep their separate stop and zone legend. The preview has
+no extra pin explanation. Normal loads are silent. Empty areas and the 500-stop
+limit show a four-second message. Error alerts remain.
+
+Pixel Dev checks covered hiding and showing stops, closing a preview, viewing a
+saved Delivery Zone, and opening Add Stop and View Route from Today’s Route.
+The shared Add Stop screen used during guidance was verified in code. Prior
+checks covered green pins on both maps and the empty message clearing on Pixel,
+plus the limit and other colors with fixtures. iPhone review and app distribution
+remain pending.
+
+## November 18 — approved referral-admin compatibility follow-up
+
+After separate review and explicit approval, committed/pushed website `b210e2c4dde3651e45099366c953a22a88484129`.
+Only `app/founding-drivers/admin/referrals/page.tsx` changed: replaces direct mfi_stops SELECT with
+existing loadStopSummaries for contribution-linked stop IDs. Access checks, referral criteria,
+review/payment actions, training, and security restoration are unchanged. design-qa.md remains
+untouched/untracked. Focused lint/TypeScript passed; production build and eight security checks passed.
+A populated fixture executing the actual page, summary helper and guarded protocol with mocked
+external responses verified business name/address/app link, no unrestricted stop-table call,
+deduplication, and 101 unique stops requested in batches of 100 and 1. No live fixture/data writes.
+Initial fixture harness used TypeScript's default ES5 transpilation, which incorrectly spread Set;
+rerun with ES2017 matching tsconfig passed. This was a harness issue, not an app-code change.
+Vercel deployment `dpl_883TpkkqSLBvHnkp6zkPm4M7sYLw` is READY and assigned to freightiqapp.com
+from exact commit b210e2c. Signed-in live referral page opens successfully with No referrals yet.
+Populated rendering was verified using the local fixture, not fabricated production referrals.
+
+## November 18 — approved website security restoration
+
+Rob approved restoring the private security review page and disclosures, keeping training intact,
+verifying live bot protections, and preventing future website releases from omitting this work.
+Website repository is separate (`freightiq-site`, production branch `main`); mobile `clean-main`
+work and unrelated local website referral/design edits are preserved.
+
+Website commit `2f10176087a0edbca652a8cfe3338735073945f9` restores the two security route files,
+moderation email-case redirect/link, and October 5 policy disclosures. Adds eight behavioral/access/
+disclosure tests, a built-route check, a signed-out live smoke script, explicit Vercel build command,
+and release instructions. Next/eslint-config-next 16.4.6 and targeted lock patches produce zero
+production audit findings; 18 development-tool findings remain outside this recovery. Training
+route/HTML/JS/CSS are byte-identical to `668c69b`. Local production build, TypeScript, focused lint,
+eight tests, built-route check, and local HTTP smoke all passed. A negative test removing the
+security page from the disposable verification copy correctly blocked the release tests.
+
+Read-only live verification on main project `finjqunyuyfxiesumuxk`: stop and Operations guards ON;
+detection/mail ON; health all true (recording, retention, worker freshness, recipient, backlog).
+Recipient remains confirmed hello@freightiqapp.com. All 22 legacy read functions are inaccessible
+to anon/authenticated; all table and column SELECT on five protected tables remain closed to both.
+Private guard cores/dispatcher are not executable by those roles. Actual read-only attempts at
+shared-table SELECT and security-case access as unauthorized/non-moderator authenticated callers
+return 42501. Public guards still delegate through security response and enforced request/data
+accounting; moderator list/actions still call require_security_moderator. No database changes,
+threshold changes, test fixtures, pause/restore actions, or outbound test emails performed.
+
+Website commit pushed; Vercel deployment `dpl_2ts9vsFMoKnCFK6ZTtVhmPDorQ1x` is READY and
+serves freightiqapp.com from that exact commit. Hosted logs confirm eight tests and built-route
+checks ran and passed before deployment. Live HTTP smoke passed: private page/email entry
+redirect signed-out users to sign-in; disclosures and training endpoints return 200. Live training
+HTML/JS/CSS bytes exactly match approved `668c69b`. Browser session was signed out; Rob was
+asked to sign in, without sharing credentials. After Rob signed in on November 18, authenticated
+browser acceptance passed: Founding Driver Admin → Content Moderation → Review unusual shared-data
+reading opens Private security review. The existing October 23 case loads with its prior counts;
+detection/email enabled, mail-worker check 6:30:09 AM Mountain, no queued alert, no active moderator
+pause. No pause/restore decision was submitted. This completes the pending signed-in view check.
+This is not a claim of immunity against distributed or slow scraping, nor a new load test.
+
 ## October 23 — Approved client-only excessive summary refresh correction
 
 Read-only case investigation confirmed case `73a8470c-6717-4669-a202-e74292732626` matched Rob's

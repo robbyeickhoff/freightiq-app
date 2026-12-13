@@ -2,11 +2,12 @@ import { StatusBar } from "expo-status-bar";
 import { MapIcon } from "../../components/MapIcon";
 import { rememberRecentStop } from "@/utils/recent-stops";
 import { loadStopChanges } from "@/utils/stop-sync-queue";
-import { PendingStopStatus } from "@/components/stop-sync-status";
+import { PendingStopStatus, reopenSyncReview } from "@/components/stop-sync-status";
 import { saveStopChange } from "@/utils/stop-sync";
 import { STOP_MARKER_ANCHOR, StopMapMarker, DeliveryZoneMapMarker } from "@/components/freightiq-map-markers";
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { workingIntel } from "@/utils/stop-intel-storage";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { TabActions, useIsFocused, useNavigation } from "expo-router/react-navigation";
@@ -47,7 +48,6 @@ import { useAppTheme } from "../../context/theme-context";
 import { useReducedMotion } from "../../hooks/use-reduced-motion";
 import { recordFoundingDriverActivity } from "../../utils/founding-driver-activity";
 import {
-  readFreightIqReportReputation,
   readFreightIqStop,
   readFreightIqStopReports,
   readOwnedFreightIqReport,
@@ -82,7 +82,7 @@ import {
 import { supabase } from "../../utils/supabase";
 import { hasOfflinePrivateNote, invalidateOfflinePrivateNote, unlockOfflinePrivateNote } from "@/utils/offline-private-notes";
 import { NavigationDeliveryZone, OfflineDeliveryZoneMap } from "@/components/navigation-delivery-zone";
-import { freightIqReadMessage } from "../../utils/freightiq-read-protocol";
+import { freightIqReadMessage, isFreightIqReadThrottled } from "../../utils/freightiq-read-protocol";
 import {
   getOfflineStopSnapshot,
   offlineSnapshotNeedsRefresh,
@@ -301,10 +301,6 @@ type StopIntel = {
 const PINS_KEY = "mfi:pins:v1";
 const VIEW_CACHE_KEY = "mfi:view-cache:v1";
 
-function stopKey(stopId: string) {
-  return `mfi:stop:${stopId}:v1`;
-}
-
 function getDeliveryZonePreviewRegion(
   stopLat: number,
   stopLng: number,
@@ -351,9 +347,12 @@ function fitDeliveryZonePreviewMap(
   );
 }
 
+export type PreviewIntelEntry = "intel" | "core" | "reports";
+
 type StopScreenProps = {
   embeddedStop?: { id: string; name: string; address: string; lat: number; lng: number };
   onEmbeddedClose?: () => void;
+  embeddedEntry?: PreviewIntelEntry;
   standaloneZone3D?: boolean;
 };
 
@@ -362,11 +361,11 @@ export default function StopScreen(props: StopScreenProps = {}) {
   // A reused tab can still have the previous stop's loaded report and zone.
   // Start each direct Core Intel request with its own editor and loading state.
   const directCoreRequest = !props.embeddedStop && routeParams.quickIntel === "1";
-  const key = directCoreRequest ? JSON.stringify([routeParams.id, routeParams.openedAt]) : "stop-intel";
+  const key = directCoreRequest ? JSON.stringify([routeParams.id, routeParams.openedAt]) : JSON.stringify(["stop-intel", props.embeddedStop?.id ?? routeParams.id]);
   return <StopScreenContent key={key} {...props} routeParams={routeParams} />;
 }
 
-function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = false, routeParams }: StopScreenProps & {
+function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, standaloneZone3D = false, routeParams }: StopScreenProps & {
   routeParams: ReturnType<typeof useLocalSearchParams>;
 }) {
   const scrollViewRef = useRef<ScrollView | null>(null);
@@ -443,6 +442,8 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
   const params = embeddedStop ? {
     id: embeddedStop.id, name: embeddedStop.name, address: embeddedStop.address,
     lat: String(embeddedStop.lat), lng: String(embeddedStop.lng),
+    ...(embeddedEntry === "core" ? { quickIntel: "1", openedAt: "embedded" } : {}),
+    ...(embeddedEntry === "reports" ? { viewReports: "1", openedAt: "embedded" } : {}),
   } as typeof routeParams : routeParams;
 
   const stopId = String(params.id ?? "");
@@ -454,6 +455,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
   const setDeliveryZone = String(params.setDeliveryZone ?? "") === "1";
   const quickIntelRequested = String(params.quickIntel ?? "") === "1";
   const openedAt = String(params.openedAt ?? "");
+  const fromSyncReview = params.fromSyncReview === "1";
   const returnToPreviewRequested = String(params.returnToPreview ?? "") === "1";
   const [sessionUserId, setSessionUserId] = useState<string | null>(null);
 
@@ -482,7 +484,6 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
   const [voteStatsByReportId, setVoteStatsByReportId] = useState<Record<string, ReportVoteStats>>(
     {},
   );
-  const [reputationByUserId, setReputationByUserId] = useState<Record<string, number>>({});
 
   const [deliverFromType, setDeliverFromType] = useState<
     "Dock" | "Alley" | "Back door" | "Street/Curb" | "Parking lot" | "Other" | ""
@@ -866,11 +867,56 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
   }, [stopId, sessionUserId]);
 
   useEffect(() => {
-    if (!isFocused || !stopId || !sessionUserId || !reportsLoaded) return;
+    if (!isFocused || !stopId || !sessionUserId || !reportsLoaded || offlineSavedAt) return;
     void loadReports();
     // Refresh blocks and reports after returning from the report/block flow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFocused]);
+
+  const reconnectIntel = useRef(loadReports);
+  reconnectIntel.current = loadReports;
+  useEffect(() => {
+    if (!offlineSavedAt || !isFocused || !stopId || !sessionUserId || !reportsLoaded || !entranceLoaded) return;
+
+    // Service can return without a focus event. Retry just the visible copy,
+    // with at most one read in progress and no work while backgrounded.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let request: AbortController | undefined;
+    let retryAfter = 0;
+    const pause = () => {
+      clearTimeout(timer);
+      request?.abort();
+      request = undefined;
+    };
+    const schedule = (delay: number) => {
+      if (AppState.currentState !== "active") return;
+      timer = setTimeout(async () => {
+        const controller = new AbortController();
+        request = controller;
+        try {
+          await reconnectIntel.current(sessionUserId, false, controller.signal);
+        } catch (error) {
+          if (isFreightIqReadThrottled(error)) {
+            retryAfter = Date.now() + (error.retryAfterSeconds ?? 60) * 1000;
+          }
+        } finally {
+          if (!controller.signal.aborted) {
+            request = undefined;
+            schedule(15_000);
+          }
+        }
+      }, Math.max(delay, retryAfter - Date.now()));
+    };
+    schedule(15_000);
+    const subscription = AppState.addEventListener("change", (state) => {
+      pause();
+      if (state === "active") schedule(0);
+    });
+    return () => {
+      pause();
+      subscription.remove();
+    };
+  }, [offlineSavedAt, isFocused, stopId, sessionUserId, reportsLoaded, entranceLoaded]);
 
   useEffect(() => {
     if (!isFocused || !stopId || !sessionUserId) {
@@ -885,6 +931,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
     setPrivateNoteDownloaded(false);
     const downloaded = hasOfflinePrivateNote(sessionUserId, stopId).catch(() => false);
     void downloaded.then((exists) => { if (active) setPrivateNoteDownloaded(exists); });
+    if (offlineSavedAt) return () => { active = false; };
     void supabase
       .from("mfi_private_stop_notes")
       .select("id")
@@ -901,7 +948,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
     return () => {
       active = false;
     };
-  }, [isFocused, sessionUserId, stopId]);
+  }, [isFocused, sessionUserId, stopId, offlineSavedAt]);
 
   useEffect(() => {
     const invalidateRequest = () => { privateNoteRequest.current++; };
@@ -1143,12 +1190,13 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
     }
   }
 
-  async function loadEntrance() {
+  async function loadEntrance(reconnect?: AbortSignal) {
     const request = ++entranceLoadRequestRef.current;
+    const current = () => request === entranceLoadRequestRef.current && !reconnect?.aborted;
     try {
-      const localRaw = await AsyncStorage.getItem(stopKey(stopId));
-      if (request !== entranceLoadRequestRef.current) return;
-      if (localRaw) {
+      const localRaw = await workingIntel(sessionUserId).getItem(stopId);
+      if (!current()) return;
+      if (localRaw && !reconnect) {
         const parsed = JSON.parse(localRaw) as StopIntel;
         if (typeof parsed.entranceLat === "number" && typeof parsed.entranceLng === "number") {
           setEntranceLat(parsed.entranceLat);
@@ -1164,10 +1212,12 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
 
       // Own editable coordinates do not require shared browsing allowance.
       // A confirmed non-owner still uses the guarded shared read.
-      const owned = await readOwnedFreightIqStopEditor(stopId);
-      if (request !== entranceLoadRequestRef.current) return;
-      const data = owned ?? (await readFreightIqStop(stopId));
-      if (request !== entranceLoadRequestRef.current) return;
+      const options = reconnect ? { requireLive: true, signal: reconnect } : undefined;
+      const owned = await readOwnedFreightIqStopEditor(stopId, options);
+      if (!current()) return;
+      const data = owned ?? (await readFreightIqStop(stopId, options));
+      if (!current()) return;
+      if (reconnect && (!data || data.id !== stopId || !Number.isFinite(data.lat) || !Number.isFinite(data.lng))) return;
 
       const authoritativeStopLat = Number(data?.lat);
       const authoritativeStopLng = Number(data?.lng);
@@ -1192,8 +1242,8 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
           delete localParsed.entranceLat;
           delete localParsed.entranceLng;
           localParsed.updatedAt = new Date().toISOString();
-          await AsyncStorage.setItem(stopKey(stopId), JSON.stringify(localParsed));
-          if (request !== entranceLoadRequestRef.current) return;
+          await workingIntel(sessionUserId).setItem(stopId, JSON.stringify(localParsed));
+          if (!current()) return;
         }
 
         setEntranceLat(null);
@@ -1206,8 +1256,17 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
         });
       }
 
+      if (reconnect && data) {
+        setCurrentStopName(data.name);
+        setCurrentStopAddress(data.address ?? "");
+        setCanDeleteStop(Boolean(owned));
+        const sharedOwner = "user_id" in data && typeof data.user_id === "string" ? data.user_id : null;
+        setStopOwnerId(owned ? sessionUserId : sharedOwner);
+      }
       setEntranceLoaded(true);
-    } catch {
+      return true;
+    } catch (error) {
+      if (reconnect) throw error;
       if (request !== entranceLoadRequestRef.current) return;
       const snapshot = sessionUserId
         ? await getOfflineStopSnapshot(sessionUserId, stopId).catch(() => null)
@@ -1237,15 +1296,24 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
     }
   }
 
-  async function loadReports(ownerUserId = sessionUserId, discardEdits = false) {
+  async function loadReports(ownerUserId = sessionUserId, discardEdits = false, reconnect?: AbortSignal) {
     const request = ++reportLoadRequestRef.current;
-    setOwnReportLoaded(false);
+    if (!reconnect) setOwnReportLoaded(false);
     try {
+      // The shared read cannot fall back to disk. While offline this is our
+      // only request. Keep the displayed snapshot intact on a partial recovery.
+      const liveReports = reconnect ? await readFreightIqStopReports(stopId, reconnect) : null;
+      if (request !== reportLoadRequestRef.current || reconnect?.aborted) return;
+      if (liveReports?.some((row) => row.stop_id !== stopId)) return;
       const [owned, shared] = await Promise.allSettled([
-        readOwnedFreightIqReport(stopId),
-        readFreightIqStopReports(stopId),
+        readOwnedFreightIqReport(stopId, reconnect ? { requireLive: true, signal: reconnect } : undefined),
+        liveReports ?? readFreightIqStopReports(stopId),
       ]);
-      if (request !== reportLoadRequestRef.current) return;
+      if (request !== reportLoadRequestRef.current || reconnect?.aborted) return;
+      if (reconnect) {
+        if (owned.status === "rejected" || (owned.value && owned.value.user_id !== ownerUserId)) return;
+        if (!(await loadEntrance(reconnect)) || reconnect.aborted) return;
+      }
       const offlineSnapshot =
         shared.status === "rejected" && ownerUserId
           ? await getOfflineStopSnapshot(ownerUserId, stopId).catch(() => null)
@@ -1259,7 +1327,6 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
         username: report.username ?? "Driver",
         tractor_type: report.profile_tractor_type ?? report.tractor_type ?? null,
       })) as ReportRow[];
-      const uniqueUserIds = [...new Set(hydrated.map((report) => report.user_id))];
 
       setReportsLoadError(shared.status === "rejected" && !offlineSnapshot);
       setReportReadMessage(
@@ -1267,7 +1334,6 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
           ? freightIqReadMessage(shared.reason, "Could not refresh shared reports.")
           : null,
       );
-      setReportsLoaded(true);
       if (shared.status === "fulfilled" || offlineSnapshot) {
         setBlockedContributorIds([]);
         setReports(hydrated);
@@ -1287,7 +1353,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
           );
         } else {
           setOfflineSavedAt(null);
-          void Promise.all([loadVotesForReports(hydrated), loadReputationForUsers(uniqueUserIds)]);
+          void loadVotesForReports(hydrated);
         }
       }
       if (owned.status === "rejected") {
@@ -1382,7 +1448,12 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
         );
       } else {
         setMyReportId(null);
-        setSavedReportSnapshot(null);
+        // An untouched form inherited from a snapshot isn't an unsaved edit.
+        setSavedReportSnapshot(offlineSnapshot ? createReportSnapshot({
+          deliverFromType: "", deliverFromDetails: "", deliveryType: loadedDeliveryType,
+          approachHint: "", backInRequired: loadedBackInRequired ?? null, truckFit: loadedTruckFit,
+          contactPeople: [], checkInNotes: "", notes: "",
+        }) : null);
         setDeliverFromType("");
         setDeliverFromDetails("");
         setDeliveryType(loadedDeliveryType);
@@ -1396,7 +1467,8 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
 
       reportEditorInitializedRef.current = true;
       setOwnReportLoaded(true);
-    } catch {
+    } catch (error) {
+      if (reconnect) throw error;
       if (request !== reportLoadRequestRef.current) return;
       Alert.alert(
         "Couldn't load your Intel",
@@ -1406,6 +1478,8 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
           { text: "Try again", onPress: () => void loadReports() },
         ],
       );
+    } finally {
+      if (!reconnect && request === reportLoadRequestRef.current) setReportsLoaded(true);
     }
   }
 
@@ -1438,29 +1512,6 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
       setVoteStatsByReportId(next);
     } catch {
       Alert.alert("Vote load failed", "Something went wrong loading votes.");
-    }
-  }
-
-  async function loadReputationForUsers(userIds: string[]) {
-    try {
-      if (!userIds.length) {
-        setReputationByUserId({});
-        return;
-      }
-
-      const repMap: Record<string, number> = {};
-      userIds.forEach((id) => {
-        repMap[id] = 0;
-      });
-      const reputationRows = await readFreightIqReportReputation(userIds);
-      reputationRows.forEach((row) => {
-        repMap[row.user_id] = Number(row.reputation);
-      });
-
-      setReputationByUserId(repMap);
-    } catch (error) {
-      setReportsLoadError(true);
-      setReportReadMessage(freightIqReadMessage(error, "Could not refresh report reputation."));
     }
   }
 
@@ -1825,7 +1876,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
         return;
       }
 
-      const localRaw = await AsyncStorage.getItem(stopKey(stopId));
+      const localRaw = await workingIntel(sessionUserId).getItem(stopId);
       const localParsed: StopIntel = localRaw ? JSON.parse(localRaw) : {};
 
       if (!options.contactOnly) {
@@ -1845,7 +1896,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
       localParsed.votesUp = localParsed.votesUp ?? 0;
       localParsed.votesDown = localParsed.votesDown ?? 0;
 
-      await AsyncStorage.setItem(stopKey(stopId), JSON.stringify(localParsed));
+      await workingIntel(sessionUserId).setItem(stopId, JSON.stringify(localParsed));
 
       setSavedReportSnapshot(currentReportSnapshot);
       if (options.contactOnly) {
@@ -1990,12 +2041,12 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
       }
 
 
-      const localRaw = await AsyncStorage.getItem(stopKey(stopId));
+      const localRaw = await workingIntel(sessionUserId).getItem(stopId);
       const localParsed: StopIntel = localRaw ? JSON.parse(localRaw) : {};
       localParsed.entranceLat = nextLat;
       localParsed.entranceLng = nextLng;
       localParsed.updatedAt = new Date().toISOString();
-      await AsyncStorage.setItem(stopKey(stopId), JSON.stringify(localParsed));
+      await workingIntel(sessionUserId).setItem(stopId, JSON.stringify(localParsed));
 
       setEntranceLat(nextLat);
       setEntranceLng(nextLng);
@@ -2027,12 +2078,12 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
       }
 
 
-      const localRaw = await AsyncStorage.getItem(stopKey(stopId));
+      const localRaw = await workingIntel(sessionUserId).getItem(stopId);
       const localParsed: StopIntel = localRaw ? JSON.parse(localRaw) : {};
       localParsed.entranceLat = lat;
       localParsed.entranceLng = lng;
       localParsed.updatedAt = new Date().toISOString();
-      await AsyncStorage.setItem(stopKey(stopId), JSON.stringify(localParsed));
+      await workingIntel(sessionUserId).setItem(stopId, JSON.stringify(localParsed));
 
       setEntranceLat(lat);
       setEntranceLng(lng);
@@ -2056,12 +2107,12 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
         return;
       }
 
-      const localRaw = await AsyncStorage.getItem(stopKey(stopId));
+      const localRaw = await workingIntel(sessionUserId).getItem(stopId);
       const localParsed: StopIntel = localRaw ? JSON.parse(localRaw) : {};
       delete localParsed.entranceLat;
       delete localParsed.entranceLng;
       localParsed.updatedAt = new Date().toISOString();
-      await AsyncStorage.setItem(stopKey(stopId), JSON.stringify(localParsed));
+      await workingIntel(sessionUserId).setItem(stopId, JSON.stringify(localParsed));
 
       setEntranceLat(null);
       setEntranceLng(null);
@@ -2106,7 +2157,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
       const nextViewPins = parsedViewPins.filter((p) => p.id !== stopId);
       await AsyncStorage.setItem(VIEW_CACHE_KEY, JSON.stringify(nextViewPins));
 
-      await AsyncStorage.removeItem(stopKey(stopId));
+      await workingIntel(sessionUserId).removeItem(stopId);
       await removeStopFromTodayRoute(stopId);
 
       Alert.alert(
@@ -2197,9 +2248,9 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
       const pins: Pin[] = raw ? JSON.parse(raw) : [];
       await AsyncStorage.setItem(key, JSON.stringify(replaceMovedPin(pins, stopId, location)));
     }
-    const rawIntel = await AsyncStorage.getItem(stopKey(stopId));
-    await AsyncStorage.setItem(
-      stopKey(stopId),
+    const rawIntel = await workingIntel(sessionUserId).getItem(stopId);
+    await workingIntel(sessionUserId).setItem(
+      stopId,
       JSON.stringify(replaceMovedDz(rawIntel ? JSON.parse(rawIntel) : {}, location)),
     );
     await refreshStops([
@@ -2513,6 +2564,35 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
     );
   }
 
+  function renderContactPhoneActions(personName: string, phone: ContactPhone) {
+    const validPhone = isValidPhone(phone.number);
+    const label = `${personName.trim() || phoneTypeLabel(phone.type)}, ${formatPhoneDisplay(phone.number)}`;
+    return (
+      <View style={styles.contactActionRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Call ${label}`}
+          disabled={!validPhone}
+          style={[intelStyles.contactActionButton, !validPhone && styles.contactActionButtonDisabled]}
+          onPress={() => void openContactAction("call", phone)}
+        >
+          <MaterialIcons name="phone" size={20} color={colors.accentStrong} />
+        </Pressable>
+        {canMessagePhoneType(phone.type) ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Message ${label}`}
+            disabled={!validPhone}
+            style={[intelStyles.contactActionButton, !validPhone && styles.contactActionButtonDisabled]}
+            onPress={() => void openContactAction("message", phone)}
+          >
+            <MaterialIcons name="message" size={20} color={colors.accentStrong} />
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
+
   function renderContactCheckIn() {
     const hasContact = contactPeople.length > 0 || Boolean(checkInNotes.trim());
     return (
@@ -2733,40 +2813,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
                                   keyboardType="phone-pad"
                                   style={[intelStyles.input, styles.contactPhoneInput]}
                                 />
-                                <Pressable
-                                  accessibilityRole="button"
-                                  accessibilityLabel={`Call ${person.name || phoneTypeLabel(phone.type)}`}
-                                  disabled={!validPhone}
-                                  style={[
-                                    intelStyles.contactActionButton,
-                                    !validPhone && styles.contactActionButtonDisabled,
-                                  ]}
-                                  onPress={() => openContactAction("call", phone)}
-                                >
-                                  <MaterialIcons
-                                    name="phone"
-                                    size={22}
-                                    color={colors.accentStrong}
-                                  />
-                                </Pressable>
-                                {canMessagePhoneType(phone.type) ? (
-                                  <Pressable
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Message ${person.name || phoneTypeLabel(phone.type)}`}
-                                    disabled={!validPhone}
-                                    style={[
-                                      intelStyles.contactActionButton,
-                                      !validPhone && styles.contactActionButtonDisabled,
-                                    ]}
-                                    onPress={() => openContactAction("message", phone)}
-                                  >
-                                    <MaterialIcons
-                                      name="message"
-                                      size={22}
-                                      color={colors.accentStrong}
-                                    />
-                                  </Pressable>
-                                ) : null}
+                                {renderContactPhoneActions(person.name, phone)}
                               </View>
                               {phone.number && !validPhone ? (
                                 <Text style={intelStyles.contactValidationText}>
@@ -2850,11 +2897,23 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
             scrollViewRef.current?.scrollTo({ y, animated: false });
           }}>
             {contactPeople.map((person, index) => {
-              const summary = contactSummary(person, index);
-              return <View key={index}>
-                <Text style={[styles.v2SectionSubtitle, { color: colors.textPrimary }]}>{summary.name}</Text>
-                <Text style={[styles.v2SectionSubtitle, { color: colors.textSecondary }]}>{summary.detail}</Text>
-              </View>;
+              const { name } = contactSummary(person, index);
+              const phones = person.phones.filter(phone => phone.number.trim());
+              return (
+                <View key={index} style={styles.reportContactPerson}>
+                  <Text style={[styles.v2SectionSubtitle, { color: colors.textPrimary }]}>{name}</Text>
+                  {phones.length ? phones.map((phone, phoneIndex) => (
+                    <View key={phoneIndex} style={styles.reportContactPhoneRow}>
+                      <Text style={[styles.reportContactPhoneCopy, styles.v2SectionSubtitle, { color: colors.textSecondary }]}>
+                        {phoneTypeLabel(phone.type)} {formatPhoneDisplay(phone.number)}
+                      </Text>
+                      {renderContactPhoneActions(name, phone)}
+                    </View>
+                  )) : (
+                    <Text style={[styles.v2SectionSubtitle, { color: colors.textSecondary }]}>No phone number added</Text>
+                  )}
+                </View>
+              );
             })}
             {checkInNotes.trim() ? (
               <Text style={[styles.v2SectionSubtitle, { color: colors.textSecondary }]}>{checkInNotes}</Text>
@@ -2881,7 +2940,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
   }
 
   useEffect(() => {
-    if (!quickIntelRequested || !isFocused) return;
+    if (!quickIntelRequested || (!isFocused && !embeddedStop)) return;
     const listener = BackHandler.addEventListener("hardwareBackPress", () => {
       if (loading) return true;
       if (coreZoneOpen) closeCoreZone();
@@ -2910,10 +2969,16 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
             )
           ) : <>
           {!embeddedStop ? (
-            <DestinationBackButton label="Back to Map" style={{ marginHorizontal: Spacing.md }}
+            <DestinationBackButton label={fromSyncReview ? "Back to Sync Review" : "Back to Map"} style={{ marginHorizontal: Spacing.md }}
               onPress={() => {
                 setShowManageStop(false);
                 setReportsExpanded(false);
+                if (fromSyncReview && !mergeMode) {
+                  if (router.canGoBack()) router.back();
+                  else returnToMap();
+                  reopenSyncReview();
+                  return;
+                }
                 returnToMap({ includeMergeState: true });
               }} />
           ) : null}
@@ -2956,14 +3021,32 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
               </AppCard>
             ) : null}
 
-            <StopIntelSummary
-              backInRequired={backInRequired}
-              deliveryType={deliveryType}
-              deliveryZoneSet={typeof entranceLat === "number" && typeof entranceLng === "number"}
-              editingDisabled={contactEditorOpen}
-              onOpenQuickIntel={() => void openQuickIntelFromSummary()}
-              truckFit={truckFit}
-            />
+            {stopId && (!reportsLoaded || !entranceLoaded) ? (
+              <AppCard contentStyle={styles.reportsLoadingState}>
+                <ActivityIndicator color={colors.accentStrong} />
+                <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                  Loading Core Intel…
+                </Text>
+              </AppCard>
+            ) : stopId && (reportsLoadError || (!reportEditorInitializedRef.current && !offlineSavedAt)) ? (
+              <AppCard contentStyle={styles.reportsLoadingState}>
+                <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                  Couldn’t load Core Intel.
+                </Text>
+                <AppButton variant="secondary" onPress={() => void loadReports()}>
+                  Try again
+                </AppButton>
+              </AppCard>
+            ) : (
+              <StopIntelSummary
+                backInRequired={backInRequired}
+                deliveryType={deliveryType}
+                deliveryZoneSet={typeof entranceLat === "number" && typeof entranceLng === "number"}
+                editingDisabled={contactEditorOpen}
+                onOpenQuickIntel={() => void openQuickIntelFromSummary()}
+                truckFit={truckFit}
+              />
+            )}
 
             {renderContactCheckIn()}
 
@@ -3161,7 +3244,6 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
                       myVote: 0,
                     };
                     const score = stats.up - stats.down;
-                    const rep = reputationByUserId[r.user_id] ?? 0;
                     const updated = new Date(r.updated_at);
                     const now = new Date();
                     const isFresh = now.getTime() - updated.getTime() < 24 * 60 * 60 * 1000;
@@ -3187,9 +3269,6 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
                               </Text>
                             ) : null}
 
-                            <Text style={[styles.reputationText, { color: colors.textSecondary }]}>
-                              Reputation {rep}
-                            </Text>
                             <Text style={[styles.reportMeta, { color: colors.textSecondary }]}>
                               Updated {formatWhen(r.updated_at)}
                               {isFresh ? " • Recent" : ""}
@@ -3310,34 +3389,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
                                           {formatPhoneDisplay(phone.number)}
                                         </Text>
                                       </View>
-                                      <View style={styles.contactActionRow}>
-                                        <Pressable
-                                          accessibilityRole="button"
-                                          accessibilityLabel={`Call ${person.name || phoneTypeLabel(phone.type)} ${formatPhoneDisplay(phone.number)}`}
-                                          style={[styles.contactActionButton, contactActionTheme]}
-                                          onPress={() => openContactAction("call", phone)}
-                                        >
-                                          <MaterialIcons
-                                            name="phone"
-                                            size={20}
-                                            color={colors.accentStrong}
-                                          />
-                                        </Pressable>
-                                        {canMessagePhoneType(phone.type) ? (
-                                          <Pressable
-                                            accessibilityRole="button"
-                                            accessibilityLabel={`Message ${person.name || phoneTypeLabel(phone.type)} ${formatPhoneDisplay(phone.number)}`}
-                                            style={[styles.contactActionButton, contactActionTheme]}
-                                            onPress={() => openContactAction("message", phone)}
-                                          >
-                                            <MaterialIcons
-                                              name="message"
-                                              size={20}
-                                              color={colors.accentStrong}
-                                            />
-                                          </Pressable>
-                                        ) : null}
-                                      </View>
+                                      {renderContactPhoneActions(person.name, phone)}
                                     </View>
                                   ))}
                                 </View>
@@ -3576,6 +3628,8 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
                   keyboardShouldPersistTaps="handled"
                   keyboardDismissMode="on-drag"
                 >
+                  <DestinationBackButton label="Back to Intel" onPress={() => setAdditionalIntelOpen(false)} />
+
                   <View style={styles.additionalIntelHeader}>
                     <Text style={intelStyles.additionalIntelTitle}>Additional Driver Intel</Text>
                     <Text style={intelStyles.additionalIntelStopName}>{displayStopName(title)}</Text>
@@ -3583,8 +3637,6 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
                       <Text style={intelStyles.additionalIntelAddress}>{displayAddress}</Text>
                     ) : null}
                   </View>
-
-                  <DestinationBackButton label="Back to Intel" onPress={() => setAdditionalIntelOpen(false)} />
 
                   <View style={intelStyles.card}>
                     <Text style={intelStyles.sectionLabel}>Deliver From</Text>
@@ -3801,7 +3853,8 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
               if (!moveBusy) closeManageStop();
             }}
           >
-            <ModalSafeAreaScreen>
+            <ModalSafeAreaScreen style={intelStyles.additionalIntelScreen}>
+              <StatusBar style={colorScheme === "dark" ? "light" : "dark"} />
               {manageStopView === "move" ? (
                 <MoveStopEditor
                   key={stopId}
@@ -3813,7 +3866,7 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
                 />
               ) : (
                 <KeyboardAvoidingView
-                  style={styles.additionalIntelScreen}
+                  style={intelStyles.additionalIntelScreen}
                   behavior={Platform.OS === "ios" ? "padding" : "height"}
                 >
                   <ScrollView
@@ -3824,47 +3877,47 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
                     {manageStopView === "menu" ? (
                       <>
                         <View style={styles.additionalIntelHeader}>
-                          <Text style={styles.additionalIntelTitle}>Manage Stop</Text>
-                          <Text style={styles.additionalIntelStopName}>{displayStopName(title)}</Text>
+                          <Text style={intelStyles.additionalIntelTitle}>Manage Stop</Text>
+                          <Text style={intelStyles.additionalIntelStopName}>{displayStopName(title)}</Text>
                           {currentStopAddress ? (
-                            <Text style={styles.additionalIntelAddress}>{displayAddress}</Text>
+                            <Text style={intelStyles.additionalIntelAddress}>{displayAddress}</Text>
                           ) : null}
                         </View>
 
                         <DestinationBackButton label="Back to Intel" onPress={closeManageStop} />
 
-                        <View style={styles.card}>
+                        <View style={intelStyles.card}>
                           <Pressable
-                            style={styles.secondaryBtn}
+                            style={intelStyles.secondaryBtn}
                             onPress={async () => {
                               if (!(await requireSignedIn())) return;
                               setEditedStopName(currentStopName);
                               setManageStopView("edit-name");
                             }}
                           >
-                            <Text style={styles.secondaryBtnText}>Edit Business Name</Text>
+                            <Text style={intelStyles.secondaryBtnText}>Edit Business Name</Text>
                           </Pressable>
 
                           <Pressable
-                            style={styles.secondaryBtn}
+                            style={intelStyles.secondaryBtn}
                             onPress={async () => {
                               if (!(await requireSignedIn())) return;
                               setEditedStopAddress(currentStopAddress);
                               setManageStopView("edit-address");
                             }}
                           >
-                            <Text style={styles.secondaryBtnText}>Correct Address Text</Text>
+                            <Text style={intelStyles.secondaryBtnText}>Correct Address Text</Text>
                           </Pressable>
 
                           <Pressable
-                            style={styles.secondaryBtn}
+                            style={intelStyles.secondaryBtn}
                             onPress={() => setManageStopView("move")}
                           >
-                            <Text style={styles.secondaryBtnText}>Move Stop to New Location</Text>
+                            <Text style={intelStyles.secondaryBtnText}>Move Stop to New Location</Text>
                           </Pressable>
 
                           <Pressable
-                            style={styles.secondaryBtn}
+                            style={intelStyles.secondaryBtn}
                             onPress={async () => {
                               if (!(await requireSignedIn())) return;
 
@@ -3903,99 +3956,104 @@ function StopScreenContent({ embeddedStop, onEmbeddedClose, standaloneZone3D = f
                               );
                             }}
                           >
-                            <Text style={styles.secondaryBtnText}>Merge Duplicate Stop</Text>
+                            <Text style={intelStyles.secondaryBtnText}>Merge Duplicate Stop</Text>
                           </Pressable>
 
-                          <Pressable
-                            style={styles.deleteBtn}
-                            onPress={confirmDeleteStop}
+                          <AppButton
                             disabled={deletingStop}
+                            fullWidth
+                            onPress={confirmDeleteStop}
+                            style={deletingStop ? undefined : { borderColor: destructiveTextColor }}
+                            textStyle={deletingStop ? undefined : { color: destructiveTextColor }}
+                            variant="secondary"
                           >
-                            <Text style={styles.deleteBtnText}>
-                              {deletingStop ? "Deleting..." : "Delete This Stop"}
-                            </Text>
-                          </Pressable>
+                            {deletingStop ? "Deleting..." : "Delete This Stop"}
+                          </AppButton>
                         </View>
                       </>
                     ) : manageStopView === "edit-name" ? (
                       <>
                         <View style={styles.additionalIntelHeader}>
-                          <Text style={styles.additionalIntelTitle}>Edit Business Name</Text>
-                          <Text style={styles.additionalIntelStopName}>{displayStopName(title)}</Text>
+                          <Text style={intelStyles.additionalIntelTitle}>Edit Business Name</Text>
+                          <Text style={intelStyles.additionalIntelStopName}>{displayStopName(title)}</Text>
                           {currentStopAddress ? (
-                            <Text style={styles.additionalIntelAddress}>{displayAddress}</Text>
+                            <Text style={intelStyles.additionalIntelAddress}>{displayAddress}</Text>
                           ) : null}
                         </View>
 
                         <DestinationBackButton label="Back to Manage Stop" onPress={returnToManageStopMenu} />
 
-                        <View style={styles.card}>
-                          <Text style={styles.sectionLabel}>Business Name</Text>
+                        <View style={intelStyles.card}>
+                          <Text style={intelStyles.sectionLabel}>Business Name</Text>
                           <TextInput
                             ref={editNameInputRef}
                             value={editedStopName}
                             onChangeText={setEditedStopName}
                             placeholder="Enter business name"
-                            style={styles.input}
+                            placeholderTextColor={colors.textSecondary}
+                            keyboardAppearance={colorScheme}
+                            style={intelStyles.input}
                             autoCapitalize="words"
                             returnKeyType="done"
                           />
 
                           <Pressable
-                            style={styles.saveBtn}
+                            style={intelStyles.saveBtn}
                             onPress={saveStopName}
                             disabled={savingName}
                           >
-                            <Text style={styles.saveBtnText}>
+                            <Text style={intelStyles.saveBtnText}>
                               {savingName ? "Saving..." : "Save Name"}
                             </Text>
                           </Pressable>
 
-                          <Pressable style={styles.secondaryBtn} onPress={returnToManageStopMenu}>
-                            <Text style={styles.secondaryBtnText}>Cancel</Text>
+                          <Pressable style={intelStyles.secondaryBtn} onPress={returnToManageStopMenu}>
+                            <Text style={intelStyles.secondaryBtnText}>Cancel</Text>
                           </Pressable>
                         </View>
                       </>
                     ) : (
                       <>
                         <View style={styles.additionalIntelHeader}>
-                          <Text style={styles.additionalIntelTitle}>Edit Address</Text>
-                          <Text style={styles.additionalIntelStopName}>{displayStopName(title)}</Text>
+                          <Text style={intelStyles.additionalIntelTitle}>Edit Address</Text>
+                          <Text style={intelStyles.additionalIntelStopName}>{displayStopName(title)}</Text>
                           {currentStopAddress ? (
-                            <Text style={styles.additionalIntelAddress}>{displayAddress}</Text>
+                            <Text style={intelStyles.additionalIntelAddress}>{displayAddress}</Text>
                           ) : null}
                         </View>
 
                         <DestinationBackButton label="Back to Manage Stop" onPress={returnToManageStopMenu} />
 
-                        <View style={styles.card}>
-                          <Text style={styles.sectionLabel}>Address</Text>
+                        <View style={intelStyles.card}>
+                          <Text style={intelStyles.sectionLabel}>Address</Text>
                           <TextInput
                             ref={editAddressInputRef}
                             value={editedStopAddress}
                             onChangeText={setEditedStopAddress}
                             placeholder="Enter stop address"
-                            style={styles.input}
+                            placeholderTextColor={colors.textSecondary}
+                            keyboardAppearance={colorScheme}
+                            style={intelStyles.input}
                             autoCapitalize="words"
                             returnKeyType="done"
                           />
-                          <Text style={styles.cardHelp}>
+                          <Text style={intelStyles.cardHelp}>
                             This corrects the displayed address only. It does not move the stop or
                             its Delivery Zone.
                           </Text>
 
                           <Pressable
-                            style={styles.saveBtn}
+                            style={intelStyles.saveBtn}
                             onPress={saveStopAddress}
                             disabled={savingAddress}
                           >
-                            <Text style={styles.saveBtnText}>
+                            <Text style={intelStyles.saveBtnText}>
                               {savingAddress ? "Saving..." : "Save Address"}
                             </Text>
                           </Pressable>
 
-                          <Pressable style={styles.secondaryBtn} onPress={returnToManageStopMenu}>
-                            <Text style={styles.secondaryBtnText}>Cancel</Text>
+                          <Pressable style={intelStyles.secondaryBtn} onPress={returnToManageStopMenu}>
+                            <Text style={intelStyles.secondaryBtnText}>Cancel</Text>
                           </Pressable>
                         </View>
                       </>
@@ -4804,7 +4862,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   reportUser: { fontWeight: "900", fontSize: 16 },
-  reputationText: { color: "#444", fontWeight: "800", fontSize: 12 },
   reportMeta: { color: "#666", fontSize: 12 },
   reportLine: { color: "#222" },
   fieldUpdatedAt: { fontSize: 12, marginTop: 2 },
@@ -4929,18 +4986,6 @@ const styles = StyleSheet.create({
     color: "white",
     fontWeight: "900",
     fontSize: 12,
-  },
-
-  deleteBtn: {
-    backgroundColor: "#b91c1c",
-    paddingVertical: 13,
-    borderRadius: 14,
-    alignItems: "center",
-  },
-  deleteBtnText: {
-    color: "white",
-    fontWeight: "900",
-    fontSize: 16,
   },
 
   btn: {

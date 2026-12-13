@@ -1,3 +1,4 @@
+import { useMapSuspension } from "@/hooks/use-map-suspension";
 import { useManifestAccess } from "@/utils/use-manifest-access";
 import { useManifestDraftSummary } from "@/utils/use-manifest-draft-summary";
 import { abbreviateAddress, displayRouteStreet, displayStopName } from "@/utils/address-display";
@@ -6,6 +7,7 @@ import type { BottomTabNavigationProp } from "expo-router/js-tabs";
 import { useIsFocused, useNavigation, type ParamListBase } from "expo-router/react-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   ScrollView,
@@ -51,6 +53,7 @@ import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { recordFoundingDriverActivity } from "@/utils/founding-driver-activity";
 import { readFreightIqRouteStops, readFreightIqStopReports } from "@/utils/freightiq-stop-reads";
 import { FreightIqReadError, freightIqReadMessage } from "@/utils/freightiq-read-protocol";
+import { loadStopChanges, subscribeStopChanges, type StopChange } from "@/utils/stop-sync-queue";
 import {
   availableNavigationProviders,
   navigationProviderLabel,
@@ -209,6 +212,29 @@ function CompletedRouteMarker({ marker }: { marker: RouteOverviewMarker }) {
 }
 
 export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
+  const { isReady, routeLoadFailed, retryRouteLoad, userId } = useTodayRoute();
+  const { colors } = useAppTheme();
+  const router = useRouter();
+  if (!isReady || !userId) {
+    return (
+      <SafeAreaView edges={isTab ? ["top", "left", "right"] : undefined} style={[styles.screen, { backgroundColor: colors.background }]}>
+        {!isTab ? <DestinationBackButton label="Back to Map" onPress={() => router.back()} /> : null}
+        <View style={styles.staleBanner}>
+          <Text accessibilityRole={routeLoadFailed ? "alert" : undefined} style={[styles.subtitle, { color: colors.textPrimary }]}>
+            {routeLoadFailed ? "Couldn’t load your saved route on this phone." : "Loading today’s route…"}
+          </Text>
+          {routeLoadFailed ? (
+            <AppButton size="compact" variant="secondary" onPress={retryRouteLoad}>Try Again</AppButton>
+          ) : null}
+        </View>
+      </SafeAreaView>
+    );
+  }
+  // Reset open sheets, selected stops and pending screen effects on account change.
+  return <AccountRouteScreen key={userId} isTab={isTab} />;
+}
+
+function AccountRouteScreen({ isTab }: { isTab: boolean }) {
   const router = useRouter();
   const navigation = useNavigation<BottomTabNavigationProp<ParamListBase>>();
   const params = useLocalSearchParams();
@@ -233,8 +259,11 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   } = useTodayRoute();
   const canUseLearningPilot = useRouteLearningPilotAccess(userId);
   const canSuggestOrder = __DEV__ || canUseLearningPilot;
-  const canImportManifest = useManifestAccess(userId);
+  const manifestAccess = useManifestAccess(userId);
+  const canImportManifest = manifestAccess === true;
   const manifestDraft = useManifestDraftSummary(userId, canImportManifest && isReady);
+  const checkingEmptyRoute = route.stops.length === 0 &&
+    (manifestAccess === null || (canImportManifest && manifestDraft === null));
   const hasPendingManifest = Boolean(manifestDraft?.hasDraft);
   const { fontScale } = useWindowDimensions();
   const usesAccessibilityLayout = fontScale >= 1.5;
@@ -264,7 +293,12 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   const [navigationPickerProviders, setNavigationPickerProviders] = useState<NavigationProvider[]>(
     [],
   );
-  const [unavailableStopIds, setUnavailableStopIds] = useState<Set<string>>(new Set());
+  const [missingCloudStopIds, setMissingCloudStopIds] = useState<Set<string>>(new Set());
+  const [pendingCreates, setPendingCreates] = useState<Map<string, StopChange["state"]>>(new Map());
+  const unavailableStopIds = useMemo(
+    () => new Set([...missingCloudStopIds].filter(id => !pendingCreates.has(id))),
+    [missingCloudStopIds, pendingCreates],
+  );
   const [routeReadError, setRouteReadError] = useState<string | null>(null);
   const [routeReadRetry, setRouteReadRetry] = useState(0);
   const [nextStopExpanded, setNextStopExpanded] = useState(false);
@@ -298,6 +332,13 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
   }, [isTab, navigation]);
 
   const routeDetailsFocused = useIsFocused();
+  const overviewSuspended = useMapSuspension(routeDetailsFocused);
+  useEffect(() => {
+    if (overviewSuspended) {
+      lastFittedMarkerSignatureRef.current = "";
+      setIsOverviewMapReady(false);
+    }
+  }, [overviewSuspended]);
   // Refresh when the stops change, not when refreshed details or drag order
   // produce a new array for the same stops.
   const routeStopIdsKey = JSON.stringify(
@@ -309,14 +350,32 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     const ids: string[] = JSON.parse(routeStopIdsKey);
     setRouteReadError(null);
     if (!ids.length) {
-      setUnavailableStopIds(new Set());
+      setMissingCloudStopIds(new Set());
+      setPendingCreates(new Map());
       return;
     }
 
     const controller = new AbortController();
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    let pendingKey: string | undefined;
+    async function readPendingCreates() {
+      const changes = userId ? await loadStopChanges(userId) : [];
+      return new Map(changes.filter(change => change.kind === "create" && ids.includes(change.stopId))
+        .map(change => [change.stopId, change.state] as const));
+    }
+    const unsubscribe = subscribeStopChanges(() => {
+      void readPendingCreates().then(pending => {
+        if (!controller.signal.aborted && JSON.stringify([...pending]) !== pendingKey) {
+          setRouteReadRetry(value => value + 1);
+        }
+      }).catch(() => undefined);
+    });
     async function refreshRouteDetails(retryTransientFailure: boolean) {
       try {
+        const pending = await readPendingCreates();
+        if (controller.signal.aborted) return;
+        pendingKey = JSON.stringify([...pending]);
+        setPendingCreates(pending);
         const data = await readFreightIqRouteStops(ids, controller.signal);
         if (controller.signal.aborted) return;
         const rows = data.map((row) => ({
@@ -326,7 +385,8 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
           lng: Number(row.lng),
           name: row.name,
         }));
-        setUnavailableStopIds(new Set(ids.filter((id) => !rows.some((row) => row.id === id))));
+        const found = new Set(rows.map(row => row.id));
+        setMissingCloudStopIds(new Set(ids.filter(id => !found.has(id) && !pending.has(id))));
         void refreshStops(rows).catch(() => undefined);
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -343,6 +403,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     void refreshRouteDetails(true);
     return () => {
       controller.abort();
+      unsubscribe();
       clearTimeout(retryTimer);
     };
   }, [refreshStops, route.createdAt, routeDetailsFocused, routeStopIdsKey, routeReadRetry, userId]);
@@ -809,6 +870,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
     const address = expanded || (repeatedStreets.get(street.toLowerCase()) ?? 0) > 1
       ? compactAddress(item.address) : street;
     const unavailable = unavailableStopIds.has(item.id);
+    const pendingCreate = pendingCreates.get(item.id);
     const index = getIndex() ?? 0;
     const firstMovableIndex = route.execution.activeStopId ? 1 : 0;
     const canMoveEarlier = index > firstMovableIndex;
@@ -879,7 +941,12 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                       </Text>
                     ) : null}
                   </View>
-                  {expanded && !unavailable ? (
+                  {pendingCreate ? (
+                    <Text style={[styles.stopAddress, { color: colors.accentStrong }]}>
+                      {pendingCreate === "review" ? "Needs review · Saved on this phone" : "Waiting to sync · Saved on this phone"}
+                    </Text>
+                  ) : null}
+                  {expanded && !unavailable && !pendingCreate ? (
                     <Text style={[styles.stopAddress, { color: item.freightIqStop === false ? colors.textSecondary : colors.accentStrong }]}>
                       {item.freightIqStop === false ? "Address-only stop" : "Saved FreightIQ stop"}
                     </Text>
@@ -1068,7 +1135,11 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
         </Pressable>
       ) : null}
 
-      {route.stops.length === 0 ? (
+      {checkingEmptyRoute ? (
+        <View style={styles.emptyState}>
+          <ActivityIndicator color={colors.accentStrong} accessibilityLabel="Loading route options" />
+        </View>
+      ) : route.stops.length === 0 ? (
         <View style={styles.emptyState}>
           <View style={[styles.emptyIcon, { backgroundColor: colors.accentMuted }]}>
             <AppIcon name={canImportManifest ? "manifest" : "navigation"} color={colors.accentStrong} size={32} />
@@ -1095,7 +1166,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
         </View>
       ) : isTab && !showRouteList ? (
         <View style={styles.overviewContainer}>
-          {overviewInitialRegion ? (
+          {overviewSuspended ? null : overviewInitialRegion ? (
             <RouteOverviewMap
               initialRegion={overviewInitialRegion}
               legalLabelInsets={{
@@ -1373,9 +1444,17 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
                         />
                       ) : null}
                       {resetOrder?.every((stop): stop is TodayRouteStop => Boolean(stop)) ? (
-                        <AppButton size="compact" variant="secondary" disabled={sequenceSaving}
-                          onPress={() => void saveSequence(resetOrder, upcoming.map(stop => stop.id))}>
-                          Reset to Smart Sequence
+                        <AppButton size="compact" variant="tertiary" disabled={sequenceSaving}
+                          onPress={() => Alert.alert(
+                            "Restore suggested order?",
+                            "This will discard your manual order changes and restore the last Smart Sequence order you applied.",
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              { text: "Restore", style: "destructive",
+                                onPress: () => void saveSequence(resetOrder, upcoming.map(stop => stop.id)) },
+                            ],
+                          )}>
+                          Restore Suggested Order
                         </AppButton>
                       ) : null}
                     </View>
@@ -1485,7 +1564,7 @@ export function TodaysRouteScreen({ isTab = false }: { isTab?: boolean }) {
       )}
 
       {!sequencing && !routeComplete ? <View style={styles.routeUtilities}>
-        {canImportManifest ? (
+        {canImportManifest && !checkingEmptyRoute ? (
           <View style={styles.manifestToolbar}>
             <AppButton
               accessibilityLabel={hasPendingManifest ? "Manifest draft · Review" : "Import Manifest"}

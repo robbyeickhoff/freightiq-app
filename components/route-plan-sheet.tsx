@@ -8,6 +8,7 @@ import { isOfflineRouteReady } from "@/components/offline-route-download";
 import { NavigationStopIntel } from "@/components/navigation-stop-intel";
 import type { TodayRouteStop } from "@/utils/todays-route";
 import HomeScreen from "@/app/(tabs)/(map)/index";
+import type { PreviewIntelEntry } from "@/app/(tabs)/stop";
 import MapView, { Marker, Polyline } from "react-native-maps";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { AppButton } from "@/components/ui/app-button";
@@ -29,8 +30,12 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
   const [addedId, setAddedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [intelStop, setIntelStop] = useState<TodayRouteStop | null>(null);
+  const [addMapIntel, setAddMapIntel] = useState<{
+    stop: Pick<TodayRouteStop, "id" | "name" | "address" | "lat" | "lng">;
+    entry: PreviewIntelEntry;
+  } | null>(null);
   const savingRef = useRef(false);
-  useEffect(() => { if (visible) { setMode(initialMode); setEditing(false); setAddedId(null); } }, [visible, initialMode]);
+  useEffect(() => { if (visible) { setMode(initialMode); setEditing(false); setAddedId(null); setAddMapIntel(null); } }, [visible, initialMode]);
   const { colors, colorScheme } = useAppTheme();
   const stops = useMemo(() => orderedNavigationStops(route), [route]);
   const [offlineReadyFor, setOfflineReadyFor] = useState<{ userId: string; stops: TodayRouteStop[] } | null>(null);
@@ -91,7 +96,10 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
         <HomeScreen routeAddMode onRouteStopAdded={(id) => {
           setAddedId(id);
           if (route.execution.status === "active") onClose();
-        }} onRouteAddDone={() => setMode("route")} />
+        }} onRouteAddDone={() => setMode("route")}
+          onOpenRouteAddIntel={(stop, entry) => setAddMapIntel({ stop: { ...stop, address: stop.address ?? "" }, entry })} />
+        {addMapIntel ? <NavigationStopIntel stop={addMapIntel.stop} entry={addMapIntel.entry}
+          duringGuidance={duringGuidance} returnLabel="Back to Map" onClose={() => setAddMapIntel(null)} /> : null}
       </> : <>
       <View style={styles.header}>
         <AppButton size="compact" variant="secondary" style={styles.headerButton} textStyle={styles.buttonLabel} onPress={() => { setEditing(false); setMode("search"); }}>Add Stop</AppButton>

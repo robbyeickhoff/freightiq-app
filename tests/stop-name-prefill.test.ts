@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import ts from "typescript";
 
 // @ts-expect-error Node's strip-types test runner requires the explicit TypeScript extension.
 import { stopNamePrefill } from "../utils/stop-name-prefill.ts";
@@ -27,11 +28,30 @@ test("empty place names remain empty", () => {
   assert.equal(stopNamePrefill("poi", ""), "");
 });
 
+const source = readFileSync(new URL("../app/(tabs)/(map)/index.tsx", import.meta.url), "utf8");
+
+test("Create Stop shortens the state and removes the US suffix without changing the street or city", () => {
+  const map = ts.createSourceFile("map.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const helpers = map.statements.filter((node) =>
+    ts.isFunctionDeclaration(node) &&
+    (node.name?.text === "omitUnitedStatesSuffix" || node.name?.text === "formatNewStopAddress")
+  );
+  const code = ts.transpileModule(helpers.map(node => node.getText(map)).join("\n"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const format = new Function(code + "\nreturn formatNewStopAddress;")();
+  assert.equal(format({
+    address: "101 Colorado St, Colorado Springs, Colorado 80903, United States",
+    suggestedStateName: "Colorado",
+    suggestedStateCode: "CO",
+  }), "101 Colorado St, Colorado Springs, CO 80903");
+  assert.equal(format(null), "");
+});
+
 test("Create Stop wiring retains address/locality and required-name validation", () => {
-  const source = readFileSync(new URL("../app/(tabs)/(map)/index.tsx", import.meta.url), "utf8");
   assert.match(source, /suggestedName: stopNamePrefill\(props\.feature_type, name\)/);
   assert.match(source, /setNewPinName\(tempSearchPin\.suggestedName \?\? ""\)/);
-  assert.match(source, /setNewPinAddress\(tempSearchPin\.address \?\? ""\)/);
+  assert.match(source, /setNewPinAddress\(formatNewStopAddress\(tempSearchPin\)\)/);
   assert.match(source, /setNewPinCity\(tempSearchPin\.suggestedCity \?\? ""\)/);
   assert.match(source, /setNewPinStateCode\(tempSearchPin\.suggestedStateCode \?\? ""\)/);
   assert.match(source, /setNewPinCountryCode\(tempSearchPin\.suggestedCountryCode \?\? null\)/);

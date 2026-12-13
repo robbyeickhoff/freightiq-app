@@ -86,13 +86,12 @@ function harness() {
     setTruckFit: (value: string) => { sandbox.truckFit = value; },
     setDeliveryType: (value: string) => { sandbox.deliveryType = value; },
     setBackInRequired: (value: boolean) => { sandbox.backInRequired = value; },
-    AsyncStorage: {
+    workingIntel: () => ({
       getItem: async () => null,
       setItem: async () => {
         cacheWrites++;
       },
-    },
-    stopKey: (id: string) => id,
+    }),
     setSavedReportSnapshot() {},
     setAdditionalIntelOpen: (value: boolean) => closes.push(value),
     setQuickIntelOpen: (value: boolean) => closes.push(value),

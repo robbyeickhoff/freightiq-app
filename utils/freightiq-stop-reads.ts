@@ -24,12 +24,15 @@ export type FreightIqOwnedStopEditor = Pick<
   "id" | "name" | "address" | "lat" | "lng" | "entrance_lat" | "entrance_lng"
 >;
 
-export async function readOwnedFreightIqStopEditor(stopId: string) {
+type StopReadOptions = { requireLive?: boolean; signal?: AbortSignal };
+
+export async function readOwnedFreightIqStopEditor(stopId: string, options?: StopReadOptions) {
   return localStopRead("editor", stopId, async () => {
     const epoch = getStopLocationEpoch();
-    const { data, error } = await supabase.rpc("get_owned_freightiq_stop_editor_v1", {
+    const query = supabase.rpc("get_owned_freightiq_stop_editor_v1", {
       p_stop_id: stopId,
-  });
+    });
+    const { data, error } = await (options?.signal ? query.abortSignal(options.signal) : query);
   if (error) throw error;
   if (epoch !== getStopLocationEpoch()) throw new Error("Stop locations changed. Please refresh.");
   if (data === null) return null;
@@ -46,7 +49,7 @@ export async function readOwnedFreightIqStopEditor(stopId: string) {
     throw new Error("Could not confirm your stop's editing details.");
   }
   return data as FreightIqOwnedStopEditor;
-  });
+  }, options);
 }
 
 export type FreightIqStopReadRow = {
@@ -148,18 +151,19 @@ export type FreightIqOwnedReport = Pick<
 
 // This endpoint can return only the signed-in driver's own contribution. Never
 // substitute the shared reports list on failure: missing data is not "no report".
-export async function readOwnedFreightIqReport(stopId: string) {
+export async function readOwnedFreightIqReport(stopId: string, options?: StopReadOptions) {
   return localStopRead("report", stopId, async () => {
-    const { data, error } = await supabase.rpc("get_owned_freightiq_report_v1", {
+    const query = supabase.rpc("get_owned_freightiq_report_v1", {
       p_stop_id: stopId,
-  });
+    });
+    const { data, error } = await (options?.signal ? query.abortSignal(options.signal) : query);
   if (error) throw error;
   if (data === null) return null;
   if (!data || typeof data !== "object" || typeof data.id !== "string" || data.stop_id !== stopId) {
     throw new Error("Could not confirm your existing report.");
   }
   return data as FreightIqOwnedReport;
-  });
+  }, options);
 }
 
 function chunk<T>(values: T[], size: number) {
@@ -182,9 +186,12 @@ export function regionBounds(region: Region) {
   };
 }
 
-export async function readFreightIqStopsInRegion(region: Region) {
+export type StopPinStatus = "empty" | "intel" | "upvoted";
+
+export async function readFreightIqStopsInRegion(region: Region, options?: { includeIntel: boolean }) {
   const bounds = regionBounds(region);
-  const data = await readGuardedFreightIq<FreightIqStopReadRow[]>("map_bounds", {
+  const data = await readGuardedFreightIq<(FreightIqStopReadRow & { pin_status?: StopPinStatus })[]>("map_bounds", {
+    ...(options?.includeIntel ? { p_include_intel: true } : {}),
     p_south_lat: bounds.south,
     p_west_lng: bounds.west,
     p_north_lat: bounds.north,
@@ -194,14 +201,14 @@ export async function readFreightIqStopsInRegion(region: Region) {
   return data;
 }
 
-export async function readFreightIqStop(stopId: string) {
+export async function readFreightIqStop(stopId: string, options?: StopReadOptions) {
   return localStopRead("stop", stopId, async () => {
     const data = await readGuardedFreightIq<FreightIqStopReadRow[]>("stop_detail", {
       p_stop_id: stopId,
-  });
+    }, options?.signal);
   if (data.length > 1) throw new Error("Could not confirm this stop.");
   return data[0] ?? null;
-  });
+  }, options);
 }
 
 export async function readFreightIqRouteStops(stopIds: string[], signal?: AbortSignal) {
@@ -220,11 +227,11 @@ export async function readFreightIqRouteStops(stopIds: string[], signal?: AbortS
   return data;
 }
 
-export async function readFreightIqStopReports(stopId: string) {
+export async function readFreightIqStopReports(stopId: string, signal?: AbortSignal) {
   const data = await readGuardedFreightIq<FreightIqReportReadRow[]>("stop_reports", {
     p_stop_id: stopId,
     p_result_limit: 100,
-  });
+  }, signal);
   return data;
 }
 
@@ -255,15 +262,4 @@ export async function readFreightIqStopStats(stopIds: string[]) {
     results.push(...data);
   }
   return results;
-}
-
-export async function readFreightIqReportReputation(userIds: string[]) {
-  const uniqueUserIds = [...new Set(userIds)];
-  const data = await readGuardedFreightIq<{ user_id: string; reputation: number }[]>(
-    "report_reputation",
-    {
-      p_user_ids: uniqueUserIds,
-    },
-  );
-  return data;
 }

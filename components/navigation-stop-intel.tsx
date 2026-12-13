@@ -1,21 +1,24 @@
 import { Modal, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import StopScreen from "@/app/(tabs)/stop";
+import StopScreen, { type PreviewIntelEntry } from "@/app/(tabs)/stop";
 import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { useAppTheme } from "@/context/theme-context";
 import type { TodayRouteStop } from "@/utils/todays-route";
 
 // Keep guidance mounted while Stop Intel is open.
-export function NavigationStopIntel({ stop, onClose, duringGuidance = false, returnLabel = "Back to Navigation" }: { stop: TodayRouteStop | null; onClose: () => void; duringGuidance?: boolean; returnLabel?: string }) {
+export function NavigationStopIntel({ stop, onClose, duringGuidance = false, returnLabel = "Back to Navigation", entry }: { stop: Pick<TodayRouteStop, "id" | "name" | "address" | "lat" | "lng"> | null; onClose: () => void; duringGuidance?: boolean; returnLabel?: string; entry?: PreviewIntelEntry }) {
   const { colors } = useAppTheme();
   const inlineDuringGuidance = duringGuidance && Platform.OS === "ios";
   const content = (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
-      <View style={styles.header}>
-        <DestinationBackButton label={returnLabel} onPress={onClose} />
-      </View>
-      {stop ? <StopScreen key={stop.id} embeddedStop={stop} onEmbeddedClose={onClose} standaloneZone3D={inlineDuringGuidance} /> : null}
+      {entry !== "core" ? (
+        <View style={styles.header}>
+          <DestinationBackButton label={returnLabel} onPress={onClose} />
+        </View>
+      ) : null}
+      {stop ? <StopScreen key={stop.id} embeddedStop={stop} embeddedEntry={entry}
+        onEmbeddedClose={onClose} standaloneZone3D={inlineDuringGuidance && !entry} /> : null}
     </SafeAreaView>
   );
   if (inlineDuringGuidance) {

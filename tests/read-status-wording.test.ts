@@ -63,6 +63,9 @@ test("preview distinguishes unknown, failed, empty and populated reports", () =>
   assert.equal(reportStatsPreview("resolved", 1), "1 report");
   assert.equal(reportStatsPreview("resolved", 7), "7 reports");
   const source = readFileSync("app/(tabs)/(map)/index.tsx", "utf8");
-  assert.match(source, /if \(stopIds.some\(\(id\) => !rowsByStopId\[id\]\)\) return false/);
-  assert.equal((source.match(/reportStatsPreview\(/g) ?? []).length, 2);
+  // Both the visible text and accessibility label need the read status as well as the count.
+  const previewLabels = source.match(
+    /reportStatsPreview\(\s*selectedReportStatsStatus,\s*selectedReportStats\.count,?\s*\)/g,
+  );
+  assert.equal(previewLabels?.length, 2);
 });
