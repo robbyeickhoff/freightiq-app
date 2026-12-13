@@ -1,5 +1,25 @@
 # FreightIQ Release History
 
+## 2026-12-05 — Owner route and manifest production candidates
+
+Both candidates were built from the pushed clean-main commit
+`e1eb64b2c0676b8561c67ca65f85c0be0f0442bb`.
+
+- iPhone 1.0.2 (95), EAS `e0deed27-095f-4e04-89df-96b812fa5b0d`. IPA identity,
+  signature, embedded JS bundle, and navigation extension verified. App Store
+  Connect showed Team (Expo) as its one internal group with one tester and zero
+  individual testers. What to Test notes saved.
+- Pixel 1.0.2 (62), EAS `599ac079-62b9-49e0-9f57-91c574cddfd8`. AAB signature
+  and standalone JS bundle verified. Play Console accepted the exact bundle,
+  with only the optional deobfuscation warning. Submitted one change to
+  Closed testing — Owner Field Test. The one-person tester list was selected,
+  the broader Internal Testers list was unchecked, and Publishing overview
+  showed the build under Changes in review. Play install availability is pending.
+
+Store installation and physical field testing are separate. Routing work remains
+on hold pending owner approval.
+
+
 ## Purpose
 
 This document preserves concise records of significant FreightIQ release candidates and the

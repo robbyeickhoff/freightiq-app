@@ -13,6 +13,119 @@ answer one question:
 
 ## Current Objective
 
+### December 12 — Encrypt cached stop Intel on mobile
+
+[Mobile cache protection](build-specs/FreightIQOfflineStopSnapshotsV1BuildSpec.md#mobile-cache-encryption)
+is in Dev. Both phones retained the downloads after conversion, and the test notes
+were no longer readable in the checked stores. Pixel Map Tools listed all 12 stops.
+Neither of the two route stops was downloaded, so the Pixel check used a saved map
+result. With airplane mode on and Wi-Fi off, the December 3 copy showed all four
+Core Intel fields, a saved Delivery Zone, a refresh reminder and one readable
+Driver Report with voting disabled. All 12 downloads remained. The Pixel originally
+needed a reopen to leave read-only mode. Dev now retries the open saved stop every
+15 seconds and on app resume, keeping the copy read-only until live reads succeed.
+Pixel Dev passed without a tap. By 13 seconds after restoring connectivity, the
+banner cleared and Add Contact was enabled. All four fields, the saved Delivery Zone
+and one report remained. On iPhone Dev, the existing download belonged to another
+account and stayed separate. The active account saved an encrypted copy of Alpine
+Lumber Company. Robby confirmed the saved time and read-only banner appeared offline
+and live Intel returned automatically about three seconds after reconnecting.
+No distribution approved.
+
+### December 12 — Encrypt pending stop changes on mobile
+
+Dev encrypts each account’s pending edits and conflict details when saving or
+opening an older queue. Retries keep their original IDs and order. Both simulated
+mobile paths recovered a lost confirmation after restart with one stop and one
+receipt in an isolated database. On both the physical Pixel and iPhone, Dev stored
+the offline report edit in an encrypted queue and cleared it automatically after
+reconnecting. The Pixel took about a minute. The separate stop Intel cache is
+covered above. No distribution approved.
+
+### December 12 — Encrypt Today’s Route on mobile
+
+[Route storage](build-specs/FreightIQActiveRouteExecutionV1BuildSpec.md#encrypted-mobile-route-storage)
+passed Dev restart and offline reorder checks on both the physical iPhone and Pixel.
+No distribution approved.
+
+### December 12 — Encrypt mobile manifest drafts
+
+[Approved draft protection](build-specs/FreightIQMobileManifestIntakeV1BuildSpec.md#encrypted-mobile-drafts)
+covers local draft data and prepared page photos, migration and device checks. No release.
+
+### December 12 — Temporary manifest photos
+
+[Approved manifest privacy scope](build-specs/FreightIQMobileManifestIntakeV1BuildSpec.md#temporary-photo-cleanup)
+covers local cleanup during import, including cancelled and failed imports. Keep resumable
+drafts and original photos intact. The iPhone restart and discard checks passed.
+
+### December 12 — Secure mobile login storage
+
+[Approved scope](build-specs/FreightIQSecureLoginStorage.md) covers local session protection,
+existing login migration and Dev testing. Release and distribution remain on hold.
+
+### December 12 — Public form spam protection
+
+[Approved scope](build-specs/FreightIQPublicFormSpamProtection.md) covers local implementation
+and tests for Contact, Early Access and Founding Driver requests. Production rollout remains on hold.
+
+### December 10 — Core and Contact Intel
+
+Follow the [approved Core and Contact Intel Build Specification](build-specs/FreightIQCoreAndContactIntelBuildSpec.md).
+Review direct Core Intel entry, Delivery Zone return, and inline Contact / Check-In on iPhone and Pixel.
+Production builds remain on hold through the review of these changes and the December 9 improvements.
+
+### December 9 — offline speed limits
+
+Follow the [approved Offline Speed Limits V1 Build Specification](build-specs/FreightIQOfflineSpeedLimitsV1BuildSpec.md).
+The first corridor is westbound CO 62 using CDOT route 062A. Review the iPhone
+and Pixel behavior before publishing catalog updates or starting production builds.
+
+### December 6 — manifest highway aliases
+
+Local manifest geocoder retries numbered U.S. highway aliases such as CO-145,
+SH-145 and Hwy 145 using the expanded road name. Existing lookup verification
+still checks the house number, route family and number, and locality. The
+candidate preserves the verified input street spelling for installed builds.
+Live Mapbox replay found the same Sawpit Mercantile address with all three
+aliases and the spelled-out version. Automated coverage includes CO 62,
+another state, U.S. highways, Interstates, county roads and mismatched numbers.
+The owner approved deploying only the manifest function. Version 6 is active, its
+files match the reviewed source, and an unsigned request still returns HTTP 401.
+On December 6, the owner confirmed the Sawpit lookup worked on the existing
+phone build. No database migration or app build was required.
+
+
+### December 5 — shared route sequencing V1 begins
+
+The owner installed iPhone 95 and Pixel 62, then approved routing implementation.
+The isolated Lab now has a local stop-order comparison that accepts directed road
+travel times and applies a reviewed road preference to different stop IDs when
+area and direction match. It reports what changed and which preference changed it.
+The new fixture and existing proposal, zone-learning, macro-flow, and TypeScript
+checks pass. The fixture uses synthetic roads and a simulated second driver's
+stops. Live road inputs, reviewed Lab guidance, shared access between test
+accounts, and Today's Route correction capture still need implementation.
+
+### December 5 — Routing Lab Telluride new-stop baseline
+
+The owner reviewed the Lab proposal for the 12-stop test manifest. The proposed order was
+Ouray Community Center, Ouray County Museum, Ridgway Town Hall, Ridgway Public Library,
+Placerville Post Office, Placerville Schoolhouse, Sawpit Mercantile, Sawpit Nested Telluride,
+Mountain Village Police Department, North Village Center Parking, Wilkinson Public Library,
+and Rebekah Hall.
+
+The owner accepted the overall sequence and identified two minor preferences for this run:
+
+- Placerville (swap 5 and 6): Schoolhouse first, then Post Office, to avoid a short
+  backtrack while heading toward Telluride.
+- Mountain Village (swap 9 and 10): North Village Center Parking first because it is
+  deeper in the village. The Police Department is on the right on the way back out.
+
+Neither swap would materially affect the day. The owner confirmed saving the adjusted
+order and completing Driver Review after capturing the original proposal. Keep this test
+feedback out of approved lessons until the same-manifest comparison with earlier lessons.
+
 ### December 5 — printed checklist retest
 
 - The iPhone FreightIQ Dev build compiled with the updated native turn-list code and
