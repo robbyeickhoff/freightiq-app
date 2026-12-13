@@ -61,13 +61,70 @@ test('starting and ending a map trip never starts or ends Today’s Route', asyn
     assert.equal(started, direct ? 0 : 1);
     assert.equal(choice, 'request|2');
     const endingNavigation = { current: false };
-    const stop = new Function('directDestination','endExecution','router','save','endingNavigation', `return (${stopCallback});`)(
-      direct, async () => ended++, { back: () => backed++ }, save, endingNavigation);
+    let isEnding = false;
+    const stop = new Function('directDestination','endExecution','router','save','endingNavigation','setIsEnding', `return (${stopCallback});`)(
+      direct, async () => ended++, { back: () => backed++ }, save, endingNavigation, value => { isEnding = value; });
     stop(); await pending;
     assert.equal(endingNavigation.current, true);
+    assert.equal(isEnding, true);
     assert.equal(ended, direct ? 0 : 1);
     assert.equal(backed, 1);
   }
+});
+
+// Exercise the screen's actual event handlers and redirect decision independently
+// so a route update can arrive between tapping End and the screen unmounting.
+function routeExit(endExecution) {
+  const start = guidance.indexOf('  const save =');
+  const redirect = guidance.match(/\n  if \(([^\n]+)\) \{\n    return <Redirect /);
+  assert.ok(start >= 0 && redirect?.index > start);
+  const handlers = ts.transpileModule(guidance.slice(start, redirect.index), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const result = { backs: 0, errors: 0, busy: false, ending: false };
+  const bindings = {
+    savingRef: { current: false }, endingNavigation: { current: false },
+    setBusy: value => { result.busy = value; }, setIsEnding: value => { result.ending = value; },
+    request: { id: 'trip' }, active: { id: 'stop' }, directDestination: null, endExecution,
+    router: { back: () => result.backs++ }, Alert: { alert: () => result.errors++ },
+  };
+  const { endNavigation, onState } = new Function(...Object.keys(bindings),
+    `${handlers}; return { endNavigation, onState };`)(...Object.values(bindings));
+  const redirectWhen = new Function('isEnding', 'openedByStaleActivity', 'direct', 'active', 'isReady',
+    `return ${redirect[1]};`);
+  return {
+    result, endNavigation,
+    closed: () => onState({ nativeEvent: { state: 'closed', requestId: 'trip', stopId: 'stop' } }),
+    redirectWithoutStop: () => redirectWhen(result.ending, false, undefined, undefined, true),
+  };
+}
+
+test('ending a route owns the exit through a slow save, repeat taps and late native close', async () => {
+  let finish, saves = 0;
+  const exit = routeExit(() => { saves++; return new Promise(resolve => { finish = resolve; }); });
+  assert.equal(exit.redirectWithoutStop(), true);
+  const pending = exit.endNavigation();
+  await exit.endNavigation();
+  exit.closed();
+  assert.equal(exit.redirectWithoutStop(), false);
+  assert.equal(exit.result.backs, 0);
+  finish();
+  await pending;
+  exit.closed();
+  await exit.endNavigation();
+  assert.equal(saves, 1);
+  assert.equal(exit.redirectWithoutStop(), false);
+  assert.deepEqual(exit.result, { backs: 1, errors: 0, busy: false, ending: true });
+});
+
+test('a failed End Navigation save stays on screen and allows a retry', async () => {
+  let attempts = 0;
+  const exit = routeExit(async () => { if (++attempts === 1) throw new Error('save failed'); });
+  await exit.endNavigation();
+  assert.deepEqual(exit.result, { backs: 0, errors: 1, busy: false, ending: false });
+  await exit.endNavigation();
+  assert.equal(attempts, 2);
+  assert.deepEqual(exit.result, { backs: 1, errors: 1, busy: false, ending: true });
 });
 
 

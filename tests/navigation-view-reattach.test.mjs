@@ -89,7 +89,8 @@ ${started}
 
 test('restoring guidance displays status instead of silently leaving a blank screen', () => {
   const source = readFileSync(new URL('../app/active-navigation.tsx', import.meta.url), 'utf8');
-  const begin = source.indexOf('  const onState ='), end = source.indexOf('  if (!endingNavigation.current && (openedByStaleActivity', begin);
+  const begin = source.indexOf('  const onState ='), end = source.indexOf('\n  };', begin) + 5;
+  assert.ok(begin >= 0 && end > begin);
   const handler = ts.transpileModule(source.slice(begin, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   let message = '', failed = true;
   const onState = new Function('request', 'active', 'guidanceStarted', 'setMessage', 'setFailed', 'endingNavigation', handler + ';return onState;')(

@@ -1,5 +1,5 @@
 import { preserveFocusedNavigation } from "./+native-intent";
-import { abbreviateAddress, abbreviateRoadText, displayPreviewInstruction, displayRouteStreet, displayStopName } from "@/utils/address-display";
+import { abbreviateAddress, displayPreviewInstruction, displayRouteStreet, displayStopName } from "@/utils/address-display";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { requireNativeView } from "expo";
 import * as Location from "expo-location";
@@ -87,7 +87,9 @@ export default function ActiveNavigationScreen() {
   const [feedbackRequest, setFeedbackRequest] = useState(0);
   const [liveLegs, setLiveLegs] = useState<{ legs: PlannedLeg[]; updatedAt: number; requestId: string } | null>(null);
   const savingRef = useRef(false);
+  // Block taps and native callbacks immediately. Render the redirect from state.
   const endingNavigation = useRef(false);
+  const [isEnding, setIsEnding] = useState(false);
   const [choices, setChoices] = useState<RouteChoice[]>([]);
   const [routeChoice, setRouteChoice] = useState("");
   const stops = useMemo(() => directStop ? [directStop] : orderedNavigationStops(route), [route, directStop]);
@@ -159,14 +161,15 @@ export default function ActiveNavigationScreen() {
     finally { savingRef.current = false; setBusy(false); }
   };
   const endNavigation = () => save(async () => {
-    // Ending execution clears the active stop before the route write returns.
-    // Let this explicit exit own the navigation transition.
+    // The saved route can lose its active stop before router.back() takes effect.
     endingNavigation.current = true;
+    setIsEnding(true);
     try {
       if (!directDestination) await endExecution();
       router.back();
     } catch (error) {
       endingNavigation.current = false;
+      setIsEnding(false);
       throw error;
     }
   });
@@ -228,7 +231,7 @@ export default function ActiveNavigationScreen() {
       });
     }
   };
-  if (!endingNavigation.current && (openedByStaleActivity || (direct === undefined && !active)) && isReady) {
+  if (!isEnding && (openedByStaleActivity || (direct === undefined && !active)) && isReady) {
     return <Redirect href="/(tabs)/route" />;
   }
 
