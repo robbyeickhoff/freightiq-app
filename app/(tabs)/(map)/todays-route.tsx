@@ -1065,7 +1065,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
     },
   ];
 
-  const renderRouteScreen = (offlineAction: ReactNode) => (
+  const renderRouteScreen = (offlineAction: ReactNode, savedStopsAction: ReactNode) => (
     <SafeAreaView edges={isTab ? ["top", "left", "right"] : undefined} style={[styles.screen, { backgroundColor: colors.background }]}>
       <RoutePlanSheet visible={routePlanOpen} initialMode={routePlanMode} onClose={() => setRoutePlanOpen(false)} />
       {!isTab ? <DestinationBackButton label="Back to Map" onPress={() => router.back()} /> : null}
@@ -1155,6 +1155,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
               : "Open a saved FreightIQ stop and tap Add to Route."}
           </Text>
           <View style={styles.emptyActions}>
+            {savedStopsAction}
             <AppButton
               onPress={() => router.replace("/(tabs)/(map)")}
               variant={canImportManifest ? "tertiary" : "primary"}
@@ -1430,8 +1431,9 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
                           {sequencing ? "Done" : "Sequence Stops"}
                         </Text>
                       </AppButton>
+                      {!sequencing ? savedStopsAction : null}
                     </View>
-                  ) : null}
+                  ) : savedStopsAction}
                   {canSuggestOrder && sequencing ? (
                     <View style={styles.sequenceActions}>
                       {upcoming.length >= 3 && upcoming.length <= MAX_SUGGESTION_STOPS ? (

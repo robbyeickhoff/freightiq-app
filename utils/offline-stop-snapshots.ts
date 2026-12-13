@@ -4,6 +4,12 @@ import type { FreightIqReportReadRow, FreightIqStopReadRow } from "./freightiq-s
 
 export const OFFLINE_STOP_SCHEMA_VERSION = 1;
 export const MAX_OFFLINE_STOPS = 50;
+export class OfflineStopLimitError extends Error {
+  constructor() {
+    super("You can save no more than " + MAX_OFFLINE_STOPS + " stops offline.");
+  }
+}
+
 export const MAX_OFFLINE_REPORTS = 500;
 export const OFFLINE_REFRESH_RECOMMENDED_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -127,7 +133,12 @@ function parseIndex(raw: string | null, expectedUserId: string): OfflineIndex | 
   }
 }
 
-export type OfflineStopSummary = { stopId: string; name: string; savedAt: string };
+export type OfflineStopSummary = { stopId: string; name: string; address?: string; savedAt: string };
+
+function offlineStopSummary({ stopId, stop, savedAt }: OfflineStopSnapshot): OfflineStopSummary {
+  const address = typeof stop.address === "string" ? stop.address.trim() : "";
+  return { stopId, name: stop.name, savedAt, ...(address ? { address } : {}) };
+}
 
 // The index alone cannot prove the encrypted copy is readable. Validate in
 // small batches and discard reports before loading the next batch.
@@ -145,7 +156,7 @@ export async function listOfflineStopSummaries(
     const values = new Map(await storage.multiGet(batch.map(item => item.snapshotKey)));
     for (const { snapshotKey, stopId } of batch) {
       const snapshot = parseOfflineStopSnapshot(values.get(snapshotKey) ?? null, userId, stopId);
-      if (snapshot) summaries.push({ stopId, name: snapshot.stop.name, savedAt: snapshot.savedAt });
+      if (snapshot) summaries.push(offlineStopSummary(snapshot));
     }
   }
   return summaries;
@@ -219,7 +230,7 @@ export async function saveOfflineStopSnapshots(
   const incomingIds = new Set(uniquePayloads.map((payload) => payload.id));
   const retainedItems = existingItems.filter((item) => !incomingIds.has(item.stopId));
   if (retainedItems.length + uniquePayloads.length > MAX_OFFLINE_STOPS) {
-    throw new Error("You can save no more than 50 stops offline.");
+    throw new OfflineStopLimitError();
   }
 
   const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;

@@ -32,7 +32,12 @@ test('server refusal preserves old copies and marks the whole bounded batch for 
   const r = await saveRouteIntel([a,b], t.deps); assert.equal(r.saved.length, 1); assert.equal(r.failed.length, 2);
 });
 test('storage failure does not report success', async () => {
-  const t = setup(); t.deps.save = async () => { throw Error('disk full'); }; const r = await saveRouteIntel([a],t.deps); assert.equal(r.failed[0], 'Alpha');
+  const t = setup();
+  const error = Error('disk full');
+  t.deps.save = async () => { throw error; };
+  const r = await saveRouteIntel([a], t.deps);
+  assert.equal(r.failed[0], 'Alpha');
+  assert.equal(r.error, error); // The UI distinguishes the stop limit from other failures.
 });
 test('readback catches missing or altered persisted content', async () => {
   const t = setup(); t.deps.load = async () => [{ stopId: 'a', stop: {id:'a'}, reports: [] }]; const r = await saveRouteIntel([a,b],t.deps); assert.equal(r.failed.length,2);

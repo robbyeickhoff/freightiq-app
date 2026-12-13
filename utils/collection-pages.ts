@@ -32,3 +32,13 @@ export function appendCollectionPage<T extends { id: string }>(existing: T[], in
   for (const row of incoming) rows.set(row.id, row);
   return [...rows.values()];
 }
+
+// Mount the map at the selected stop before either GPS or native map readiness.
+export function collectionPreviewRegion(lat: unknown, lng: unknown) {
+  if (typeof lat !== "string" || typeof lng !== "string" || !lat.trim() || !lng.trim()) return null;
+  const latitude = Number(lat);
+  const longitude = Number(lng);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) ||
+      Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  return { latitude, longitude, latitudeDelta: 0.01, longitudeDelta: 0.01 };
+}

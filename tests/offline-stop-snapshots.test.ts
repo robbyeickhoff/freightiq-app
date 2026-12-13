@@ -159,3 +159,34 @@ test("offline listings validate bounded batches without retaining reports or oth
   assert.ok(Math.max(...batches) <= 4);
   assert.equal((await getOfflineStopSnapshot("a", "4", storage))?.reports.length, 10);
 });
+
+test("offline management shows short-list data only and removing a copy is account scoped", async () => {
+  const store = memoryStorage();
+  const row = payload("shared");
+  const withAddress = { ...row, stop: { ...row.stop, address: "  10 Main St  " } };
+  const [saved] = await saveOfflineStopSnapshots("a", [withAddress], undefined, store);
+  await saveOfflineStopSnapshots("b", [withAddress], undefined, store);
+  assert.deepEqual(await offlineSnapshots.listOfflineStopSummaries("a", store), [
+    { stopId: "shared", name: row.stop.name, address: "10 Main St", savedAt: saved.savedAt },
+  ]);
+  await offlineSnapshots.removeOfflineStopSnapshot("a", "shared", store);
+  assert.deepEqual(await offlineSnapshots.listOfflineStopSummaries("a", store), []);
+  assert.equal((await offlineSnapshots.listOfflineStopSummaries("b", store)).length, 1);
+});
+
+test("a full offline list allows refreshes, rejects new IDs and accepts them after removal", async () => {
+  const store = memoryStorage();
+  const rows = Array.from({ length: MAX_OFFLINE_STOPS }, (_, i) => payload(String(i)));
+  await saveOfflineStopSnapshots("driver", rows, undefined, store);
+  await saveOfflineStopSnapshots("driver", [rows[0]], undefined, store);
+  const before = await listOfflineStopSnapshots("driver", store);
+  await assert.rejects(
+    saveOfflineStopSnapshots("driver", [rows[1], payload("new")], undefined, store),
+    offlineSnapshots.OfflineStopLimitError,
+  );
+  assert.deepEqual(await listOfflineStopSnapshots("driver", store), before);
+  await removeOfflineStopSnapshot("driver", "0", store);
+  await saveOfflineStopSnapshots("driver", [payload("new")], undefined, store);
+  assert.ok(await getOfflineStopSnapshot("driver", "new", store));
+  assert.equal((await listOfflineStopSnapshots("driver", store)).length, MAX_OFFLINE_STOPS);
+});

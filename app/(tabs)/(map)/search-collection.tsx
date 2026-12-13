@@ -283,6 +283,7 @@ export default function SearchCollectionScreen() {
           accessibilityLabel={`${title} collection view`}
           onChange={setView}
           options={COLLECTION_VIEW_OPTIONS}
+          segmentStyle={styles.pill}
           value={view}
         />
       </View>
@@ -301,7 +302,7 @@ export default function SearchCollectionScreen() {
             Couldn’t load this collection
           </Text>
           <Text style={[styles.stateText, { color: colors.textSecondary }]}>{errorMessage}</Text>
-          <AppButton onPress={() => void loadCollection()}>Try Again</AppButton>
+          <AppButton size="compact" variant="tertiary" onPress={() => void loadCollection()}>Try Again</AppButton>
         </View>
       ) : stops.length === 0 ? (
         <View style={styles.centerState}>
@@ -325,6 +326,7 @@ export default function SearchCollectionScreen() {
         <View style={styles.mapWrap}>
           <MapView
             initialRegion={initialRegion}
+            moveOnMarkerPress={false}
             onMapReady={() => {
               mapReadyRef.current = true;
               fitLoadedStops();
@@ -339,7 +341,7 @@ export default function SearchCollectionScreen() {
                 key={stop.id}
                 onPress={() => openStop(stop)}
                 pinColor={colors.accent}
-                title={displayStopName(stop.name)}
+                stopPropagation
               />
             ))}
           </MapView>
@@ -363,22 +365,26 @@ export default function SearchCollectionScreen() {
           ) : null}
           {nextCursor ? (
             <AppButton
+              variant="secondary"
+              size="compact"
+              style={[styles.pill, { alignSelf: "center", borderColor: colors.accentStrong }]}
               disabled={loadingMore}
               onPress={() => {
                 if (!requestInFlightRef.current) void loadCollection(nextCursor);
               }}
             >
-              {loadingMore ? "Loading more…" : "Load more stops"}
+              {loadingMore ? "Loading more…" : "Load More Stops"}
             </AppButton>
           ) : null}
           <AppButton
             variant="tertiary"
+            size="compact"
             disabled={loadingMore}
             onPress={() => {
               if (!requestInFlightRef.current) void loadCollection();
             }}
           >
-            Refresh list
+            Refresh List
           </AppButton>
         </View>
       ) : null}
@@ -399,6 +405,7 @@ const styles = StyleSheet.create({
   headingCopy: { gap: 2 },
   title: { ...Typography.sectionTitle },
   subtitle: { ...Typography.supporting },
+  pill: { borderRadius: 24 },
   controls: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm },
   listContent: { paddingBottom: Spacing.xl },
   stopRow: {

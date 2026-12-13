@@ -29,11 +29,11 @@ export async function saveRouteIntel(stops: TodayRouteStop[], dependencies: {
     await dependencies.check();
     if (payloads.length !== targets.length || payloads.some((item, index) => item.id !== targets[index].id)) throw new Error('Incomplete route Intel');
     await dependencies.save(payloads);
-  } catch {
+  } catch (error) {
     await dependencies.check(); // Cancellation/account changes stop the whole operation.
     const saved = await dependencies.load();
     await dependencies.check();
-    return { saved, failed: targets.map((stop) => stop.name), deferred };
+    return { saved, failed: targets.map((stop) => stop.name), deferred, error };
   }
   const saved = await dependencies.load();
   await dependencies.check();

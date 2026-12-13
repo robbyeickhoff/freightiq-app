@@ -1,3 +1,7 @@
+import { OfflineStopsSheet, showOfflineStopLimit } from "@/components/offline-stops-sheet";
+import { NavigationStopIntel } from "@/components/navigation-stop-intel";
+import { YardView3D } from "@/app/yard-view-3d";
+import { collectionPreviewRegion } from "@/utils/collection-pages";
 import type { PreviewIntelEntry } from "@/app/(tabs)/stop";
 import { PendingStopStatus } from "@/components/stop-sync-status";
 import { loadStopChanges, subscribeStopChanges } from "@/utils/stop-sync-queue";
@@ -43,7 +47,7 @@ import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon } from "@/components/ui/app-icon";
 import { AppSegmentedControl } from "@/components/ui/app-segmented-control";
-import { Elevation, Typography } from "@/constants/theme";
+import { Elevation, Spacing, Typography } from "@/constants/theme";
 import { useNavigationPreference } from "@/context/navigation-preference-context";
 import { useAppTheme } from "@/context/theme-context";
 import { clearRecentStops, logRecentsDev, rememberRecentStop, removeRecentStop, useRecentStops } from "@/utils/recent-stops";
@@ -73,11 +77,11 @@ import {
 } from "@/utils/freightiq-stop-reads";
 import { searchSavedStops } from "@/utils/saved-stop-search";
 import {
-  clearOfflineStopSnapshots,
   getOfflineStopSnapshot,
   listOfflineStopSummaries,
   type OfflineStopSummary,
   MAX_OFFLINE_STOPS,
+  OfflineStopLimitError,
   removeOfflineStopSnapshot,
   saveOfflineStopSnapshots,
   type OfflineStopSnapshot,
@@ -577,7 +581,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const mapRef = useRef<MapView | null>(null);
   const searchInputRef = useRef<TextInput | null>(null);
 
-  const [region, setRegion] = useState<Region>({
+  const fromCollection = params.returnToCollection === "1";
+  const [initialPreview] = useState(() => fromCollection
+    ? collectionPreviewRegion(params.collectionStopLat, params.collectionStopLng)
+    : null);
+  const [region, setRegion] = useState<Region>(initialPreview ?? {
     latitude: 39.7392,
     longitude: -104.9903,
     latitudeDelta: 0.2,
@@ -585,7 +593,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   });
   const regionRef = useRef(region);
 
-  const [mapInitialRegion, setMapInitialRegion] = useState<Region | null>(null);
+  const [mapInitialRegion, setMapInitialRegion] = useState<Region | null>(initialPreview);
   const [isMapReady, setIsMapReady] = useState(false);
   useEffect(() => {
     if (!mapSuspended) return;
@@ -659,13 +667,14 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const [selectedStop, setSelectedStop] = useState<Pin | null>(null);
   const selectedStopRef = useRef<Pin | null>(null);
   const [nearbyStopsOpen, setNearbyStopsOpen] = useState(false);
-  const [mapToolsOpen, setMapToolsOpen] = useState(false);
-  const [offlineStopsOpen, setOfflineStopsOpen] = useState(false);
+  const [mapToolsPage, setMapToolsPage] = useState<"tools" | "offline" | null>(null);
   const [offlineStops, setOfflineStops] = useState<OfflineStopSummary[]>([]);
   const [nearbyStops, setNearbyStops] = useState<Pin[]>([]);
   const [previewVisible, setPreviewVisible] = useState(true);
   const [routePreviewReturnView, setRoutePreviewReturnView] = useState<"list" | "map" | null>(null);
   const [entranceHighlightOn, setEntranceHighlightOn] = useState(false);
+  const [collectionIntel, setCollectionIntel] = useState<PreviewIntelEntry | null>(null);
+  const [collectionYardOpen, setCollectionYardOpen] = useState(false);
   const [deliveryZoneInspectionSource, setDeliveryZoneInspectionSource] =
     useState<DeliveryZoneInspectionSource | null>(null);
   const [navigationLaunching, setNavigationLaunching] = useState(false);
@@ -831,7 +840,9 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         selectedReportStatsRequestIdRef.current += 1;
         setPinStatuses(new Map());
         setOfflineStops([]);
-        setOfflineStopsOpen(false);
+        setMapToolsPage(null);
+        setCollectionIntel(null);
+        setCollectionYardOpen(false);
         confirmedDeliveryZoneStopIdsRef.current.clear();
         resetSelectedEntranceState();
         setReportStatsByStopId({});
@@ -1633,7 +1644,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         const granted = status === "granted";
         setLocationGranted(granted);
 
-        if (!granted) {
+        // A city or driver result owns this map's opening camera, even with a late GPS fix.
+        if (initialPreview || !granted) {
           setMapInitialRegion(regionRef.current);
           setDidSetInitialLocation(true);
           return;
@@ -1684,7 +1696,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         setDidSetInitialLocation(true);
       }
     })();
-  }, [didSetInitialLocation]);
+  }, [didSetInitialLocation, initialPreview]);
 
   async function centerOnMe() {
     try {
@@ -1803,6 +1815,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     }
   }
 
+  function manageOfflineStops() {
+    setMapToolsPage("offline");
+    void refreshOfflineStops();
+  }
+
   async function saveStopsForOffline() {
     try {
       const userId = await requireSignedIn();
@@ -1813,19 +1830,13 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         return;
       }
       if (rows.length > MAX_OFFLINE_STOPS) {
-        Alert.alert(
-          "Too many stops",
-          "Zoom in until this map view contains 50 stops or fewer. Nothing was saved.",
-        );
+        showOfflineStopLimit(manageOfflineStops, true);
         return;
       }
       const existingIds = new Set(offlineStops.map((snapshot) => snapshot.stopId));
       const combinedCount = new Set([...existingIds, ...rows.map((row) => row.id)]).size;
       if (combinedCount > MAX_OFFLINE_STOPS) {
-        Alert.alert(
-          "Offline list is full",
-          "Remove older offline stops before saving this map view. Nothing was saved.",
-        );
+        showOfflineStopLimit(manageOfflineStops);
         return;
       }
 
@@ -1848,6 +1859,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                     `${snapshots.length} stop${snapshots.length === 1 ? "" : "s"} saved with current Intel.`,
                   );
                 } catch (error) {
+                  if (error instanceof OfflineStopLimitError) return showOfflineStopLimit(manageOfflineStops);
                   Alert.alert(
                     "Could not finish saving",
                     `${freightIqReadMessage(error, "Your previous offline copies were kept.")} Your previous offline copies were kept.`,
@@ -1871,7 +1883,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     if (!userId) return;
     const alreadySaved = offlineStops.some((snapshot) => snapshot.stopId === selectedStop.id);
     if (!alreadySaved && offlineStops.length >= MAX_OFFLINE_STOPS) {
-      Alert.alert("Offline list is full", "Remove an older offline stop before saving this one.");
+      showOfflineStopLimit(manageOfflineStops);
       return;
     }
     setOfflineSaving(true);
@@ -1881,52 +1893,10 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       await refreshOfflineStops();
       Alert.alert("Saved offline", `${displayStopName(selectedStop.name)} and its current Intel are saved.`);
     } catch (error) {
+      if (error instanceof OfflineStopLimitError) return showOfflineStopLimit(manageOfflineStops);
       Alert.alert(
         "Could not save offline",
         `${freightIqReadMessage(error, "Please try again later.")} Your previous offline copy was kept.`,
-      );
-    } finally {
-      setOfflineSaving(false);
-    }
-  }
-
-  async function clearSavedOfflineStops() {
-    const { data } = await supabase.auth.getSession();
-    const userId = data.session?.user.id;
-    if (!userId) return;
-    Alert.alert(
-      "Remove all offline stops?",
-      "This removes the offline copies from this phone. Shared FreightIQ stops and Intel are not deleted.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Remove All",
-          style: "destructive",
-          onPress: async () => {
-            await clearOfflineStopSnapshots(userId);
-            setOfflineStops([]);
-          },
-        },
-      ],
-    );
-  }
-
-  async function refreshAllOfflineStops() {
-    const { data } = await supabase.auth.getSession();
-    const userId = data.session?.user.id;
-    if (!userId || !offlineStops.length) return;
-    setOfflineSaving(true);
-    try {
-      const snapshots = await readFreightIqOfflineSnapshots(
-        offlineStops.map((snapshot) => snapshot.stopId),
-      );
-      await saveOfflineStopSnapshots(userId, snapshots);
-      await refreshOfflineStops();
-      Alert.alert("Offline stops refreshed", "The saved time and Intel are now current.");
-    } catch (error) {
-      Alert.alert(
-        "Could not refresh offline stops",
-        `${freightIqReadMessage(error, "Please try again later.")} Your previous offline copies were kept.`,
       );
     } finally {
       setOfflineSaving(false);
@@ -2121,6 +2091,10 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       return;
     }
 
+    if (fromCollection && deliveryZoneInspectionSource === "preview") {
+      setCollectionYardOpen(true);
+      return;
+    }
     router.replace({
       pathname: "/yard-view-3d",
       params: {
@@ -2297,11 +2271,13 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   };
 
   useEffect(() => {
+    if (!mapFocused || !isMapReady) return;
     const id = String(params.collectionStopId ?? "").trim();
-    const lat = Number(params.collectionStopLat);
-    const lng = Number(params.collectionStopLng);
+    const target = collectionPreviewRegion(params.collectionStopLat, params.collectionStopLng);
+    if (!target) return;
+    const { latitude: lat, longitude: lng } = target;
     const openedAt = String(params.collectionOpenAt ?? "").trim();
-    if (!id || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (!id) return;
 
     const key = `${id}:${lat}:${lng}:${openedAt}`;
     if (handledCollectionStopKeyRef.current === key) return;
@@ -2319,6 +2295,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       : null;
     openCollectionStopRef.current(stop, routeOrigin);
   }, [
+    mapFocused,
+    isMapReady,
     params.collectionOpenAt,
     params.collectionStopAddress,
     params.collectionStopId,
@@ -3384,6 +3362,11 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       onOpenRouteAddIntel(selectedStop, entry);
       return;
     }
+    // Switching tabs pops the search stack. Keep Intel over this preview instead.
+    if (fromCollection) {
+      setCollectionIntel(entry);
+      return;
+    }
     router.push({
       pathname: "/(tabs)/stop",
       params: {
@@ -3402,6 +3385,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   }
 
   function dismissPreviewCard() {
+    setCollectionIntel(null);
+    setCollectionYardOpen(false);
     const returnToRouteView = routePreviewReturnView;
     setPreviewVisible(false);
     setSelectedStop(null);
@@ -3418,7 +3403,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       });
       return;
     }
-    if (String(params.returnToCollection ?? "") === "1") {
+    if (fromCollection) {
       if (router.canGoBack()) {
         router.back();
       } else {
@@ -3692,7 +3677,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
             if (Date.now() - lastMarkerPressAtRef.current < 500) return;
             if (deliveryZoneInspectionSource) return;
             if (openStopNearMapPress(e.nativeEvent.coordinate)) return;
-            clearSelection();
+            if (fromCollection && showPreview) dismissPreviewCard();
+            else clearSelection();
           }}
         >
           {showStopLayer
@@ -4386,8 +4372,47 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         </Animated.View>
       ) : null}
 
+      {collectionIntel && selectedStop ? (
+        <NavigationStopIntel
+          stop={{ ...selectedStop, address: selectedStop.address ?? "" }}
+          entry={collectionIntel}
+          returnLabel="Back to Map"
+          onClose={() => {
+            setCollectionIntel(null);
+            void refreshPreviewAfterSyncRef.current().catch(() => {});
+          }}
+        />
+      ) : null}
+
+      {collectionYardOpen && deliveryZoneInspectionSource && selectedStop && selectedEntrance ? (
+        <Modal visible animationType="none" onRequestClose={() => setCollectionYardOpen(false)}>
+          <YardView3D embedded={{
+            stopLatitude: selectedStop.lat,
+            stopLongitude: selectedStop.lng,
+            deliveryZoneLatitude: selectedEntrance.lat,
+            deliveryZoneLongitude: selectedEntrance.lng,
+            backLabel: "Back to Stop",
+            onBack: () => { setCollectionYardOpen(false); exitDeliveryZoneInspection(); },
+            onOpen2D: () => setCollectionYardOpen(false),
+          }} />
+        </Modal>
+      ) : null}
+
       {deliveryZoneInspectionSource ? (
         <View style={styles.deliveryZoneInspectionControls}>
+          {fromCollection && !IS_3D_YARD_VIEW_ENABLED ? (
+            <View style={[styles.yardUnavailable, { backgroundColor: colors.surfaceElevated }]}>
+              <Text style={[Typography.supporting, { color: colors.textPrimary }]}>3D unavailable in this build</Text>
+            </View>
+          ) : null}
+          {fromCollection && IS_3D_YARD_VIEW_ENABLED ? (
+            <AppButton size="compact" variant="secondary" onPress={open3DYardView}
+              accessibilityLabel="View Delivery Zone in 3D"
+              style={{ borderRadius: 24, borderColor: colors.accentStrong }}>
+              <AppIcon name="yardView3D" color={colors.accentStrong} size={21} />
+              <Text style={{ ...Typography.buttonLabel, color: colors.textPrimary }}>View in 3D</Text>
+            </AppButton>
+          ) : null}
           <View
             accessible
             accessibilityLabel="Map legend. Green pin: Stop. Blue truck pin: Delivery Zone."
@@ -4563,7 +4588,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
           <AppCard clipContent elevation="floating">
             {deliveryZoneInspectionSource ? (
-              IS_3D_YARD_VIEW_ENABLED ? (
+              IS_3D_YARD_VIEW_ENABLED && !fromCollection ? (
                 <AppButton
                   accessibilityLabel="View Delivery Zone in 3D"
                   onPress={open3DYardView}
@@ -4601,7 +4626,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
               </>
             )}
 
-            {!deliveryZoneInspectionSource || IS_3D_YARD_VIEW_ENABLED ? (
+            {!deliveryZoneInspectionSource || (IS_3D_YARD_VIEW_ENABLED && !fromCollection) ? (
               <View style={[styles.mapControlDivider, { backgroundColor: colors.border }]} />
             ) : null}
 
@@ -4625,7 +4650,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
             <AppButton
               accessibilityLabel="Open map tools"
-              onPress={() => setMapToolsOpen(true)}
+              onPress={() => setMapToolsPage("tools")}
               size="icon"
               style={styles.mapControlIconButton}
               variant="tertiary"
@@ -4702,127 +4727,16 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         </View>
       </Modal>
 
-      <Modal
-        visible={mapToolsOpen}
-        transparent
-        animationType={reduceMotionEnabled ? "none" : "slide"}
-        onRequestClose={() => setMapToolsOpen(false)}
-      >
-        <View style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}>
-          <View style={[styles.mapToolsModalCard, { backgroundColor: colors.surfaceElevated }]}>
-            <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>Map Tools</Text>
-
-            <Pressable
-              style={[styles.mapToolsSheetRow, { borderTopColor: colors.border }]}
-              onPress={() => {
-                setMapToolsOpen(false);
-                saveStopsForOffline();
-              }}
-            >
-              <Text style={[styles.mapToolsSheetText, { color: colors.textPrimary }]}>
-                Save Stops for Offline
-              </Text>
-            </Pressable>
-
-            <View style={[styles.mapToolsSheetRow, { borderTopColor: colors.border }]}>
-              <Text style={[styles.mapToolsSecondaryText, { color: colors.textSecondary }]}>
-                Offline Stops: {offlineStops.length}
-              </Text>
-            </View>
-
-            <Pressable
-              style={[styles.mapToolsSheetRow, { borderTopColor: colors.border }]}
-              onPress={() => {
-                setMapToolsOpen(false);
-                setOfflineStopsOpen(true);
-              }}
-            >
-              <Text style={[styles.mapToolsSheetText, { color: colors.textPrimary }]}>
-                Manage Offline Stops
-              </Text>
-            </Pressable>
-
-            <Pressable
-              style={[styles.mapToolsSheetRow, { borderTopColor: colors.border }]}
-              onPress={() => setMapToolsOpen(false)}
-            >
-              <Text style={[styles.mapToolsSheetText, { color: colors.textPrimary }]}>Cancel</Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal
-        visible={offlineStopsOpen}
-        transparent
-        animationType={reduceMotionEnabled ? "none" : "slide"}
-        onRequestClose={() => setOfflineStopsOpen(false)}
-      >
-        <View style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}>
-          <View style={[styles.modalCard, { backgroundColor: colors.surfaceElevated }]}>
-            <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>Offline Stops</Text>
-            <Text style={[styles.modalHelp, { color: colors.textSecondary }]}>
-              {offlineStops.length} of {MAX_OFFLINE_STOPS} saved on this phone
-            </Text>
-            <ScrollView style={{ maxHeight: 420 }} showsVerticalScrollIndicator>
-              {offlineStops.length ? (
-                offlineStops.map((snapshot) => (
-                  <View
-                    key={snapshot.stopId}
-                    style={[styles.mapToolsSheetRow, { borderTopColor: colors.border }]}
-                  >
-                    <View style={{ flex: 1, paddingRight: 12 }}>
-                      <Text style={[styles.mapToolsSheetText, { color: colors.textPrimary }]}>
-                        {displayStopName(snapshot.name)}
-                      </Text>
-                      <Text style={[styles.mapToolsSecondaryText, { color: colors.textSecondary }]}>
-                        Saved {new Date(snapshot.savedAt).toLocaleString()}
-                      </Text>
-                    </View>
-                    <AppButton
-                      accessibilityLabel={`Remove offline copy of ${snapshot.name}`}
-                      onPress={() => {
-                        void (async () => {
-                          const { data } = await supabase.auth.getSession();
-                          const userId = data.session?.user.id;
-                          if (!userId) return;
-                          await removeOfflineStopSnapshot(userId, snapshot.stopId);
-                          await refreshOfflineStops();
-                        })();
-                      }}
-                      size="compact"
-                      variant="tertiary"
-                    >
-                      Remove
-                    </AppButton>
-                  </View>
-                ))
-              ) : (
-                <Text style={[styles.modalHelp, { color: colors.textSecondary }]}>
-                  No stops have been deliberately saved offline.
-                </Text>
-              )}
-            </ScrollView>
-            {offlineStops.length ? (
-              <>
-                <AppButton
-                  loading={offlineSaving}
-                  onPress={() => void refreshAllOfflineStops()}
-                  variant="secondary"
-                >
-                  Refresh All
-                </AppButton>
-                <AppButton onPress={() => void clearSavedOfflineStops()} variant="tertiary">
-                  Remove All Offline Stops
-                </AppButton>
-              </>
-            ) : null}
-            <AppButton onPress={() => setOfflineStopsOpen(false)} variant="secondary">
-              Done
-            </AppButton>
-          </View>
-        </View>
-      </Modal>
+      {mapToolsPage ? (
+        <OfflineStopsSheet
+          key={userId}
+          userId={userId}
+          stops={offlineStops}
+          onChange={setOfflineStops}
+          onClose={() => setMapToolsPage(null)}
+          onSaveView={mapToolsPage === "tools" ? saveStopsForOffline : undefined}
+        />
+      ) : null}
 
       <Modal
         visible={newPinOpen}
@@ -5325,6 +5239,7 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
   },
 
+  yardUnavailable: { borderRadius: 18, paddingHorizontal: Spacing.sm, paddingVertical: Spacing.xs },
   deliveryZoneInspectionControls: {
     position: "absolute",
     bottom: 28,
@@ -5863,32 +5778,6 @@ const styles = StyleSheet.create({
     color: "#6b7280",
     fontSize: 16,
     fontWeight: "700",
-  },
-
-  mapToolsModalCard: {
-    backgroundColor: "white",
-    padding: 14,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
-  },
-
-  mapToolsSheetRow: {
-    paddingVertical: 16,
-    alignItems: "center",
-    borderTopWidth: 1,
-    borderTopColor: "#e5e7eb",
-  },
-
-  mapToolsSheetText: {
-    fontSize: 17,
-    fontWeight: "600",
-    color: "#111827",
-  },
-
-  mapToolsSecondaryText: {
-    fontSize: 15,
-    fontWeight: "500",
-    color: "#6b7280",
   },
 
   modalTitle: { fontSize: 18, fontWeight: "900" },

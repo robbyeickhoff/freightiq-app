@@ -6,12 +6,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, AppState, Modal, Platform, ScrollView, Text, View } from "react-native";
 
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { offlineStopCountLabel, OfflineStopsSheet, showOfflineStopLimit } from "@/components/offline-stops-sheet";
 import { SequenceChoiceRow, SequenceRowDivider } from "@/components/sequence-choice-row";
 import { AppButton } from "@/components/ui/app-button";
 import { AppIcon } from "@/components/ui/app-icon";
 import { useTodayRoute } from "@/context/todays-route-context";
 import { readFreightIqOfflineSnapshots } from "@/utils/freightiq-stop-reads";
-import { listOfflineStopSnapshots, listOfflineStopSummaries, saveOfflineStopSnapshots } from "@/utils/offline-stop-snapshots";
+import { listOfflineStopSnapshots, listOfflineStopSummaries, saveOfflineStopSnapshots, OfflineStopLimitError, type OfflineStopSummary } from "@/utils/offline-stop-snapshots";
 import { routeIntelStops, saveRouteIntel } from "@/utils/offline-route-intel";
 import { supabase } from "@/utils/supabase";
 import { Typography } from "@/constants/theme";
@@ -62,12 +63,12 @@ type OfflineRouteDownloadProps = {
   enabled: boolean;
   showRemoveAction?: boolean;
   completed?: boolean;
-  children: (action: ReactNode) => ReactNode;
+  children: (action: ReactNode, savedStops: ReactNode) => ReactNode;
 };
 
 export function OfflineRouteDownload(props: OfflineRouteDownloadProps) {
   const { userId } = useTodayRoute();
-  if (!navigation?.offlineRouteCoverage) return <>{props.children(null)}</>;
+  if (!navigation?.offlineRouteCoverage) return <>{props.children(null, null)}</>;
   return <OfflineRouteControl key={userId ?? "signed-out"} native={navigation} {...props} />;
 }
 
@@ -79,8 +80,9 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
   const focused = useIsFocused();
   const currentUser = useRef(userId);
   useEffect(() => { currentUser.current = userId; }, [userId]);
-  const [intel, setIntel] = useState<{ userId: string; saved: string[] } | null>(null);
-  const snapshots = intel?.userId === userId ? intel.saved : [];
+  const [savedStops, setSavedStops] = useState<OfflineStopSummary[]>([]);
+  const [manageOpen, setManageOpen] = useState(false);
+  const snapshots = new Set(savedStops.map(item => item.stopId));
   const [savingIntel, setSavingIntel] = useState(false);
   const [savingZones, setSavingZones] = useState(false);
   const [downloadIncomplete, setDownloadIncomplete] = useState(false);
@@ -93,13 +95,13 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
   const operation = useRef<AbortController | null>(null);
   const downloadStarted = useRef(false);
   const mapsReady = enabled && stops.length > 0 && coverage && stops.every((stop) => containsOfflinePoint(coverage, { latitude: stop.lat, longitude: stop.lng }));
-  const intelReady = Boolean(userId) && routeIntelStops(stops).every((stop) => snapshots.includes(stop.id));
+  const intelReady = Boolean(userId) && routeIntelStops(stops).every((stop) => snapshots.has(stop.id));
   const ready = mapsReady && intelReady && !downloadIncomplete;
   const canDownload = !completed && enabled && stops.length > 0;
   const reviewStops = coverage ? stops.map((stop, index) => {
     const mapsSaved = containsOfflinePoint(coverage, { latitude: stop.lat, longitude: stop.lng });
     const addressOnly = stop.freightIqStop === false;
-    const intelSaved = snapshots.includes(stop.id);
+    const intelSaved = snapshots.has(stop.id);
     return { stop, routeNumber: index + 1, mapsSaved, addressOnly, intelSaved,
       needsUpdate: !mapsSaved || (!addressOnly && !intelSaved) };
   }) : [];
@@ -107,6 +109,21 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
   const updateCount = stopsNeedingUpdate.length;
   const orderedReviewStops = [...stopsNeedingUpdate, ...reviewStops.filter((row) => !row.needsUpdate)];
 
+
+  const downloading = progress !== null;
+  // Refresh the same saved copies after changes on the map, without restarting a download.
+  useEffect(() => {
+    if (!userId || !focused || manageOpen || downloading) return;
+    let current = true;
+    const refresh = () => {
+      void listOfflineStopSummaries(userId).then(saved => {
+        if (current && !operation.current) setSavedStops(saved);
+      }).catch(() => { if (current && !operation.current) setSavedStops([]); });
+    };
+    refresh();
+    const listener = AppState.addEventListener("change", state => { if (state === "active") refresh(); });
+    return () => { current = false; listener.remove(); };
+  }, [userId, focused, manageOpen, downloading]);
 
   useEffect(() => {
     let mounted = true;
@@ -117,9 +134,6 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
     setDetailsOpen(false);
     setMessage("");
     const refresh = () => {
-      if (userId) void listOfflineStopSummaries(userId).then((saved) => {
-        if (mounted && !operation.current) setIntel({ userId, saved: saved.map(item => item.stopId) });
-      }).catch(() => { if (mounted) setIntel(null); });
       void native.offlineRouteCoverage().then((value) => {
         if (mounted && !operation.current) setCoverage(value);
       }).catch(() => {
@@ -239,7 +253,6 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
         load: () => listOfflineStopSnapshots(owner),
       });
       await check();
-      setIntel({ userId: owner, saved: result.saved.map(item => item.stopId) });
       let zonesFailed = false;
       if (native.downloadOfflineDeliveryZones) {
         const targets = new Set(routeIntelStops(stops).map((stop) => stop.id));
@@ -278,9 +291,12 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
         privateNotesFailed = true;
       }
       await check();
+      const overLimit = result.error instanceof OfflineStopLimitError;
+      if (overLimit) showOfflineStopLimit(() => setManageOpen(true));
       setDownloadIncomplete(result.failed.length > 0 || result.deferred.length > 0 || zonesFailed || privateNotesFailed);
       setMessage([
         result.deferred.length ? `Stop Intel will be available to download after these stops sync: ${result.deferred.join(", ")}.` : "",
+        overLimit ? "Make room in Offline Stops, then update your download." :
         result.failed.length ? `Could not refresh Stop Intel for: ${result.failed.join(", ")}.` : "",
         zonesFailed ? "Delivery Zone close-ups could not be saved. Update the download to try again." : "",
         privateNotesFailed ? "Locked notes could not be saved offline. Update the download to try again." : "",
@@ -346,13 +362,25 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
   }
 
   function confirmRemoveDownload() {
-    Alert.alert("Remove offline download?", "This removes downloaded road and map data from this phone.", [
+    Alert.alert("Remove route download?", "This removes offline maps, directions, speed limits and downloaded private notes. Your route and saved offline stops stay on this phone.", [
       { text: "Cancel", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: () => { setDetailsOpen(false); void remove(); } },
     ]);
   }
 
-  if (!canDownload && !coverage && progress === null && !message) return <>{children(null)}</>;
+  const savedLabel = offlineStopCountLabel(savedStops.length);
+  const canManage = savedStops.length > 0 && Boolean(userId);
+  const manage = canManage && !completed ? (
+    <AppButton size="compact" variant="tertiary" disabled={busy || progress !== null}
+      accessibilityLabel={"Manage " + savedLabel}
+      style={[{ alignSelf: "center", paddingHorizontal: 2, gap: 0, borderRadius: 22 },
+        stops.length > 1 && { width: 120, flexGrow: 1 }]}
+      onPress={() => setManageOpen(true)}>
+      <Text textBreakStrategy="balanced" style={{ ...Typography.supporting, fontWeight: "600", color: colors.accentStrong,
+        flexShrink: 1, textAlign: "center" }}>{savedLabel}</Text>
+      <AppIcon name="chevronRight" size={16} color={colors.accentStrong} />
+    </AppButton>
+  ) : null;
   const status = progress !== null
     ? cancelling ? "Cancelling…" : savingZones ? "Saving Delivery Zone maps…" : savingIntel ? "Saving stop Intel…" : progress === 0 ? "Preparing…" : `Downloading · ${progress}%`
     : ready ? "Offline Ready" : !canDownload && coverage ? "Offline Route Saved"
@@ -362,7 +390,8 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
     : status;
   const removeAction = coverage && userId && progress === null ? completed ? (
     <>
-      <SequenceChoiceRow label="Remove Download" destructive disabled={busy} onPress={confirmRemoveDownload} />
+      <SequenceChoiceRow label="Remove Route Download" detail="Offline maps are still on this phone. Saved stops are managed separately."
+        destructive disabled={busy} onPress={confirmRemoveDownload} />
       <SequenceRowDivider />
     </>
   ) : (
@@ -374,10 +403,16 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
   ) : null;
   const action = completed && progress === null ? (
     <>
+      {canManage ? (
+        <>
+          <SequenceChoiceRow label={savedLabel} detail="Manage saved stop Intel" disabled={busy} onPress={() => setManageOpen(true)} />
+          <SequenceRowDivider />
+        </>
+      ) : null}
       {removeAction}
       {message ? <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>{message}</Text> : null}
     </>
-  ) : (
+  ) : !canDownload && !coverage && progress === null && !message ? null : (
     <View style={completed ? { alignSelf: "flex-start", gap: 4 } : {
       flex: 1, minWidth: 130, alignItems: "center", gap: 4,
     }}>
@@ -410,7 +445,10 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
     </View>
   );
   return <>
-    {children(action)}
+    {children(action, manage)}
+    {manageOpen ? (
+      <OfflineStopsSheet userId={userId} stops={savedStops} onChange={setSavedStops} onClose={() => setManageOpen(false)} />
+    ) : null}
     <Modal visible={detailsOpen} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setDetailsOpen(false)}>
       <SafeAreaProvider><SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
         <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 16, gap: 12 }}>

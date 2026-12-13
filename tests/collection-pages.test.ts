@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 // @ts-expect-error Node strip-types requires the TypeScript extension.
-import { appendCollectionPage, parseCollectionPage } from "../utils/collection-pages.ts";
+import { appendCollectionPage, collectionPreviewRegion, parseCollectionPage } from "../utils/collection-pages.ts";
 
 test("collection parsing distinguishes a full page with more from the last page", () => {
   const rows = Array.from({ length: 100 }, (_, i) => ({ id: String(i) }));
@@ -42,4 +42,15 @@ test("appending pages preserves order and avoids duplicates from live edits", ()
     incoming[1],
   ]);
   assert.equal(previous[1].name, "second");
+});
+
+test("a search preview opens directly at the result, including on repeat visits", () => {
+  const region = collectionPreviewRegion("37.94", "-107.81");
+  assert.deepEqual(region, { latitude: 37.94, longitude: -107.81, latitudeDelta: 0.01, longitudeDelta: 0.01 });
+  assert.deepEqual(collectionPreviewRegion("37.94", "-107.81"), region);
+  for (const value of [undefined, null, " ", "NaN", "Infinity", "181", ["1"]]) {
+    assert.equal(collectionPreviewRegion("37", value), null);
+    assert.equal(collectionPreviewRegion(value, "-107"), null);
+  }
+  assert.equal(collectionPreviewRegion("-91", "0"), null);
 });
