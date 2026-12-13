@@ -385,6 +385,9 @@ deno_version = 2
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 
+[functions.notify-contact]
+verify_jwt = false
+
 [functions.notify-early-access]
 verify_jwt = false
 
