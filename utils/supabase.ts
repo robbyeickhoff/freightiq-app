@@ -1,6 +1,6 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createClient } from "@supabase/supabase-js";
 import "react-native-url-polyfill/auto";
+import { authStorage } from "./auth-storage";
 import { resolveSupabaseConfig as resolveConfig } from "./supabase-config";
 
 export { resolveSupabaseConfig } from "./supabase-config";
@@ -14,7 +14,7 @@ const supabaseConfig = resolveConfig(__DEV__, {
 
 export const supabase = createClient(supabaseConfig.url, supabaseConfig.anonKey, {
   auth: {
-    storage: AsyncStorage,
+    storage: authStorage,
     ...(supabaseConfig.localTestMode ? { storageKey: "freightiq-local-test-auth" } : {}),
     autoRefreshToken: true,
     persistSession: true,
