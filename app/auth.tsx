@@ -16,7 +16,6 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppTextField } from "@/components/ui/app-text-field";
-import { EmailCodeReminder } from "@/components/ui/email-code-reminder";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { friendlyAuthError } from "@/utils/auth-errors";
@@ -28,20 +27,15 @@ import {
 } from "@/utils/app-lock";
 import { supabase } from "@/utils/supabase";
 
-type AuthMode = "password" | "code-request" | "code-verify";
-
 export default function AuthScreen() {
   const router = useRouter();
   const { colors } = useAppTheme();
-  const [mode, setMode] = useState<AuthMode>("password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [biometricCapability, setBiometricCapability] = useState<AppLockCapability | null>(null);
   const [useBiometrics, setUseBiometrics] = useState(false);
 
@@ -74,7 +68,6 @@ export default function AuthScreen() {
     try {
       setLoading(true);
       setError("");
-      setMessage("");
       Keyboard.dismiss();
       const { data, error: signInError } = await supabase.auth.signInWithPassword({
         email: normalizedEmail,
@@ -110,59 +103,6 @@ export default function AuthScreen() {
     }
   }
 
-  async function sendCode() {
-    setHasAttemptedSubmit(true);
-    const normalizedEmail = validateEmail();
-    if (!normalizedEmail) return;
-
-    try {
-      setLoading(true);
-      setError("");
-      setMessage("");
-      Keyboard.dismiss();
-      const { error: codeError } = await supabase.auth.signInWithOtp({
-        email: normalizedEmail,
-        options: { shouldCreateUser: false },
-      });
-      if (codeError) {
-        setError(friendlyAuthError(codeError));
-        return;
-      }
-      setCode("");
-      setMode("code-verify");
-      setMessage("Enter the one-time code sent to your email.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function verifyCode() {
-    setHasAttemptedSubmit(true);
-    const normalizedEmail = validateEmail();
-    if (!normalizedEmail) return;
-    if (!code.trim()) {
-      setError("Enter the code from your email.");
-      return;
-    }
-
-    try {
-      setLoading(true);
-      setError("");
-      Keyboard.dismiss();
-      const { error: verifyError } = await supabase.auth.verifyOtp({
-        email: normalizedEmail,
-        token: code.trim(),
-        type: "email",
-      });
-      if (verifyError) setError(friendlyAuthError(verifyError));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  const isPasswordMode = mode === "password";
-  const isCodeVerifyMode = mode === "code-verify";
-
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]} edges={["top"]}>
       <KeyboardAvoidingView
@@ -177,20 +117,11 @@ export default function AuthScreen() {
           <AppCard contentStyle={styles.card} surface="surface">
             <Text style={[styles.eyebrow, { color: colors.accentStrong }]}>FreightIQ account</Text>
             <Text style={[styles.title, { color: colors.textPrimary }]}>
-              {isPasswordMode
-                ? "Welcome back"
-                : isCodeVerifyMode
-                  ? "Check your email"
-                  : "Use a login code"}
+              Welcome back
             </Text>
             <Text style={[styles.body, { color: colors.textSecondary }]}>
-              {isPasswordMode
-                ? "Sign in to keep your driver intel connected to you."
-                : isCodeVerifyMode
-                  ? "Enter the one-time code sent to your FreightIQ email."
-                  : "We’ll email a one-time code to the address already connected to FreightIQ."}
+              Sign in to keep your driver intel connected to you.
             </Text>
-            {isCodeVerifyMode ? <EmailCodeReminder /> : null}
 
             <AppTextField
               autoCapitalize="none"
@@ -208,45 +139,26 @@ export default function AuthScreen() {
               value={email}
             />
 
-            {isPasswordMode ? (
-              <>
-                <AppTextField
-                  autoCapitalize="none"
-                  autoComplete="current-password"
-                  label="Password"
-                  onChangeText={(value) => {
-                    setPassword(value);
-                    setError("");
-                    setHasAttemptedSubmit(false);
-                  }}
-                  onSubmitEditing={() => void signIn()}
-                  returnKeyType="go"
-                  secureTextEntry={!showPassword}
-                  textContentType="password"
-                  trailingAction={{
-                    accessibilityLabel: showPassword ? "Hide password" : "Show password",
-                    icon: showPassword ? "passwordVisible" : "passwordHidden",
-                    onPress: () => setShowPassword((value) => !value),
-                  }}
-                  value={password}
-                />
-              </>
-            ) : isCodeVerifyMode ? (
-              <AppTextField
-                autoComplete="one-time-code"
-                keyboardType="number-pad"
-                label="Login code"
-                onChangeText={(value) => {
-                  setCode(value);
-                  setError("");
-                  setHasAttemptedSubmit(false);
-                }}
-                onSubmitEditing={() => void verifyCode()}
-                returnKeyType="go"
-                textContentType="oneTimeCode"
-                value={code}
-              />
-            ) : null}
+            <AppTextField
+              autoCapitalize="none"
+              autoComplete="current-password"
+              label="Password"
+              onChangeText={(value) => {
+                setPassword(value);
+                setError("");
+                setHasAttemptedSubmit(false);
+              }}
+              onSubmitEditing={() => void signIn()}
+              returnKeyType="go"
+              secureTextEntry={!showPassword}
+              textContentType="password"
+              trailingAction={{
+                accessibilityLabel: showPassword ? "Hide password" : "Show password",
+                icon: showPassword ? "passwordVisible" : "passwordHidden",
+                onPress: () => setShowPassword((value) => !value),
+              }}
+              value={password}
+            />
 
             {hasAttemptedSubmit && error ? (
               <Text
@@ -256,97 +168,60 @@ export default function AuthScreen() {
                 {error}
               </Text>
             ) : null}
-            {message ? (
-              <Text
-                accessibilityLiveRegion="polite"
-                style={[styles.status, { color: colors.textSecondary }]}
-              >
-                {message}
-              </Text>
-            ) : null}
 
             <AppButton
-              fullWidth
               loading={loading}
-              onPress={() =>
-                void (isPasswordMode ? signIn() : isCodeVerifyMode ? verifyCode() : sendCode())
-              }
+              onPress={() => void signIn()}
+              size="compact"
+              style={styles.actionButton}
+              variant="primary"
             >
-              {isPasswordMode ? "Sign In" : isCodeVerifyMode ? "Verify Code" : "Send Login Code"}
+              Sign In
             </AppButton>
 
-            {isPasswordMode ? (
-              <View style={styles.accountActions}>
-                <View style={[styles.biometricRow, { borderColor: colors.border }]}>
-                  <View style={styles.biometricCopy}>
-                    <Text style={[styles.biometricLabel, { color: colors.textPrimary }]}>
-                      Use{" "}
-                      {biometricCapability?.label ??
-                        (Platform.OS === "ios" ? "Face ID" : "biometrics")}{" "}
-                      after signing in
-                    </Text>
-                    <Text style={[styles.biometricHint, { color: colors.textSecondary }]}>
-                      Unlock FreightIQ without entering your password again.
-                    </Text>
-                  </View>
-                  <Switch
-                    accessibilityLabel={`Use ${biometricCapability?.label ?? "biometrics"} after signing in`}
-                    accessibilityState={{
-                      checked: useBiometrics,
-                      disabled: biometricCapability ? !biometricCapability.available : true,
-                    }}
-                    disabled={!biometricCapability?.available}
-                    ios_backgroundColor={colors.border}
-                    onValueChange={setUseBiometrics}
-                    thumbColor={Platform.OS === "android" ? colors.surfaceElevated : undefined}
-                    trackColor={{ false: colors.border, true: colors.accent }}
-                    value={useBiometrics}
-                  />
+            <View style={styles.accountActions}>
+              <View style={[styles.biometricRow, { borderColor: colors.border }]}>
+                <View style={styles.biometricCopy}>
+                  <Text style={[styles.biometricLabel, { color: colors.textPrimary }]}>
+                    Use{" "}
+                    {biometricCapability?.label ??
+                      (Platform.OS === "ios" ? "Face ID" : "biometrics")}{" "}
+                    after signing in
+                  </Text>
+                  <Text style={[styles.biometricHint, { color: colors.textSecondary }]}>
+                    Unlock FreightIQ without entering your password again.
+                  </Text>
                 </View>
-                <AppButton
-                  onPress={() => router.push("./forgot-password")}
-                  size="compact"
-                  variant="tertiary"
-                >
-                  Forgot Password?
-                </AppButton>
-                <AppButton
-                  fullWidth
-                  onPress={() => router.push("./create-account")}
-                  variant="secondary"
-                >
-                  Create Account
-                </AppButton>
-                <AppButton
-                  fullWidth
-                  onPress={() => {
-                    setMode("code-request");
-                    setError("");
-                    setHasAttemptedSubmit(false);
-                    setMessage("");
+                <Switch
+                  accessibilityLabel={`Use ${biometricCapability?.label ?? "biometrics"} after signing in`}
+                  accessibilityState={{
+                    checked: useBiometrics,
+                    disabled: biometricCapability ? !biometricCapability.available : true,
                   }}
-                  variant="secondary"
-                >
-                  Use a Login Code
-                </AppButton>
+                  disabled={!biometricCapability?.available}
+                  ios_backgroundColor={colors.border}
+                  onValueChange={setUseBiometrics}
+                  thumbColor={Platform.OS === "android" ? colors.surfaceElevated : undefined}
+                  trackColor={{ false: colors.border, true: colors.accent }}
+                  value={useBiometrics}
+                />
               </View>
-            ) : (
-              <View style={styles.accountActions}>
-                <AppButton
-                  fullWidth
-                  onPress={() => {
-                    setMode("password");
-                    setCode("");
-                    setError("");
-                    setHasAttemptedSubmit(false);
-                    setMessage("");
-                  }}
-                  variant="secondary"
-                >
-                  Back to Sign In
-                </AppButton>
-              </View>
-            )}
+              <AppButton
+                onPress={() => router.push("./forgot-password")}
+                size="compact"
+                variant="tertiary"
+              >
+                Forgot Password?
+              </AppButton>
+              <AppButton
+                onPress={() => router.push("./create-account")}
+                size="compact"
+                style={[styles.actionButton, { borderColor: colors.accentStrong }]}
+                variant="secondary"
+              >
+                Create Account
+              </AppButton>
+            </View>
           </AppCard>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -372,6 +247,7 @@ const styles = StyleSheet.create({
   title: { ...Typography.screenTitle },
   body: { ...Typography.body },
   status: { ...Typography.supporting },
+  actionButton: { alignSelf: "center", borderRadius: 24, maxWidth: "100%" },
   accountActions: { gap: Spacing.sm },
   biometricRow: {
     alignItems: "center",

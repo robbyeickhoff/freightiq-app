@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(31);
+select plan(46);
 
 insert into auth.users (id, email, created_at, updated_at)
 values ('71000000-0000-4000-8000-000000000001','normalized-search@example.test',now(),now());
@@ -139,6 +139,56 @@ select throws_ok(
   'one-letter queries remain invalid after punctuation normalization'
 );
 
+-- Search from Grand Junction. Nearby warehouses match only part of the query.
+insert into public.mfi_stops
+  (id,name,address,lat,lng,user_id,city,state_code,country_code,moderation_status)
+values
+  ('words-telluride','Telluride Ski & Golf Warehouse','110 Prospect Creek Dr',37.93,-107.88,'71000000-0000-4000-8000-000000000001','Telluride','CO','US','visible'),
+  ('words-near','CMU Warehouse','1260 Kennedy Ave',39.09,-108.57,'71000000-0000-4000-8000-000000000001','Grand Junction','CO','US','visible'),
+  ('words-near-carpet','Abbey Carpet Warehouse','760 Belford Ave',39.09,-108.57,'71000000-0000-4000-8000-000000000001','Grand Junction','CO','US','visible'),
+  ('words-mid','HotelTell Alpine Ski','99 Main St',37.93,-107.88,'71000000-0000-4000-8000-000000000001','Telluride','CO','US','visible'),
+  ('words-hidden','Telluride Hidden Ski Warehouse','98 Main St',37.93,-107.88,'71000000-0000-4000-8000-000000000001','Telluride','CO','US','hidden');
+
+select is(
+  (select r.id from public.search_mfi_stops(q,39.09,-108.57,25000,10) r limit 1),
+  'words-telluride',
+  'distant business name ranks first for ' || q
+) from unnest(array['Telluride Warehouse','Tell Ski','Tell Ware','Ski Golf',
+                    'Telluride Golf','Golf Warehouse','  TELL,   ski & ware  ','Warehouse Tell']) q;
+
+select ok(
+  not exists (select 1 from public.search_mfi_stops('tell ski',39.09,-108.57,25000,10) where id='words-mid'),
+  'a fragment inside a word cannot supply a missing name prefix'
+);
+select ok(
+  not exists (select 1 from public.search_mfi_stops('tell ski lumber',39.09,-108.57,25000,10) where id='words-telluride'),
+  'all terms are required for the new distant match'
+);
+select is(
+  (select id from public.search_mfi_stops('Telluride Warehouse',37.93,-107.88,25000,1) limit 1),
+  'words-telluride',
+  'the same business is found inside the search radius'
+);
+
+-- A complete phrase still beats a partial name, even when farther away.
+insert into public.mfi_stops
+  (id,name,address,lat,lng,user_id,city,state_code,country_code,moderation_status)
+values
+  ('words-exact','Summit Freight','101 Main St',37.93,-107.88,'71000000-0000-4000-8000-000000000001','Telluride','CO','US','visible'),
+  ('words-prefix','Summit Freight Depot','102 Main St',37.93,-107.88,'71000000-0000-4000-8000-000000000001','Telluride','CO','US','visible'),
+  ('words-split','Summit West Freight','103 Main St',39.09,-108.57,'71000000-0000-4000-8000-000000000001','Grand Junction','CO','US','visible');
+
+select is(
+  array(select id from public.search_mfi_stops('summit freight',39.09,-108.57,25000,3)),
+  array['words-exact','words-prefix','words-split'],
+  'exact and uninterrupted prefix matches rank ahead of skipped words'
+);
+select is(
+  (select count(*) from public.search_mfi_stops('summit frei',39.09,-108.57,25000,1)),
+  1::bigint,
+  'word matching respects the requested result limit'
+);
+
 set local role authenticated;
 set local "request.jwt.claim.sub" = '71000000-0000-4000-8000-000000000001';
 set local "request.method" = 'POST';
@@ -224,6 +274,23 @@ select ok(
       and indexname='mfi_stops_normalized_name_prefix_idx'
   ),
   'two-letter name prefixes have a dedicated index'
+);
+
+select is(
+  public.read_freightiq_guarded_v1(
+    'search_stops',
+    '{"p_search_text":"Telluride Warehouse","p_center_lat":39.09,"p_center_lng":-108.57,"p_radius_meters":25000,"p_result_limit":1}'
+  )->'data'->0->>'id',
+  'words-telluride',
+  'the guarded app search ranks the strong match before applying its result cap'
+);
+select is(
+  jsonb_path_query_array(public.read_freightiq_guarded_v1(
+    'search_stops',
+    '{"p_search_text":"Tell Ski","p_center_lat":39.09,"p_center_lng":-108.57,"p_radius_meters":25000,"p_result_limit":10}'
+  )->'data', '$[*].id'),
+  '["words-telluride"]'::jsonb,
+  'the guarded app search returns the visible stop once and excludes the hidden match'
 );
 
 select * from finish();

@@ -1,3 +1,4 @@
+import { Redirect } from "expo-router";
 import { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -7,6 +8,7 @@ import { AppIcon } from "@/components/ui/app-icon";
 import { Borders, Spacing, Typography } from "@/constants/theme";
 import { useNavigationPreference } from "@/context/navigation-preference-context";
 import { useAppTheme } from "@/context/theme-context";
+import { hasEmbeddedNavigation } from "@/utils/embedded-navigation";
 import {
   navigationPreferenceOptions,
   type NavigationPreference,
@@ -18,6 +20,8 @@ export default function NavigationAppScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const { colors } = useAppTheme();
   const { navigationPreference, setNavigationPreference } = useNavigationPreference();
+
+  if (hasEmbeddedNavigation) return <Redirect href="/(tabs)/profile/settings" />;
 
   async function changeNavigationPreference(nextPreference: NavigationPreference) {
     if (nextPreference === navigationPreference || isSaving) return;

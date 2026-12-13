@@ -20,19 +20,33 @@ function targetsLocality(query: string, locality?: string): boolean {
   return city.length >= 3 && (` ${words(query)} `).includes(` ${city} `);
 }
 export function rankLocationSearchResults<T extends LocationSearchRank>(items: T[], query: string): T[] {
-  const hasTargetLocality = items.some(item => targetsLocality(query, item.locality));
+  // Match the saved-stop search's multi-word rule before distance can bury
+  // a complete business-name match. Keep short and numeric queries nearby-first.
+  const normalizedQuery = words(query);
+  const terms = normalizedQuery.split(" ");
+  const useWordPrefixes = terms.length >= 2 && terms.length <= 6 &&
+    new Set(terms).size >= 2 && terms.every(term => /^\p{L}{3,}$/u.test(term));
+  function namePriority(item: T) {
+    if (!useWordPrefixes) return 0;
+    const name = words(item.name);
+    if (name === normalizedQuery) return 2;
+    const parts = name.split(" ");
+    return terms.every(term => parts.some(part => part.startsWith(term))) ? 1 : 0;
+  }
   const distance = (item: T) => typeof item.distanceMeters === "number" &&
     Number.isFinite(item.distanceMeters) && item.distanceMeters >= 0 ? item.distanceMeters : Infinity;
   const band = (item: T) => {
     const meters = distance(item);
     return meters <= 50_000 ? 0 : meters <= 200_000 ? 1 : meters < Infinity ? 2 : 3;
   };
-  return items.map((item, index) => ({ item, index })).sort((a, b) => {
-    if (hasTargetLocality) {
-      const target = Number(targetsLocality(query, b.item.locality)) - Number(targetsLocality(query, a.item.locality));
-      if (target) return target;
-    }
-    return band(a.item) - band(b.item) ||
+  return items.map((item, index) => ({
+    item, index,
+    target: targetsLocality(query, item.locality),
+    priority: namePriority(item),
+  })).sort((a, b) => {
+    return Number(b.target) - Number(a.target) ||
+      b.priority - a.priority ||
+      band(a.item) - band(b.item) ||
       Number(a.item.source !== "freightiq") - Number(b.item.source !== "freightiq") ||
       // Unknown distances stay stable instead of producing Infinity-Infinity NaN.
       (distance(a.item) === distance(b.item) ? 0 : distance(a.item) - distance(b.item)) ||

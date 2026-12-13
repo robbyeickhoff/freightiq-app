@@ -26,3 +26,40 @@ test('business and locality ranking ignore straight, curly, or missing apostroph
     row('target', 'place', 60000, 'Acme', 'O’Fallon')];
   assert.equal(rank(results, 'Acme OFallon')[0].id, 'target');
 });
+
+test('all typed name prefixes beat closer one-word matches in Stops and All', () => {
+  const warehouse = row('target', 'freightiq', 150000, 'Telluride Ski & Golf Warehouse', 'Telluride');
+  const nearby = row('near', 'freightiq', 1200, 'CMU Warehouse', 'Grand Junction');
+  const place = row('place', 'place', 35, 'Ski Shop', 'Grand Junction');
+  const farPlace = row('far', 'place', 2200000, 'Golf Warehouse Atlanta', 'Smyrna');
+  for (const query of ['Telluride Warehouse', 'Tell Ski', 'Tell Ware', 'Ski Golf',
+    'Telluride Golf', 'Golf Warehouse', 'Warehouse Golf', '  TELL, ski & ware  ']) {
+    for (const items of [[warehouse, nearby], [place, warehouse, nearby, farPlace]]) {
+      assert.equal(rank(items, query)[0].id, 'target', query);
+    }
+  }
+});
+
+test('multi-word names keep exact matches first, then proximity among other complete matches', () => {
+  const items = [
+    row('near', 'freightiq', 10, 'Summit West Freight'),
+    row('far', 'freightiq', 300000, 'Summit East Freight'),
+    row('exact', 'freightiq', 400000, 'Summit Freight'),
+    row('prefix', 'freightiq', 350000, 'Summit Freight Depot'),
+    row('partial', 'freightiq', 2, 'Summit Shop'),
+  ];
+  assert.deepEqual(Array.from(rank(items, 'Summit Freight'), x => x.id),
+    ['exact', 'near', 'far', 'prefix', 'partial']);
+});
+
+test('word priority respects explicit towns, word boundaries and address searches', () => {
+  const local = row('near', 'freightiq', 200, 'Shop', 'Grand Junction');
+  const distant = row('far', 'freightiq', 170000, 'Telluride Ski', 'Telluride');
+  const town = row('town', 'freightiq', 160000, 'Supply Shop', 'Telluride');
+  const exact = row('exact', 'place', 20, 'Telluride Ski', 'Grand Junction');
+  assert.equal(rank([exact, town], 'Telluride Ski')[0].id, 'town');
+  for (const [name, query] of [['HotelTell Ski', 'Tell Ski'], ['110 Prospect', '110 Prospect'],
+    ['Telluride Ski', 'Tell Ski Depot'], ['St Mary', 'St Mary'], ['Golf Co', 'Golf Golf']]) {
+    assert.equal(rank([local, {...distant, name}], query)[0].id, 'near', query);
+  }
+});

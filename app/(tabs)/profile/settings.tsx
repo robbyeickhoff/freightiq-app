@@ -19,6 +19,7 @@ import { useAppTheme } from "@/context/theme-context";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon, type AppIconName } from "@/components/ui/app-icon";
 import { supabase } from "@/utils/supabase";
+import { hasEmbeddedNavigation } from "@/utils/embedded-navigation";
 import { navigationPreferenceLabel } from "@/utils/navigation-apps";
 import { clearAppLockPreference } from "@/utils/app-lock";
 import { clearStoredTodayRoute } from "@/utils/todays-route-storage";
@@ -160,15 +161,19 @@ export default function SettingsScreen() {
               <View style={[styles.rowDivider, { backgroundColor: colors.border }]} />
             </>
           ) : null}
-          <SettingsRow
-            accessibilityHint="Opens navigation preference choices"
-            icon="navigation"
-            label="Navigation Preference"
-            onPress={() => router.push("/(tabs)/profile/navigation-app")}
-            stacksValue
-            value={navigationPreferenceLabel(navigationPreference)}
-          />
-          <View style={[styles.rowDivider, { backgroundColor: colors.border }]} />
+          {!hasEmbeddedNavigation ? (
+            <>
+              <SettingsRow
+                accessibilityHint="Opens navigation preference choices"
+                icon="navigation"
+                label="Navigation Preference"
+                onPress={() => router.push("/(tabs)/profile/navigation-app")}
+                stacksValue
+                value={navigationPreferenceLabel(navigationPreference)}
+              />
+              <View style={[styles.rowDivider, { backgroundColor: colors.border }]} />
+            </>
+          ) : null}
           <SettingsRow
             icon="location"
             label="Driving Alerts"
