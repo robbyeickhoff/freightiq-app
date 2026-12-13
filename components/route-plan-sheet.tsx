@@ -35,6 +35,7 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
     entry: PreviewIntelEntry;
   } | null>(null);
   const savingRef = useRef(false);
+  const routeAddBackRef = useRef<(() => boolean) | null>(null);
   useEffect(() => { if (visible) { setMode(initialMode); setEditing(false); setAddedId(null); setAddMapIntel(null); } }, [visible, initialMode]);
   const { colors, colorScheme } = useAppTheme();
   const stops = useMemo(() => orderedNavigationStops(route), [route]);
@@ -93,7 +94,7 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
           <AppButton variant="tertiary" size="compact" onPress={() => setMode("route")}>View Route</AppButton>
           <Text accessibilityLiveRegion="polite" style={{ color: colors.textPrimary, flex: 1 }}>{added ? `✓ Added ${added.name}` : "Search, select, and add a stop"}</Text>
         </View>
-        <HomeScreen routeAddMode onRouteStopAdded={(id) => {
+        <HomeScreen routeAddMode routeAddBackRef={routeAddBackRef} onRouteStopAdded={(id) => {
           setAddedId(id);
           if (route.execution.status === "active") onClose();
         }} onRouteAddDone={() => setMode("route")}
@@ -182,7 +183,9 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
   if (inline) {
     return visible ? <View accessibilityViewIsModal style={styles.overlay}>{content}</View> : null;
   }
-  return <Modal visible={visible} animationType="slide" presentationStyle="overFullScreen" onRequestClose={onClose}>
+  return <Modal visible={visible} animationType="slide" presentationStyle="overFullScreen" onRequestClose={() => {
+    if (!routeAddBackRef.current?.()) onClose();
+  }}>
     <GestureHandlerRootView style={styles.screen}><SafeAreaProvider>{content}</SafeAreaProvider></GestureHandlerRootView>
   </Modal>;
 }

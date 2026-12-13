@@ -197,6 +197,29 @@ test("ignores corrupted local draft and cache data", () => {
   );
 });
 
+test("a report can be drafted without a category but cannot be reviewed or posted", () => {
+  const draft = { ...baseDraft, category: "" as const, expirationChoice: "today" as const };
+  assert.deepEqual(parseOperationsDraft(JSON.stringify(draft)), draft);
+  assert.equal(validateOperationsDraft(draft), "Choose a category.");
+  assert.equal(parseOperationsDraft(JSON.stringify({ ...draft, message: "" })), null);
+});
+
+test("an empty legacy form does not preselect weather over a new report", () => {
+  const oldDefault = { ...baseDraft, message: " " };
+  assert.equal(parseOperationsDraft(JSON.stringify(oldDefault)), null);
+  assert.deepEqual(parseOperationsDraft(JSON.stringify(oldDefault), true), oldDefault);
+  for (const draft of [
+    baseDraft,
+    { ...oldDefault, latitude: 39, longitude: -108 },
+    { ...oldDefault, stopId: "saved-stop" },
+    { ...oldDefault, category: "construction" },
+    { ...oldDefault, expirationChoice: "today" },
+    { ...oldDefault, category: "", expirationChoice: "2h" },
+  ]) {
+    assert.deepEqual(parseOperationsDraft(JSON.stringify(draft)), draft);
+  }
+});
+
 test("enforces the category location matrix", () => {
   assert.equal(validateOperationsDraft(baseDraft), null);
   assert.match(

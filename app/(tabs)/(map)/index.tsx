@@ -1,6 +1,7 @@
 import { OfflineStopsSheet, showOfflineStopLimit } from "@/components/offline-stops-sheet";
 import { NavigationStopIntel } from "@/components/navigation-stop-intel";
 import { YardView3D } from "@/app/yard-view-3d";
+import { SearchCollection, type CollectionParams, type CollectionStop } from "./search-collection";
 import { collectionPreviewRegion } from "@/utils/collection-pages";
 import type { PreviewIntelEntry } from "@/app/(tabs)/stop";
 import { PendingStopStatus } from "@/components/stop-sync-status";
@@ -20,7 +21,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useMapSuspension } from "@/hooks/use-map-suspension";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Animated,
@@ -557,8 +558,9 @@ function resolveStopHasIntel(
   return null;
 }
 
-export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onRouteAddDone, onOpenRouteAddIntel }: {
+export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRouteStopAdded, onRouteAddDone, onOpenRouteAddIntel }: {
   routeAddMode?: boolean;
+  routeAddBackRef?: Ref<() => boolean>;
   onRouteStopAdded?: (stopId: string) => void;
   onRouteAddDone?: () => void;
   onOpenRouteAddIntel?: (stop: Pin, entry: PreviewIntelEntry) => void;
@@ -577,11 +579,14 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   const mergeStartedAtParam = String(params.mergeStartedAt ?? "");
   const hidePreviewParam = String(params.hidePreview ?? "") === "1";
   const mapFocused = useIsFocused();
-  const mapSuspended = useMapSuspension(mapFocused || routeAddMode);
+  const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
+  const [routeCollection, setRouteCollection] = useState<{ params: CollectionParams; query: string } | null>(null);
+  const browsingCollection = !!routeCollection && !selectedStopId;
+  const mapSuspended = useMapSuspension(mapFocused || routeAddMode) || browsingCollection;
   const mapRef = useRef<MapView | null>(null);
   const searchInputRef = useRef<TextInput | null>(null);
 
-  const fromCollection = params.returnToCollection === "1";
+  const fromCollection = routeAddMode ? !!routeCollection : params.returnToCollection === "1";
   const [initialPreview] = useState(() => fromCollection
     ? collectionPreviewRegion(params.collectionStopLat, params.collectionStopLng)
     : null);
@@ -644,7 +649,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
   const recent = useRecentStops(userId);
 
-  const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const [mergeSourceStopId, setMergeSourceStopId] = useState<string | null>(null);
   const [mergeMode, setMergeMode] = useState(false);
   const [mergeTargetStopId, setMergeTargetStopId] = useState<string | null>(null);
@@ -841,6 +845,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         setPinStatuses(new Map());
         setOfflineStops([]);
         setMapToolsPage(null);
+        setRouteCollection(null);
         setCollectionIntel(null);
         setCollectionYardOpen(false);
         confirmedDeliveryZoneStopIdsRef.current.clear();
@@ -1915,6 +1920,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
   function prepareForNewSearch() {
     // A new search replaces the old preview without triggering its return navigation.
+    setRouteCollection(null);
     clearSelection();
     setPreviewVisible(false);
     setTempSearchPin(null);
@@ -2091,7 +2097,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       return;
     }
 
-    if (fromCollection && deliveryZoneInspectionSource === "preview") {
+    if ((routeAddMode || fromCollection) && deliveryZoneInspectionSource === "preview") {
       setCollectionYardOpen(true);
       return;
     }
@@ -2246,6 +2252,38 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
     selectStop(p, options);
   }
 
+  function openSearchCollection(params: CollectionParams) {
+    Keyboard.dismiss();
+    if (routeAddMode) {
+      clearSelection();
+      setRouteCollection({ params, query });
+      return;
+    }
+    router.push({ pathname: "./search-collection", params });
+  }
+
+  function backToRouteSearch() {
+    if (!routeCollection) return;
+    setQuery(routeCollection.query);
+    setRouteCollection(null);
+  }
+
+  function openRouteCollectionStop(stop: CollectionStop) {
+    const target = collectionPreviewRegion(String(stop.lat), String(stop.lng));
+    if (!target) {
+      Alert.alert("Location unavailable", "This stop has no valid map location.");
+      return;
+    }
+    // The search map was released while browsing. Mount it at the stop, before GPS.
+    hasUserInteractedRef.current = true;
+    setMapInitialRegion(target);
+    setRegion(target);
+    setQuery("");
+    const pin = { id: stop.id, name: stop.name, address: stop.address ?? undefined, lat: stop.lat, lng: stop.lng };
+    setPins((previous) => mergePinsById(previous, [pin]));
+    void selectStop(pin, { skipNearbyChoice: true });
+  }
+
   function selectFreightIqSearchResult(p: Pin) {
     logRecentsDev("saved search result selected", {});
     searchInputRef.current?.blur();
@@ -2271,7 +2309,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
   };
 
   useEffect(() => {
-    if (!mapFocused || !isMapReady) return;
+    if (routeAddMode || !mapFocused || !isMapReady) return;
     const id = String(params.collectionStopId ?? "").trim();
     const target = collectionPreviewRegion(params.collectionStopLat, params.collectionStopLng);
     if (!target) return;
@@ -2295,6 +2333,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       : null;
     openCollectionStopRef.current(stop, routeOrigin);
   }, [
+    routeAddMode,
     mapFocused,
     isMapReady,
     params.collectionOpenAt,
@@ -3108,7 +3147,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
           onRouteStopAdded?.(stop.id);
           dismissPreviewCard();
           setQuery("");
-          requestAnimationFrame(() => searchInputRef.current?.focus());
+          if (!routeCollection) requestAnimationFrame(() => searchInputRef.current?.focus());
           return;
         }
         Alert.alert("Added to route", `${target.name} was added to Today's Route.`, [
@@ -3403,7 +3442,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       });
       return;
     }
-    if (fromCollection) {
+    if (fromCollection && !routeAddMode) {
       if (router.canGoBack()) {
         router.back();
       } else {
@@ -3411,6 +3450,14 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
       }
     }
   }
+
+  useImperativeHandle(routeAddBackRef, () => () => {
+    if (!routeCollection) return false;
+    if (deliveryZoneInspectionSource) exitDeliveryZoneInspection();
+    else if (showPreview) dismissPreviewCard();
+    else backToRouteSearch();
+    return true;
+  });
 
   useEffect(() => {
     if (!showPreview) {
@@ -3603,6 +3650,16 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
   return (
     <View style={styles.container}>
+      {routeCollection ? (
+        <SearchCollection
+          embedded
+          hidden={!browsingCollection}
+          params={routeCollection.params}
+          onBack={backToRouteSearch}
+          openStop={openRouteCollectionStop}
+        />
+      ) : null}
+      <View style={[styles.container, browsingCollection && { display: "none" }]}>
       <StatusBar
         animated
         style={mapType === "standard" ? (colorScheme === "dark" ? "light" : "dark") : "light"}
@@ -3858,7 +3915,8 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
             Elevation.floating,
           ]}
           autoCapitalize="none"
-          autoFocus={routeAddMode}
+          // iOS can reattach this input after city/driver selection. Focusing clears the preview.
+          autoFocus={routeAddMode && !routeCollection}
           autoCorrect={false}
           clearButtonMode="while-editing"
           accessibilityLabel="Search stops, cities, or drivers"
@@ -4031,19 +4089,13 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                       accessibilityLabel={`${city.city}, ${city.state_code}, ${city.stop_count} FreightIQ ${city.stop_count === 1 ? "stop" : "stops"}`}
                       accessibilityRole="button"
                       key={`city-${city.country_code}-${city.state_code}-${city.city}`}
-                      onPress={() => {
-                        Keyboard.dismiss();
-                        router.push({
-                          pathname: "./search-collection",
-                          params: {
-                            kind: "city",
-                            city: city.city,
-                            stateCode: city.state_code,
-                            countryCode: city.country_code,
-                            stopCount: String(city.stop_count),
-                          },
-                        });
-                      }}
+                      onPress={() => openSearchCollection({
+                        kind: "city",
+                        city: city.city,
+                        stateCode: city.state_code,
+                        countryCode: city.country_code,
+                        stopCount: String(city.stop_count),
+                      })}
                       style={[styles.resultRow, { borderBottomColor: colors.border }]}
                     >
                       <Text style={[styles.resultName, { color: colors.textPrimary }]}>
@@ -4071,18 +4123,12 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
                       accessibilityLabel={`${driver.username}, visible contributions at ${driver.stop_count} ${driver.stop_count === 1 ? "stop" : "stops"}`}
                       accessibilityRole="button"
                       key={`driver-${driver.contributor_id}`}
-                      onPress={() => {
-                        Keyboard.dismiss();
-                        router.push({
-                          pathname: "./search-collection",
-                          params: {
-                            kind: "driver",
-                            contributorId: driver.contributor_id,
-                            username: driver.username,
-                            stopCount: String(driver.stop_count),
-                          },
-                        });
-                      }}
+                      onPress={() => openSearchCollection({
+                        kind: "driver",
+                        contributorId: driver.contributor_id,
+                        username: driver.username,
+                        stopCount: String(driver.stop_count),
+                      })}
                       style={[styles.resultRow, { borderBottomColor: colors.border }]}
                     >
                       <Text style={[styles.resultName, { color: colors.textPrimary }]}>
@@ -4405,14 +4451,6 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
               <Text style={[Typography.supporting, { color: colors.textPrimary }]}>3D unavailable in this build</Text>
             </View>
           ) : null}
-          {fromCollection && IS_3D_YARD_VIEW_ENABLED ? (
-            <AppButton size="compact" variant="secondary" onPress={open3DYardView}
-              accessibilityLabel="View Delivery Zone in 3D"
-              style={{ borderRadius: 24, borderColor: colors.accentStrong }}>
-              <AppIcon name="yardView3D" color={colors.accentStrong} size={21} />
-              <Text style={{ ...Typography.buttonLabel, color: colors.textPrimary }}>View in 3D</Text>
-            </AppButton>
-          ) : null}
           <View
             accessible
             accessibilityLabel="Map legend. Green pin: Stop. Blue truck pin: Delivery Zone."
@@ -4588,7 +4626,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
 
           <AppCard clipContent elevation="floating">
             {deliveryZoneInspectionSource ? (
-              IS_3D_YARD_VIEW_ENABLED && !fromCollection ? (
+              IS_3D_YARD_VIEW_ENABLED ? (
                 <AppButton
                   accessibilityLabel="View Delivery Zone in 3D"
                   onPress={open3DYardView}
@@ -4626,7 +4664,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
               </>
             )}
 
-            {!deliveryZoneInspectionSource || (IS_3D_YARD_VIEW_ENABLED && !fromCollection) ? (
+            {!deliveryZoneInspectionSource || IS_3D_YARD_VIEW_ENABLED ? (
               <View style={[styles.mapControlDivider, { backgroundColor: colors.border }]} />
             ) : null}
 
@@ -4976,6 +5014,7 @@ export default function HomeScreen({ routeAddMode = false, onRouteStopAdded, onR
         </View>
         )}
       </Modal>
+      </View>
     </View>
   );
 }

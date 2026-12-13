@@ -186,9 +186,10 @@ export default function ProfileScreen() {
         {isInitialized ? (
           <AppButton
             disabled={!hasChanges}
-            fullWidth
             onPress={() => void saveProfile()}
+            size="compact"
             style={styles.saveButton}
+            variant="primary"
           >
             {hasExistingProfile ? "Update Profile" : "Save Profile"}
           </AppButton>
@@ -297,6 +298,9 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
   },
   saveButton: {
+    alignSelf: "center",
+    borderRadius: 24,
+    maxWidth: "100%",
     marginTop: Spacing.md,
   },
   appSection: {

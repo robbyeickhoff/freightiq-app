@@ -1,10 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
 
-test('Dev disables Live Activities and cleans them before JavaScript launch', () => {
+function loadNavigationMods() {
   const mods = {};
   const sandbox = {
     module: { exports: {} },
@@ -21,10 +20,43 @@ test('Dev disables Live Activities and cleans them before JavaScript launch', ()
     },
   };
   vm.runInNewContext(fs.readFileSync(
-    path.join(__dirname, '../plugins/withFreightIQNavigation.js'), 'utf8',
+    require.resolve('../plugins/withFreightIQNavigation.js'), 'utf8',
   ), sandbox);
   sandbox.module.exports({});
+  return mods;
+}
 
+test('Mapbox Navigation stays pinned on fresh and previously generated iOS projects', () => {
+  const mods = loadNavigationMods();
+  const root = {};
+  const target = { buildPhases: [{ value: 'frameworks' }] };
+  const objects = { PBXBuildFile: {}, PBXFrameworksBuildPhase: { frameworks: { files: [] } } };
+  let id = 0;
+  const mod = {
+    ios: { bundleIdentifier: 'com.robbyeickhof.mfi.dev' },
+    modResults: {
+      hash: { project: { objects } },
+      getFirstProject: () => ({ firstProject: root }),
+      getFirstTarget: () => ({ firstTarget: target }),
+      generateUuid: () => String(++id),
+    },
+  };
+  mods.withXcodeProject(mod);
+  const ref = root.packageReferences[0].value;
+  const packages = objects.XCRemoteSwiftPackageReference;
+  assert.equal(packages[ref].requirement.version, '3.37.0');
+  packages[ref].requirement = { kind: 'exactVersion', version: '3.34.1' };
+  mods.withXcodeProject(mod);
+  assert.equal(packages[ref].requirement.kind, 'exactVersion');
+  assert.equal(packages[ref].requirement.version, '3.37.0');
+  assert.deepEqual(Object.keys(packages), [ref]);
+  assert.equal(root.packageReferences.length, 1);
+  assert.equal(target.packageProductDependencies.length, 2);
+  assert.equal(objects.PBXFrameworksBuildPhase.frameworks.files.length, 2);
+});
+
+test('Dev disables Live Activities and cleans them before JavaScript launch', () => {
+  const mods = loadNavigationMods();
   for (const [identifier, enabled] of [
     ['com.robbyeickhof.mfi.dev', false], ['com.robbyeickhof.mfi', true],
   ]) {

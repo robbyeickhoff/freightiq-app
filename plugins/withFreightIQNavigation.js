@@ -40,20 +40,22 @@ module.exports = function withFreightIQNavigation(config) {
     const target = project.getFirstTarget().firstTarget;
     objects.XCRemoteSwiftPackageReference ??= {};
     objects.XCSwiftPackageProductDependency ??= {};
-    const packageId = project.generateUuid();
     const url = "https://github.com/mapbox/mapbox-navigation-ios.git";
     const existing = Object.entries(objects.XCRemoteSwiftPackageReference)
       .find(([, value]) => value.repositoryURL === `"${url}"`);
-    const reference = existing?.[0] ?? packageId;
+    const reference = existing?.[0] ?? project.generateUuid();
     if (!existing) {
       objects.XCRemoteSwiftPackageReference[reference] = {
         isa: "XCRemoteSwiftPackageReference",
         repositoryURL: `"${url}"`,
-        requirement: { kind: "exactVersion", version: "3.34.1" },
       };
       root.packageReferences ??= [];
       root.packageReferences.push({ value: reference, comment: "Mapbox Navigation" });
     }
+    // Reapply the pin when Expo reuses an existing Xcode project.
+    objects.XCRemoteSwiftPackageReference[reference].requirement = {
+      kind: "exactVersion", version: "3.37.0",
+    };
     target.packageProductDependencies ??= [];
     for (const product of ["MapboxNavigationCore", "MapboxNavigationUIKit"]) {
       if (target.packageProductDependencies.some((item) => item.comment === product)) continue;

@@ -46,6 +46,7 @@ export default function OperationsMapScreen() {
   const params = useLocalSearchParams<{
     area?: string;
     pickLocation?: string;
+    reportScrollY?: string;
     quickDraft?: string;
     alertId?: string;
     officialId?: string;
@@ -138,6 +139,7 @@ export default function OperationsMapScreen() {
       pathname: paths.compose,
       params: {
         area: params.area || (params.quickDraft === "1" ? "" : selected.slug),
+        ...(fromCompose && params.reportScrollY ? { reportScrollY: params.reportScrollY } : {}),
         ...(params.quickDraft === "1" ? { quickDraft: "1" } : {}),
         ...(coordinate
           ? {
@@ -271,7 +273,7 @@ export default function OperationsMapScreen() {
     <View style={[styles.screen, { paddingTop: insets.top, backgroundColor: colors.background }]}>
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <DestinationBackButton
-          label={fromCompose ? "Back to Condition Form" : selectingLocation ? "Cancel Location Selection" : "Back to Operations"}
+          label={fromCompose ? "Back to Report" : selectingLocation ? "Cancel Location Selection" : "Back to Operations"}
           onPress={() => {
             if (fromCompose) returnToCompose();
             else if (selectingLocation) setSelectingLocation(false);
@@ -284,7 +286,7 @@ export default function OperationsMapScreen() {
           </Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
             {isPickingLocation
-              ? "Move map to choose location"
+              ? "Move the map to position the orange target."
               : `${areaLabel} · ${updates.filter((u) => u.latitude != null).length + official.reduce((count, item) => count + officialConditionPoints(item).length, 0)} mapped`}
           </Text>
         </View>
@@ -399,11 +401,11 @@ export default function OperationsMapScreen() {
               {isPickingLocation ? (
                 <AppButton
                   size="compact"
-                  variant="secondary"
+                  variant="primary"
                   style={styles.locationAction}
                   onPress={() => returnToCompose(region)}
                 >
-                  Use This Location
+                  Confirm Location
                 </AppButton>
               ) : null}
               <View
@@ -483,7 +485,7 @@ const styles = StyleSheet.create({
     gap: 8,
     width: "100%",
   },
-  locationAction: { flexShrink: 1 },
+  locationAction: { flexShrink: 1, borderRadius: 24 },
   controlBar: { borderWidth: 1, borderRadius: 18, overflow: "hidden" },
   mapControlIconButton: { width: 54, height: 54, borderRadius: 0 },
   mapControlDivider: { height: 1, marginHorizontal: 8 },

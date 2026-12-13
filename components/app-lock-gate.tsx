@@ -88,17 +88,21 @@ export function AppLockGate({ onUnlock, userId }: AppLockGateProps) {
         ) : null}
         <AppButton
           disabled={isAuthenticating}
-          fullWidth
           loading={isAuthenticating}
           onPress={() => void unlock()}
+          size="compact"
+          style={styles.actionButton}
+          variant="primary"
         >
           Unlock FreightIQ
         </AppButton>
         <AppButton
           disabled={isAuthenticating}
-          fullWidth
           onPress={() => void logOut()}
-          variant="tertiary"
+          size="compact"
+          style={[styles.actionButton, !isAuthenticating && { borderColor: colors.danger }]}
+          textStyle={!isAuthenticating && { color: colors.danger }}
+          variant="secondary"
         >
           Log Out
         </AppButton>
@@ -128,4 +132,5 @@ const styles = StyleSheet.create({
   title: { ...Typography.screenTitle, textAlign: "center" },
   copy: { ...Typography.body, textAlign: "center", marginBottom: Spacing.md },
   message: { ...Typography.body, textAlign: "center" },
+  actionButton: { alignSelf: "center", borderRadius: 24, maxWidth: "100%" },
 });

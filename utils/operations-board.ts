@@ -58,9 +58,10 @@ export type OperationsUpdate = {
 
 export type OperationsDraft = {
   areaSlug: string;
-  category: OperationsCategory;
+  category: OperationsCategory | "";
   message: string;
   expiresAt: string;
+  expirationChoice?: "2h" | "4h" | "today" | "custom";
   latitude?: number;
   longitude?: number;
   stopId?: string;
@@ -281,7 +282,7 @@ export async function readOperationsPreference(userId: string) {
 export async function writeOperationsPreference(userId: string, area: string) {
   await AsyncStorage.setItem(key(userId, "area"), area);
 }
-export function parseOperationsDraft(value: string | null) {
+export function parseOperationsDraft(value: string | null, quick = false) {
   if (!value) return null;
   try {
     const draft = JSON.parse(value) as Partial<OperationsDraft>;
@@ -294,13 +295,21 @@ export function parseOperationsDraft(value: string | null) {
       typeof draft.expiresAt !== "string"
     )
       return null;
+    // Older forms auto-saved Weather just by opening the screen. Keep real
+    // drafts and explicit choices, including Weather from quick reporting.
+    if (
+      !quick && !draft.message.trim() && !draft.stopId &&
+      draft.latitude == null && draft.longitude == null &&
+      ((!draft.expirationChoice && draft.category === "weather_road_conditions") ||
+        (!draft.category && draft.expirationChoice === "today"))
+    ) return null;
     return draft as OperationsDraft;
   } catch {
     return null;
   }
 }
 export async function readOperationsDraft(userId: string, quick = false) {
-  return parseOperationsDraft(await AsyncStorage.getItem(key(userId, quick ? "quick-draft" : "draft")));
+  return parseOperationsDraft(await AsyncStorage.getItem(key(userId, quick ? "quick-draft" : "draft")), quick);
 }
 export async function writeOperationsDraft(userId: string, draft: OperationsDraft | null, quick = false) {
   if (draft) await AsyncStorage.setItem(key(userId, quick ? "quick-draft" : "draft"), JSON.stringify(draft));

@@ -5,6 +5,6 @@ export function operationsScreenPaths(pathname: string) {
     board: overNavigation ? "/navigation-operations" : "/(tabs)/operations",
     compose: overNavigation ? "/navigation-operations/compose" : "/(tabs)/operations/compose",
     map: overNavigation ? "/navigation-operations/map" : "/(tabs)/operations/map",
-    reportContent: overNavigation ? "/navigation-operations/report-content" : "/(tabs)/profile/report-content",
+    reportContent: overNavigation ? "/navigation-operations/report-content" : "/(tabs)/operations/report-content",
   } as const;
 }

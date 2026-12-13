@@ -5,6 +5,7 @@ import {
   Alert,
   Keyboard,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,6 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Location from "expo-location";
 import { OperationsAreaPicker } from "@/components/operations-area-picker";
 import { AppButton } from "@/components/ui/app-button";
+import { AppIcon } from "@/components/ui/app-icon";
 import { AppCard } from "@/components/ui/app-card";
 import { useAppTheme } from "@/context/theme-context";
 import {
@@ -29,7 +31,6 @@ import {
   readOperationsDraft,
   validateOperationsDraft,
   writeOperationsDraft,
-  type OperationsCategory,
   type OperationsDraft,
 } from "@/utils/operations-board";
 import {
@@ -45,7 +46,11 @@ import { supabase } from "@/utils/supabase";
 import { searchSavedStops } from "@/utils/saved-stop-search";
 import { refreshCurrentDrivingSnapshot } from "@/utils/operations-driving-alerts";
 
-type ExpirationChoice = "2h" | "4h" | "today" | "custom";
+const expirationOptions = [
+  { value: "2h", label: "2 hours", expires: () => expirationAfterHours(2) },
+  { value: "4h", label: "4 hours", expires: () => expirationAfterHours(4) },
+  { value: "today", label: "End of today", expires: endOfLocalDay },
+] as const;
 type StopResult = {
   id: string;
   name: string;
@@ -78,6 +83,7 @@ export default function OperationsComposeScreen() {
     editId?: string;
     quickDraft?: string;
     quickReport?: string;
+    reportScrollY?: string;
     latitude?: string;
     longitude?: string;
   }>();
@@ -99,6 +105,7 @@ export default function OperationsComposeScreen() {
   const chooseArea = async (scopeId: string) => {
     const selected = postingAreas.find((item) => item.scope_id === scopeId);
     if (!selected) return;
+    if (selected.slug !== areaSlug) updateStopSearch("");
     setAreaSlug(selected.slug);
     if (userId) {
       try { setRecentAreaIds(await rememberRecentOperationsArea(userId, scopeId)); }
@@ -134,10 +141,10 @@ export default function OperationsComposeScreen() {
     }).catch(() => {});
     return () => { current = false; };
   }, [userId, areaPickerOpen]);
-  const [category, setCategory] = useState<OperationsCategory>(quickReport?.category ?? "weather_road_conditions");
+  const [category, setCategory] = useState<OperationsDraft["category"]>(quickReport?.category ?? "");
   const [message, setMessage] = useState<string>(quickReport?.message ?? "");
   const [expiresAt, setExpiresAt] = useState(endOfLocalDay());
-  const [expirationChoice, setExpirationChoice] = useState<ExpirationChoice>("today");
+  const [expirationChoice, setExpirationChoice] = useState<NonNullable<OperationsDraft["expirationChoice"]>>("today");
   const [latitude, setLatitude] = useState<number | undefined>(
     params.latitude ? Number(params.latitude) : undefined,
   );
@@ -148,9 +155,24 @@ export default function OperationsComposeScreen() {
   const [stopName, setStopName] = useState<string | undefined>();
   const [stopAddress, setStopAddress] = useState<string | undefined>();
   const [stopSearch, setStopSearch] = useState("");
-  const [stopResults, setStopResults] = useState<StopResult[]>([]);
+  const [stopResults, setStopResults] = useState<StopResult[] | null>(null);
   const [searchingStops, setSearchingStops] = useState(false);
-  const [searchedStops, setSearchedStops] = useState(false);
+  const activeSearch = useRef<AbortController | null>(null);
+  useEffect(() => () => activeSearch.current?.abort(), []);
+  const updateStopSearch = (value: string) => {
+    activeSearch.current?.abort();
+    activeSearch.current = null;
+    setStopSearch(value);
+    setStopResults(null);
+    setSearchingStops(false);
+  };
+  const removeAttachment = () => {
+    setStopId(undefined);
+    setStopName(undefined);
+    setStopAddress(undefined);
+    setLatitude(undefined);
+    setLongitude(undefined);
+  };
   const [reviewing, setReviewing] = useState(false);
   const [hasSimilarUpdate, setHasSimilarUpdate] = useState(false);
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
@@ -196,6 +218,12 @@ export default function OperationsComposeScreen() {
   const loadedEditRef = useRef<{ id: string; userId: string } | null>(null);
   const [messageFocused, setMessageFocused] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
+  const [initialOffset] = useState(() => {
+    const y = Number(params.reportScrollY);
+    return { x: 0, y: Number.isFinite(y) && y > 0 ? y : 0 };
+  });
+  const reportScrollY = useRef(initialOffset.y);
+  const restoringScroll = useRef(initialOffset.y > 0);
   const messageFieldYRef = useRef(0);
   const stopSearchYRef = useRef(0);
   const focusedFieldRef = useRef<"message" | "search" | null>(null);
@@ -321,7 +349,7 @@ export default function OperationsComposeScreen() {
           setCategory(draft.category);
           setMessage(draft.message);
           setExpiresAt(draft.expiresAt);
-          setExpirationChoice("custom");
+          setExpirationChoice(draft.expirationChoice ?? "custom");
           setLatitude(params.latitude ? Number(params.latitude) : draft.latitude);
           setLongitude(params.longitude ? Number(params.longitude) : draft.longitude);
           setStopId(params.latitude ? undefined : draft.stopId);
@@ -341,13 +369,14 @@ export default function OperationsComposeScreen() {
       category,
       message,
       expiresAt,
+      expirationChoice,
       latitude,
       longitude,
       stopId,
       stopName,
       stopAddress,
     }),
-    [areaSlug, category, message, expiresAt, latitude, longitude, stopId, stopName, stopAddress],
+    [areaSlug, category, message, expiresAt, expirationChoice, latitude, longitude, stopId, stopName, stopAddress],
   );
   const latestDraft = useRef(draft);
   useEffect(() => {
@@ -360,11 +389,17 @@ export default function OperationsComposeScreen() {
   const locationRequired =
     selectedCategory?.pinRequired || ["delivery_access", "customer_notice"].includes(category);
   const openLocationPicker = async () => {
+    const scrollY = Math.max(0, reportScrollY.current);
     Keyboard.dismiss();
     if (userId) await writeOperationsDraft(userId, draft, quickDraft);
     router.replace({
       pathname: paths.map,
-      params: { area: areaSlug, pickLocation: "true", ...(quickDraft ? { quickDraft: "1" } : {}) },
+      params: {
+        area: areaSlug,
+        pickLocation: "true",
+        reportScrollY: String(scrollY),
+        ...(quickDraft ? { quickDraft: "1" } : {}),
+      },
     } as never);
   };
   const searchStops = async () => {
@@ -379,8 +414,11 @@ export default function OperationsComposeScreen() {
       Alert.alert("Areas unavailable", "Wait for the Operations areas to load, then try again.");
       return;
     }
+    activeSearch.current?.abort();
+    const controller = new AbortController();
+    activeSearch.current = controller;
     setSearchingStops(true);
-    setSearchedStops(true);
+    setStopResults(null);
     try {
       const data = await searchSavedStops<StopResult>({
         p_search_text: query,
@@ -388,16 +426,19 @@ export default function OperationsComposeScreen() {
         p_center_lng: center.longitude,
         p_radius_meters: 80467.2,
         p_result_limit: 8,
-      });
-      setStopResults(data);
+      }, controller.signal);
+      if (!controller.signal.aborted) setStopResults(data);
     } catch (error) {
-      setSearchedStops(false);
+      if (controller.signal.aborted) return;
       Alert.alert(
         "Could not search stops",
         error instanceof Error ? error.message : "Please try again.",
       );
     } finally {
-      setSearchingStops(false);
+      if (!controller.signal.aborted) {
+        activeSearch.current = null;
+        setSearchingStops(false);
+      }
     }
   };
   const prepareReview = async () => {
@@ -479,6 +520,9 @@ export default function OperationsComposeScreen() {
     if (paths.overNavigation) router.back();
     else router.replace({ pathname: paths.board, params: { area: areaSlug } } as never);
   };
+  const outline = [styles.action, { borderColor: colors.accentStrong }];
+  const chosen = { backgroundColor: colors.accentMuted, borderColor: colors.accentStrong };
+  const selectedArea = postingAreas.find((item) => item.slug === areaSlug);
   if (params.editId && (!draftReady || loadedEditId !== params.editId)) {
     return (
       <View style={[styles.screen, { paddingTop: insets.top, backgroundColor: colors.background }]}>
@@ -488,12 +532,14 @@ export default function OperationsComposeScreen() {
             {editLoadError ?? "Loading your update…"}
           </Text>
           {editLoadError ? (
-            <AppButton onPress={() => setEditLoadAttempt((attempt) => attempt + 1)}>
+            <AppButton size="compact" style={styles.action} onPress={() => setEditLoadAttempt((attempt) => attempt + 1)}>
               Try Again
             </AppButton>
           ) : null}
           <AppButton
-            variant="secondary"
+            variant="tertiary"
+            size="compact"
+            style={styles.action}
             onPress={() => router.replace(paths.board as never)}
           >
             Back to Operations
@@ -518,7 +564,9 @@ export default function OperationsComposeScreen() {
                 before posting another.
               </Text>
               <AppButton
-                variant="secondary"
+                variant="tertiary"
+                size="compact"
+                style={styles.action}
                 onPress={() =>
                   router.replace({
                     pathname: paths.board,
@@ -548,10 +596,10 @@ export default function OperationsComposeScreen() {
             <Text style={{ color: colors.textSecondary }}>{formatExpiration(expiresAt)}</Text>
           </AppCard>
           <View style={[styles.footer, usesAccessibilityLayout && styles.stackedFooter]}>
-            <AppButton variant="secondary" onPress={() => setReviewing(false)}>
+            <AppButton variant="secondary" size="compact" style={outline} onPress={() => setReviewing(false)}>
               Edit
             </AppButton>
-            <AppButton loading={saving} onPress={() => void submit()}>
+            <AppButton size="compact" style={styles.action} loading={saving} onPress={() => void submit()}>
               {hasSimilarUpdate ? "Post Anyway" : "Post Update"}
             </AppButton>
           </View>
@@ -561,25 +609,45 @@ export default function OperationsComposeScreen() {
   }
   return (
     <View style={[styles.screen, { paddingTop: insets.top, backgroundColor: colors.background }]}>
+      <View style={[styles.formHeader, { borderBottomColor: colors.border }]}>
+        <Text accessibilityRole="header" style={[styles.title, styles.formTitle, { color: colors.textPrimary }]}>
+          {params.editId ? "Edit Update" : "Post Update"}
+        </Text>
+        <AppButton variant="tertiary" size="compact" style={styles.action} onPress={() => router.back()}>
+          Cancel
+        </AppButton>
+      </View>
       <ScrollView
         ref={scrollViewRef}
-        onContentSizeChange={revealFocusedField}
+        contentOffset={initialOffset}
+        scrollEventThrottle={16}
+        onScroll={({ nativeEvent }) => {
+          reportScrollY.current = nativeEvent.contentOffset.y;
+          if (Math.abs(reportScrollY.current - initialOffset.y) < 1) restoringScroll.current = false;
+        }}
+        onTouchStart={() => { restoringScroll.current = false; }}
+        onContentSizeChange={() => {
+          // The restored draft can change the form height after the first layout.
+          if (restoringScroll.current && !focusedFieldRef.current) {
+            scrollViewRef.current?.scrollTo({ ...initialOffset, animated: false });
+          } else {
+            revealFocusedField();
+          }
+        }}
         automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
         contentContainerStyle={[styles.content, { paddingBottom: 48 + keyboardHeight }]}
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={[styles.title, { color: colors.textPrimary }]}>
-          {params.editId ? "Edit Update" : "Post Update"}
-        </Text>
         {!params.editId ? (
           <>
-            <Text style={[styles.label, { color: colors.textPrimary }]}>Area</Text>
+            <Text style={[styles.label, { color: colors.textPrimary }]}>Reporting Area</Text>
             <AppButton
-              accessibilityLabel={`Posting area, ${postingAreas.find((a) => a.slug === areaSlug)?.display_name ?? "Choose area"}`}
+              accessibilityLabel={`Reporting area, ${selectedArea?.display_name ?? "Choose area"}`}
               accessibilityState={{ expanded: areaPickerOpen }}
               disabled={!postingAreas.length}
-              fullWidth
+              size="compact"
+              style={outline}
               variant="secondary"
               onPress={() => {
                 Keyboard.dismiss();
@@ -587,38 +655,53 @@ export default function OperationsComposeScreen() {
                 setAreaPickerOpen(true);
               }}
             >
-              {(() => {
-                const selected = postingAreas.find((a) => a.slug === areaSlug);
-                return selected
-                  ? `${selected.state_code} · ${selected.display_name} ›`
-                  : "Choose area ›";
-              })()}
+              <Text style={[styles.actionLabel, { color: postingAreas.length ? colors.textPrimary : colors.disabled }]}>
+                {selectedArea ? `${selectedArea.state_code} · ${selectedArea.display_name} ›` : "Choose area ›"}
+              </Text>
             </AppButton>
+            <Text style={[styles.areaHint, { color: colors.textSecondary }]}>
+              Tap to change reporting area.
+            </Text>
             <OperationsAreaPicker
               {...{ areaPickerOpen, areaPickerView, setAreaPickerView, closeAreaPicker,
                 directory, recentAreas, locatingArea, chooseNearbyArea, chooseArea }}
-              area={postingAreas.find((item) => item.slug === areaSlug)?.scope_id ?? ""}
+              area={selectedArea?.scope_id ?? ""}
             />
           </>
         ) : null}
         <Text style={[styles.label, { color: colors.textPrimary }]}>Category</Text>
-        <View style={styles.wrap}>
-          {OPERATIONS_CATEGORIES.map((c) => (
-            <AppButton
-              accessibilityState={{ selected: category === c.value }}
-              key={c.value}
-              size="compact"
-              disabled={
-                Boolean(params.editId) &&
-                latitude == null &&
-                (c.pinRequired || ["delivery_access", "customer_notice"].includes(c.value))
-              }
-              variant={category === c.value ? "primary" : "secondary"}
-              onPress={() => setCategory(c.value)}
-            >
-              {c.label}
-            </AppButton>
-          ))}
+        <View
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Category"
+          style={[styles.categories, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}
+        >
+          {OPERATIONS_CATEGORIES.map((item, index) => {
+            const checked = category === item.value;
+            const disabled = Boolean(params.editId) && latitude == null &&
+              (item.pinRequired || ["delivery_access", "customer_notice"].includes(item.value));
+            return (
+              <Pressable
+                key={item.value}
+                accessibilityRole="radio"
+                accessibilityLabel={item.label}
+                accessibilityState={{ checked, disabled }}
+                disabled={disabled}
+                onPress={() => setCategory(item.value)}
+                style={({ pressed }) => [
+                  styles.categoryRow,
+                  index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+                  (checked || pressed) && { backgroundColor: colors.accentMuted },
+                ]}
+              >
+                <Text style={[styles.categoryLabel, { color: disabled ? colors.disabled : colors.textPrimary }]}>
+                  {item.label}
+                </Text>
+                <View style={[styles.radio, { borderColor: checked ? colors.accentStrong : colors.disabled }]}>
+                  {checked ? <View style={[styles.radioDot, { backgroundColor: colors.accentStrong }]} /> : null}
+                </View>
+              </Pressable>
+            );
+          })}
         </View>
         <View
           onLayout={(event) => {
@@ -674,175 +757,190 @@ export default function OperationsComposeScreen() {
               ]}
             >
               <View style={styles.locationCopy}>
-                <Text style={[styles.locationTitle, { color: colors.textPrimary }]}>
-                  {latitude != null
-                    ? "Location selected"
-                    : locationRequired
-                      ? "Location required"
-                      : "Location optional"}
-                </Text>
-                <Text style={[styles.locationDetail, { color: colors.textSecondary }]}>
-                  {latitude != null
-                    ? "This condition will appear at the selected point on the map."
-                    : locationRequired
-                      ? `${selectedCategory?.label ?? "This category"} needs an exact map location.`
-                      : "Add a map location if it would help other drivers."}
-                </Text>
+                {stopId ? (
+                  <>
+                    <Text style={[styles.locationTitle, { color: colors.textPrimary }]}>
+                      {stopName ? displayStopName(stopName) : "Attached FreightIQ stop"}
+                    </Text>
+                    {stopAddress ? (
+                      <Text style={[styles.locationDetail, { color: colors.textSecondary }]}>
+                        {operationsDisplayAddress(stopAddress)}
+                      </Text>
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <Text style={[styles.locationTitle, { color: colors.textPrimary }]}>
+                      {latitude != null
+                        ? "Location selected"
+                        : !selectedCategory
+                          ? "Map location"
+                          : locationRequired ? "Location required" : "Location optional"}
+                    </Text>
+                    <Text style={[styles.locationDetail, { color: colors.textSecondary }]}>
+                      {latitude != null
+                        ? "This condition will appear at the selected point on the map."
+                        : !selectedCategory
+                          ? "Choose a category to see if a location is required."
+                          : locationRequired
+                            ? `${selectedCategory.label} needs an exact map location.`
+                            : "Add a map location if it would help other drivers."}
+                    </Text>
+                  </>
+                )}
               </View>
-              <AppButton
-                size="compact"
-                variant="secondary"
-                onPress={() => void openLocationPicker()}
-              >
-                {latitude != null ? "Change Location" : "Set Location on Map"}
-              </AppButton>
-            </View>
-            <View
-              style={styles.stopSearch}
-              onLayout={(event) => {
-                stopSearchYRef.current = event.nativeEvent.layout.y;
-              }}
-            >
-              <Text style={[styles.locationTitle, { color: colors.textPrimary }]}>
-                Or attach a FreightIQ stop
-              </Text>
-              <View
-                style={[styles.stopSearchRow, usesAccessibilityLayout && styles.stackedSearchRow]}
-              >
-                <TextInput
-                  accessibilityLabel="Search FreightIQ stops"
-                  returnKeyType="search"
-                  onFocus={() => {
-                    setSearchFocused(true);
-                    focusedFieldRef.current = "search";
-                    requestAnimationFrame(revealFocusedField);
-                  }}
-                  onBlur={() => {
-                    setSearchFocused(false);
-                    focusedFieldRef.current = null;
-                  }}
-                  value={stopSearch}
-                  onChangeText={(value) => {
-                    setStopSearch(value);
-                    setSearchedStops(false);
-                  }}
-                  onSubmitEditing={() => void searchStops()}
-                  placeholder="Name or address"
-                  placeholderTextColor={colors.disabled}
-                  style={[
-                    styles.stopSearchInput,
-                    {
-                      color: colors.textPrimary,
-                      backgroundColor: colors.surfaceElevated,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                />
+              <View style={styles.locationActions}>
                 <AppButton
-                  loading={searchingStops}
                   size="compact"
                   variant="secondary"
-                  onPress={() => void searchStops()}
+                  style={outline}
+                  onPress={() => void openLocationPicker()}
                 >
-                  Search
+                  {latitude != null ? "Change Location" : "Set Location on Map"}
                 </AppButton>
+                {stopId || latitude != null ? (
+                  <AppButton
+                    variant="secondary"
+                    size="compact"
+                    style={[styles.action, { borderColor: colors.danger }]}
+                    textStyle={{ color: colors.danger }}
+                    onPress={removeAttachment}
+                  >
+                    {stopId ? "Remove Stop" : "Remove Location"}
+                  </AppButton>
+                ) : null}
               </View>
-              {searchFocused ? (
-                <AppButton onPress={Keyboard.dismiss} size="compact" variant="tertiary">
-                  Done Typing
-                </AppButton>
-              ) : null}
-              {stopResults.map((stop) => (
-                <AppButton
-                  accessibilityLabel={`Attach ${stop.name}${stop.address ? ` at ${operationsDisplayAddress(stop.address)}` : ""}`}
-                  accessibilityState={{ selected: stopId === stop.id }}
-                  key={stop.id}
-                  variant={stopId === stop.id ? "primary" : "secondary"}
-                  onPress={() => {
-                    setStopId(stop.id);
-                    setStopName(stop.name);
-                    setStopAddress(stop.address ?? undefined);
-                    setLatitude(stop.lat);
-                    setLongitude(stop.lng);
-                  }}
-                >
-                  {`${displayStopName(stop.name)}${stop.address ? ` · ${operationsDisplayAddress(stop.address)}` : ""}`}
-                </AppButton>
-              ))}
-              {searchedStops && !searchingStops && stopResults.length === 0 ? (
-                <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>
-                  No FreightIQ stops found. Try a different name or address, or set the location on
-                  the map.
-                </Text>
-              ) : null}
-              {stopId ? (
-                <AppButton
-                  variant="tertiary"
-                  size="compact"
-                  onPress={() => {
-                    setStopId(undefined);
-                    setStopName(undefined);
-                    setStopAddress(undefined);
-                    setLatitude(undefined);
-                    setLongitude(undefined);
-                  }}
-                >
-                  Remove Stop
-                </AppButton>
-              ) : null}
             </View>
+            {!stopId ? (
+              <View
+                style={styles.stopSearch}
+                onLayout={(event) => {
+                  stopSearchYRef.current = event.nativeEvent.layout.y;
+                }}
+              >
+                <Text style={[styles.locationTitle, { color: colors.textPrimary }]}>
+                  Or attach a FreightIQ stop
+                </Text>
+                <View
+                  style={[styles.stopSearchRow, usesAccessibilityLayout && styles.stackedSearchRow]}
+                >
+                  <View style={[
+                    styles.searchField,
+                    !usesAccessibilityLayout && styles.flexField,
+                    { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                  ]}>
+                    <TextInput
+                      accessibilityLabel="Search FreightIQ stops"
+                      returnKeyType="search"
+                      onFocus={() => {
+                        setSearchFocused(true);
+                        focusedFieldRef.current = "search";
+                        requestAnimationFrame(revealFocusedField);
+                      }}
+                      onBlur={() => {
+                        setSearchFocused(false);
+                        focusedFieldRef.current = null;
+                      }}
+                      value={stopSearch}
+                      onChangeText={updateStopSearch}
+                      onSubmitEditing={() => void searchStops()}
+                      placeholder="Name or address"
+                      placeholderTextColor={colors.disabled}
+                      style={[styles.stopSearchInput, { color: colors.textPrimary }]}
+                    />
+                    {stopSearch.length > 0 ? (
+                      <AppButton
+                        accessibilityLabel="Clear stop search"
+                        size="icon"
+                        variant="tertiary"
+                        onPress={() => {
+                          updateStopSearch("");
+                          Keyboard.dismiss();
+                        }}
+                      >
+                        <View style={[styles.clearIcon, { backgroundColor: colors.textSecondary }]}>
+                          <AppIcon name="close" size={16} color={colors.surfaceElevated} />
+                        </View>
+                      </AppButton>
+                    ) : null}
+                  </View>
+                  <AppButton
+                    loading={searchingStops}
+                    size="compact"
+                    variant="secondary"
+                    style={outline}
+                    onPress={() => void searchStops()}
+                  >
+                    Search
+                  </AppButton>
+                </View>
+                {searchFocused ? (
+                  <AppButton onPress={Keyboard.dismiss} size="compact" variant="tertiary">
+                    Done Typing
+                  </AppButton>
+                ) : null}
+                {stopResults?.map((stop) => (
+                  <AppButton
+                    accessibilityLabel={`Attach ${stop.name}${stop.address ? ` at ${operationsDisplayAddress(stop.address)}` : ""}`}
+                    key={stop.id}
+                    variant="secondary"
+                    size="compact"
+                    style={styles.stopResult}
+                    onPress={() => {
+                      updateStopSearch("");
+                      setStopId(stop.id);
+                      setStopName(stop.name);
+                      setStopAddress(stop.address ?? undefined);
+                      setLatitude(stop.lat);
+                      setLongitude(stop.lng);
+                    }}
+                  >
+                    <Text style={[styles.categoryLabel, { color: colors.textPrimary }]}>
+                      {displayStopName(stop.name)}
+                      {stop.address ? <Text style={{ color: colors.textSecondary, fontWeight: "400" }}>{`\n${operationsDisplayAddress(stop.address)}`}</Text> : null}
+                    </Text>
+                  </AppButton>
+                ))}
+                {stopResults?.length === 0 ? (
+                  <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>
+                    No FreightIQ stops found. Try a different name or address, or set the location on
+                    the map.
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
           </>
         ) : null}
         <Text style={[styles.label, { color: colors.textPrimary }]}>Expires</Text>
         <View style={styles.wrap}>
-          <AppButton
-            accessibilityState={{ selected: expirationChoice === "2h" }}
-            size="compact"
-            variant={expirationChoice === "2h" ? "primary" : "secondary"}
-            onPress={() => {
-              setExpirationChoice("2h");
-              setExpiresAt(expirationAfterHours(2));
-            }}
-          >
-            2 hours
-          </AppButton>
-          <AppButton
-            accessibilityState={{ selected: expirationChoice === "4h" }}
-            size="compact"
-            variant={expirationChoice === "4h" ? "primary" : "secondary"}
-            onPress={() => {
-              setExpirationChoice("4h");
-              setExpiresAt(expirationAfterHours(4));
-            }}
-          >
-            4 hours
-          </AppButton>
-          <AppButton
-            accessibilityState={{ selected: expirationChoice === "today" }}
-            size="compact"
-            variant={expirationChoice === "today" ? "primary" : "secondary"}
-            onPress={() => {
-              setExpirationChoice("today");
-              setExpiresAt(endOfLocalDay());
-            }}
-          >
-            End of today
-          </AppButton>
+          {expirationOptions.map((option) => (
+            <AppButton
+              key={option.value}
+              accessibilityState={{ selected: expirationChoice === option.value }}
+              size="compact"
+              variant="secondary"
+              style={[styles.expirationOption, expirationChoice === option.value && chosen]}
+              onPress={() => {
+                setExpirationChoice(option.value);
+                setExpiresAt(option.expires());
+              }}
+            >
+              {option.label}
+            </AppButton>
+          ))}
         </View>
         <Text style={[styles.expirationSummary, { color: colors.textSecondary }]}>
           {formatExpiration(expiresAt)}
         </Text>
-        <View style={[styles.footer, usesAccessibilityLayout && styles.stackedFooter]}>
-          <AppButton variant="secondary" onPress={() => router.back()}>
-            Cancel
-          </AppButton>
-          <AppButton
-            loading={saving || checkingDuplicates}
-            onPress={() => void (params.editId ? submit() : prepareReview())}
-          >
-            {params.editId ? "Save Changes" : "Review Update"}
-          </AppButton>
-        </View>
+        <AppButton
+          size="compact"
+          variant={params.editId ? "primary" : "secondary"}
+          style={[params.editId ? styles.action : outline, styles.formAction]}
+          loading={saving || checkingDuplicates}
+          onPress={() => void (params.editId ? submit() : prepareReview())}
+        >
+          {params.editId ? "Save Changes" : "Review Update"}
+        </AppButton>
       </ScrollView>
     </View>
   );
@@ -851,8 +949,31 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { padding: 20, gap: 12, paddingBottom: 48 },
   title: { fontSize: 28, fontWeight: "800", marginBottom: 8 },
+  formHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingLeft: 20,
+    paddingRight: 8,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  formTitle: { flex: 1, marginBottom: 0 },
+  formAction: { marginTop: 20 },
   label: { fontSize: 16, fontWeight: "800", marginTop: 8 },
+  areaHint: { fontSize: 14, textAlign: "center", marginTop: -6 },
+  action: { alignSelf: "center", borderRadius: 24, maxWidth: "100%" },
+  actionLabel: { fontSize: 16, fontWeight: "700", textAlign: "center", flexShrink: 1, paddingVertical: 8 },
+  categories: { borderWidth: 1, borderRadius: 14, overflow: "hidden" },
+  categoryRow: {
+    flexDirection: "row", alignItems: "center", minHeight: 44,
+    paddingHorizontal: 14, paddingVertical: 10, gap: 12,
+  },
+  categoryLabel: { flex: 1, fontSize: 16, fontWeight: "600" },
+  radio: { width: 20, height: 20, borderWidth: 2, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  radioDot: { width: 10, height: 10, borderRadius: 5 },
+  stopResult: { paddingVertical: 10, borderRadius: 14 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  expirationOption: { borderRadius: 24, paddingHorizontal: 8, maxWidth: "100%" },
   messageField: { gap: 12 },
   messageFooter: {
     minHeight: 44,
@@ -874,24 +995,27 @@ const styles = StyleSheet.create({
     gap: 12,
     padding: 14,
   },
+  locationActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 },
   locationCopy: { gap: 4 },
   locationTitle: { fontSize: 16, fontWeight: "800" },
   locationDetail: { fontSize: 15, lineHeight: 20 },
   stopSearch: { gap: 10 },
   stopSearchRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   stackedSearchRow: { alignItems: "stretch", flexDirection: "column" },
+  searchField: { flexDirection: "row", alignItems: "center", borderWidth: 1, borderRadius: 10 },
+  flexField: { flex: 1 },
+  clearIcon: { width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   stopSearchInput: {
     flex: 1,
     minHeight: 44,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
+    paddingLeft: 12,
+    paddingRight: 4,
     fontSize: 16,
   },
   reviewCard: { gap: 10 },
   reviewHeading: { fontSize: 18, fontWeight: "800" },
   reviewMessage: { fontSize: 17, lineHeight: 24 },
-  footer: { flexDirection: "row", justifyContent: "flex-end", gap: 12, marginTop: 20 },
-  stackedFooter: { alignItems: "stretch", flexDirection: "column" },
+  footer: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 12, marginTop: 20 },
+  stackedFooter: { alignItems: "center", flexDirection: "column" },
   expirationSummary: { fontSize: 15, fontWeight: "600" },
 });

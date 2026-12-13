@@ -19,10 +19,12 @@ import {
   type CollectionCursor,
 } from "@/utils/collection-pages";
 
-type CollectionKind = "city" | "driver";
+export type CollectionParams =
+  | { kind: "city"; city: string; stateCode: string; countryCode: string; stopCount: string }
+  | { kind: "driver"; contributorId: string; username: string; stopCount: string };
 type CollectionView = "list" | "map";
 
-type CollectionStop = {
+export type CollectionStop = {
   id: string;
   name: string;
   address: string | null;
@@ -86,7 +88,34 @@ function mapRegion(stops: CollectionStop[]): Region {
 export default function SearchCollectionScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
+  function openStop(stop: CollectionStop) {
+    router.push({
+      pathname: "/(tabs)/(map)",
+      params: {
+        collectionStopId: stop.id,
+        collectionStopName: stop.name,
+        collectionStopAddress: stop.address ?? "",
+        collectionStopLat: String(stop.lat),
+        collectionStopLng: String(stop.lng),
+        returnToCollection: "1",
+      },
+    });
+  }
+
+  return <SearchCollection params={params} onBack={() => router.back()} openStop={openStop} />;
+}
+
+// Add Stop already lives in a route sheet. Let that sheet own Back and preview navigation.
+export function SearchCollection({ params, onBack, openStop, embedded = false, hidden = false }: {
+  params: Record<string, string | string[] | undefined>;
+  onBack: () => void;
+  openStop: (stop: CollectionStop) => void;
+  embedded?: boolean;
+  hidden?: boolean;
+}) {
   const safeAreaInsets = useSafeAreaInsets();
+  const lastRegion = useRef<Region | null>(null);
+  const [savedRegion, setSavedRegion] = useState<Region | null>(null);
   const { colors } = useAppTheme();
   const mapRef = useRef<MapView | null>(null);
   const mapReadyRef = useRef(false);
@@ -97,7 +126,7 @@ export default function SearchCollectionScreen() {
   const requestIdRef = useRef(0);
   const requestInFlightRef = useRef(false);
 
-  const kind: CollectionKind = firstParam(params.kind) === "driver" ? "driver" : "city";
+  const kind = firstParam(params.kind) === "driver" ? "driver" : "city";
   const city = firstParam(params.city);
   const stateCode = firstParam(params.stateCode);
   const countryCode = firstParam(params.countryCode) || "US";
@@ -207,6 +236,8 @@ export default function SearchCollectionScreen() {
   );
 
   useEffect(() => {
+    lastRegion.current = null;
+    setSavedRegion(null);
     setStops([]);
     setNextCursor(null);
     void loadCollection();
@@ -214,20 +245,6 @@ export default function SearchCollectionScreen() {
       requestIdRef.current += 1;
     };
   }, [loadCollection]);
-
-  function openStop(stop: CollectionStop) {
-    router.push({
-      pathname: "/(tabs)/(map)",
-      params: {
-        collectionStopId: stop.id,
-        collectionStopName: stop.name,
-        collectionStopAddress: stop.address ?? "",
-        collectionStopLat: String(stop.lat),
-        collectionStopLng: String(stop.lng),
-        returnToCollection: "1",
-      },
-    });
-  }
 
   function contributionSummary(stop: CollectionStop) {
     const parts: string[] = [];
@@ -265,11 +282,12 @@ export default function SearchCollectionScreen() {
     <View
       style={[
         styles.screen,
-        { backgroundColor: colors.background, paddingTop: safeAreaInsets.top },
+        { backgroundColor: colors.background, paddingTop: embedded ? 0 : safeAreaInsets.top },
+        hidden && { display: "none" },
       ]}
     >
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
-        <DestinationBackButton label="Back to Search Results" onPress={() => router.back()} />
+        <DestinationBackButton label="Back to Search Results" onPress={onBack} />
         <View style={styles.headingCopy}>
           <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>
             {title}
@@ -281,7 +299,10 @@ export default function SearchCollectionScreen() {
       <View style={styles.controls}>
         <AppSegmentedControl
           accessibilityLabel={`${title} collection view`}
-          onChange={setView}
+          onChange={(next) => {
+            setSavedRegion(null);
+            setView(next);
+          }}
           options={COLLECTION_VIEW_OPTIONS}
           segmentStyle={styles.pill}
           value={view}
@@ -322,14 +343,15 @@ export default function SearchCollectionScreen() {
           keyboardShouldPersistTaps="handled"
           renderItem={renderStop}
         />
-      ) : (
+      ) : hidden ? null : (
         <View style={styles.mapWrap}>
           <MapView
-            initialRegion={initialRegion}
+            initialRegion={savedRegion ?? initialRegion}
+            onRegionChangeComplete={embedded ? (region) => { lastRegion.current = region; } : undefined}
             moveOnMarkerPress={false}
             onMapReady={() => {
               mapReadyRef.current = true;
-              fitLoadedStops();
+              if (!savedRegion) fitLoadedStops();
             }}
             ref={attachMap}
             style={StyleSheet.absoluteFill}
@@ -339,7 +361,10 @@ export default function SearchCollectionScreen() {
                 accessibilityLabel={`${stop.name}. Open stop preview.`}
                 coordinate={{ latitude: stop.lat, longitude: stop.lng }}
                 key={stop.id}
-                onPress={() => openStop(stop)}
+                onPress={() => {
+                  if (embedded) setSavedRegion(lastRegion.current);
+                  openStop(stop);
+                }}
                 pinColor={colors.accent}
                 stopPropagation
               />
@@ -353,7 +378,7 @@ export default function SearchCollectionScreen() {
       )}
       {!loading && stops.length > 0 ? (
         <View
-          style={[styles.controls, { paddingBottom: Math.max(safeAreaInsets.bottom, Spacing.sm) }]}
+          style={[styles.controls, { paddingBottom: embedded ? Spacing.sm : Math.max(safeAreaInsets.bottom, Spacing.sm) }]}
         >
           {errorMessage ? (
             <Text

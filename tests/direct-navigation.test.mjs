@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
+import { collectionPreviewRegion } from '../utils/collection-pages.ts';
 import { readDirectNavigation } from '../utils/direct-navigation.ts';
 
 const source = readFileSync(new URL('../app/(tabs)/(map)/index.tsx', import.meta.url), 'utf8');
@@ -127,6 +128,73 @@ test('a failed End Navigation save stays on screen and allows a retry', async ()
   assert.deepEqual(exit.result, { backs: 1, errors: 1, busy: false, ending: true });
 });
 
+
+test('city and driver searches stay inside Add Stop and still navigate on the main map', () => {
+  const begin = source.indexOf('  function openSearchCollection(');
+  const end = source.indexOf('  function openRouteCollectionStop(', begin);
+  const body = ts.transpileModule(source.slice(begin, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const create = new Function('routeAddMode', 'Keyboard', 'router', 'clearSelection', 'query', 'setQuery',
+    `${body}; let routeCollection = null;
+    function setRouteCollection(value) { routeCollection = value; }
+    return { openSearchCollection, backToRouteSearch, current: () => routeCollection };`);
+  for (const params of [
+    { kind: 'city', city: 'Telluride', stateCode: 'CO', countryCode: 'US', stopCount: '103' },
+    { kind: 'driver', contributorId: 'driver', username: 'Test Driver', stopCount: '2' },
+  ]) {
+    const pushes = [];
+    const router = { push: value => pushes.push(value) };
+    const query = params.kind === 'city' ? 'tell' : 'test';
+    let restored;
+    const sheet = create(true, { dismiss() {} }, router, () => {}, query, value => { restored = value; });
+    sheet.openSearchCollection(params);
+    assert.deepEqual(sheet.current(), { params, query });
+    sheet.backToRouteSearch();
+    assert.equal(sheet.current(), null);
+    assert.equal(restored, query);
+    assert.deepEqual(pushes, []);
+    const map = create(false, { dismiss() {} }, router);
+    map.openSearchCollection(params);
+    assert.deepEqual(pushes, [{ pathname: './search-collection', params }]);
+  }
+});
+
+test('Add Stop can focus on entry without refocusing over a city or driver preview on iOS', () => {
+  const label = source.indexOf('accessibilityLabel="Search stops, cities, or drivers"');
+  const input = source.slice(source.lastIndexOf('<TextInput', label), source.indexOf('/>', label));
+  const expression = input.match(/autoFocus=\{([^}]+)\}/)?.[1];
+  assert.ok(expression);
+  const autoFocus = new Function('routeAddMode', 'routeCollection', `return ${expression};`);
+  assert.equal(autoFocus(false, null), false);
+  assert.equal(autoFocus(true, null), true);
+  for (const kind of ['city', 'driver']) {
+    assert.equal(autoFocus(true, { params: { kind } }), false);
+  }
+});
+
+test('a city stop opens a centered preview before an explicit Add to Route saves it once', async () => {
+  const preview = source.slice(source.indexOf('  function openRouteCollectionStop('), source.indexOf('  function selectFreightIqSearchResult('));
+  const add = source.slice(source.indexOf('  async function addSelectedStopToRoute('), source.indexOf('  function onPressCluster('));
+  const body = ts.transpileModule(preview + add, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const stop = { id: 'warehouse', name: 'Warehouse', lat: 37.94, lng: -107.81, address: 'Telluride, CO' };
+  const writes = [];
+  const events = [];
+  let camera;
+  const handlers = new Function('collectionPreviewRegion', 'setMapInitialRegion', 'addStop', 'onRouteStopAdded', 'dismissPreviewCard',
+    `const routeAddMode = true, routeCollection = {}, hasUserInteractedRef = {};
+    let selectedStop;
+    function selectStop(pin) { selectedStop = pin; }
+    function setPins() {} function setRegion() {} function setQuery() {}
+    ${body}; return { openRouteCollectionStop, addSelectedStopToRoute };`)(
+    collectionPreviewRegion, region => { camera = region; },
+    async pin => { writes.push(pin); return 'added'; }, id => events.push(id), () => events.push('dismiss'),
+  );
+  handlers.openRouteCollectionStop({ ...stop, visibleReportCount: 2 });
+  assert.deepEqual(camera, collectionPreviewRegion('37.94', '-107.81'));
+  assert.deepEqual(writes, []);
+  await handlers.addSelectedStopToRoute();
+  assert.deepEqual(writes, [stop]);
+  assert.deepEqual(events, [stop.id, 'dismiss']);
+});
 
 test('Add to Route keeps searched addresses private and uses a stable destination id', async () => {
   const begin = source.indexOf('  async function addSelectedStopToRoute');

@@ -831,6 +831,8 @@ export default function OperationsBoardScreen() {
         {canPost ? (
           <AppButton
             size="compact"
+            variant="secondary"
+            style={[styles.reportButton, { borderColor: colors.accentStrong }]}
             onPress={() => {
               if (!selectedDirectoryItem?.area) {
                 Alert.alert("Choose one area", "Select a specific Operations area before posting.");
@@ -842,7 +844,6 @@ export default function OperationsBoardScreen() {
                 params: { area: selectedDirectoryItem.area.slug },
               } as never);
             }}
-            fullWidth
           >
             Report a Condition
           </AppButton>
@@ -1348,6 +1349,7 @@ const styles = StyleSheet.create({
   actions: {
     paddingHorizontal: 20,
   },
+  reportButton: { alignSelf: "center", borderRadius: 24, maxWidth: "100%" },
   feedControl: {
     flexDirection: "row",
     marginHorizontal: 20,

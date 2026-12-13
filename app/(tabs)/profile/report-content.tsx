@@ -15,6 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { Radius, Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { supabase } from "@/utils/supabase";
@@ -59,7 +60,8 @@ export default function ReportContentScreen() {
   const canBlock =
     (params.subjectType === "report" || params.subjectType === "operations_update") &&
     Boolean(params.ownerId);
-  const availableReasons = params.subjectType === "operations_update" ? operationsReasons : reasons;
+  const isOperations = params.subjectType === "operations_update";
+  const availableReasons = isOperations ? operationsReasons : reasons;
 
   async function blockContributor() {
     const { data } = await supabase.auth.getUser();
@@ -142,9 +144,16 @@ export default function ReportContentScreen() {
 
   return (
     <SafeAreaView
-      edges={["bottom"]}
+      edges={isOperations ? ["top", "bottom"] : ["bottom"]}
       style={[styles.container, { backgroundColor: colors.background }]}
     >
+      {isOperations ? (
+        <DestinationBackButton
+          label="Back to Operations"
+          chevronColor={colors.accent}
+          onPress={() => router.back()}
+        />
+      ) : null}
       <ScrollView
         ref={scrollViewRef}
         automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
@@ -153,6 +162,11 @@ export default function ReportContentScreen() {
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         keyboardShouldPersistTaps="handled"
       >
+        {isOperations ? (
+          <Text accessibilityRole="header" style={[Typography.screenTitle, { color: colors.textPrimary }]}>
+            Report Content
+          </Text>
+        ) : null}
         <Text style={[styles.intro, { color: colors.textSecondary }]}>
           Select the reason that best describes the problem. Reporting does not immediately remove
           content for other drivers.
@@ -160,16 +174,32 @@ export default function ReportContentScreen() {
 
         <AppCard contentStyle={styles.card}>
           <Text style={[styles.heading, { color: colors.textPrimary }]}>Reason</Text>
-          {availableReasons.map(([value, label]) => (
-            <AppButton
-              key={value}
-              accessibilityState={{ selected: reason === value }}
-              onPress={() => setReason(value)}
-              variant={reason === value ? "primary" : "secondary"}
-            >
-              {label}
-            </AppButton>
-          ))}
+          <View accessibilityRole="radiogroup" accessibilityLabel="Reason">
+            {availableReasons.map(([value, label], index) => {
+              const checked = reason === value;
+              return (
+                <AppButton
+                  key={value}
+                  accessibilityRole="radio"
+                  accessibilityLabel={label}
+                  accessibilityState={{ checked }}
+                  onPress={() => setReason(value)}
+                  size="compact"
+                  variant="tertiary"
+                  style={[
+                    styles.reasonRow,
+                    index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+                    checked && { backgroundColor: colors.accentMuted },
+                  ]}
+                >
+                  <Text style={[styles.reasonLabel, { color: colors.textPrimary }]}>{label}</Text>
+                  <View style={[styles.radio, { borderColor: checked ? colors.accentStrong : colors.disabled }]}>
+                    {checked ? <View style={[styles.dot, { backgroundColor: colors.accentStrong }]} /> : null}
+                  </View>
+                </AppButton>
+              );
+            })}
+          </View>
         </AppCard>
 
         <View
@@ -214,13 +244,27 @@ export default function ReportContentScreen() {
           </Text>
         </View>
 
-        <AppButton disabled={!reason} loading={submitting} onPress={() => void submitReport()}>
+        <AppButton
+          size="compact"
+          style={styles.action}
+          disabled={!reason}
+          loading={submitting}
+          onPress={() => void submitReport()}
+        >
           Submit Report
         </AppButton>
 
         {canBlock ? (
-          <AppButton onPress={() => void blockContributor()} variant="secondary">
-            Block Contributor Without Reporting
+          <AppButton
+            accessibilityLabel="Block Contributor Without Reporting"
+            onPress={() => void blockContributor()}
+            size="compact"
+            variant="secondary"
+            style={[styles.action, { borderColor: colors.danger }]}
+          >
+            <Text style={[styles.blockLabel, { color: colors.danger }]}>
+              {"Block Contributor\nWithout Reporting"}
+            </Text>
           </AppButton>
         ) : null}
       </ScrollView>
@@ -248,6 +292,12 @@ const styles = StyleSheet.create({
   content: { gap: Spacing.md, padding: Spacing.md, paddingBottom: Spacing.xl },
   intro: { ...Typography.body },
   card: { gap: Spacing.sm, padding: Spacing.md },
+  reasonRow: { borderWidth: 0, borderRadius: 0, paddingHorizontal: Spacing.sm, paddingVertical: Spacing.sm },
+  reasonLabel: { ...Typography.body, flex: 1, fontWeight: "600" },
+  radio: { width: 20, height: 20, borderWidth: 2, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  action: { alignSelf: "center", borderRadius: 24, maxWidth: "100%" },
+  blockLabel: { ...Typography.buttonLabel, flexShrink: 1, textAlign: "center", paddingVertical: Spacing.sm },
   heading: { ...Typography.sectionTitle },
   fieldGroup: { gap: Spacing.xs },
   input: {
