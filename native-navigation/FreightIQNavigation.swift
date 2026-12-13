@@ -366,6 +366,7 @@ private final class NavigationStepsDelegate: NSObject, UITableViewDelegate {
   weak var original: UITableViewDelegate?
   var format: ((UITableViewCell, IndexPath) -> Void)?
   var sectionTitle: ((Int) -> String?)?
+  var rowHeight: ((IndexPath, CGFloat) -> CGFloat)?
 
   override func responds(to selector: Selector!) -> Bool {
     super.responds(to: selector) || original?.responds(to: selector) == true
@@ -374,7 +375,7 @@ private final class NavigationStepsDelegate: NSObject, UITableViewDelegate {
     original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
   }
   func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-    UIFontMetrics.default.scaledValue(for: 132)
+    rowHeight?(indexPath, tableView.bounds.width) ?? UIFontMetrics.default.scaledValue(for: 88)
   }
   func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
     original?.tableView?(tableView, willDisplay: cell, forRowAt: indexPath)
@@ -452,6 +453,12 @@ func navigationListSections<T>(_ legs: [[T]], legIndex: Int, stepIndex: Int) -> 
   if !remaining.isEmpty { sections.append(remaining) }
   for leg in legs.dropFirst(legIndex + 1) { sections.append(Array(leg.dropFirst())) }
   return sections
+}
+
+func navigationListStopIndex(section: Int, legIndex: Int, stepIndex: Int, legStepCount: Int) -> Int {
+  // Mapbox drops the current section when no displayable maneuvers remain.
+  let currentSectionVisible = stepIndex + 2 < legStepCount
+  return legIndex + section + (currentSectionVisible ? 0 : 1)
 }
 
 // The SDK normally dismisses itself at its final destination. Arrival is only a
@@ -687,32 +694,78 @@ private final class DeliveryNavigationController: NavigationViewController {
   var stepsProgress: (() -> RouteProgress?)?
   var stepStops: [FreightIQNavigationStop] = []
 
+  private func stopForDirectionSection(_ section: Int, progress: RouteProgress) -> FreightIQNavigationStop? {
+    let stopIndex = navigationListStopIndex(section: section, legIndex: progress.legIndex,
+      stepIndex: progress.currentLegProgress.stepIndex, legStepCount: progress.currentLeg.steps.count)
+    return stepStops.indices.contains(stopIndex) ? stepStops[stopIndex] : nil
+  }
+
   private func nextStopTitle(for section: Int) -> String? {
     guard section > 0, let progress = stepsProgress?() else { return nil }
-    // Mapbox drops the current section when no displayable maneuvers remain.
-    let currentSectionVisible = progress.currentLegProgress.stepIndex + 2 < progress.currentLeg.steps.count
-    let stopIndex = progress.legIndex + section + (currentSectionVisible ? 0 : 1)
-    guard stepStops.indices.contains(stopIndex) else { return "Next stop" }
-    let stop = stepStops[stopIndex]
+    guard let stop = stopForDirectionSection(section, progress: progress) else { return "Next stop" }
     let label = (stop.street.isEmpty ? stop.name : stop.street).trimmingCharacters(in: .whitespacesAndNewlines)
     return label.isEmpty ? "Next stop" : "Next stop · \(label)"
   }
 
-  private func formatDirectionRow(_ cell: UITableViewCell, at index: IndexPath) {
-    guard let progress = stepsProgress?() else { return }
+  private func directionStep(at index: IndexPath, progress: RouteProgress) -> RouteStep? {
     let sections = navigationListSections(progress.navigationRoutes.mainRoute.route.legs.map(\.steps),
       legIndex: progress.legIndex, stepIndex: progress.currentLegProgress.stepIndex)
-    guard sections.indices.contains(index.section), sections[index.section].indices.contains(index.row),
+    guard sections.indices.contains(index.section), sections[index.section].indices.contains(index.row) else { return nil }
+    return sections[index.section][index.row]
+  }
+
+  private func expandedDirectionRoadText(_ road: String) -> String {
+    let shortName = road.replacingOccurrences(
+      of: #"\bUnited States\s+(?:Highway|Hwy\.?)\s+(?=\d)"#,
+      with: "US ", options: [.regularExpression, .caseInsensitive])
+    return abbreviatedRoadText(shortName)
+  }
+
+  private func directionRowHeight(at index: IndexPath, width: CGFloat) -> CGFloat {
+    guard let progress = stepsProgress?(), let step = directionStep(at: index, progress: progress)
+    else { return UIFontMetrics.default.scaledValue(for: 88) }
+
+    let road = navigationRoadTitle(names: step.names ?? step.exitNames,
+      codes: step.codes, destinationCodes: step.destinationCodes)
+    let isArrival = step.maneuverType == .arrive
+    let title = isArrival ? step.instructions : road.map(expandedDirectionRoadText) ?? step.instructions
+    let titleFont = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 19, weight: .semibold))
+    let distanceFont = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 24, weight: .bold))
+    let detailFont = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 14))
+    let titleWidth = max(1, width - 100)
+    let textHeight = (title as NSString).boundingRect(
+      with: CGSize(width: titleWidth, height: .greatestFiniteMagnitude),
+      options: .usesLineFragmentOrigin, attributes: [.font: titleFont], context: nil
+    ).height
+    let titleHeight = min(2 * titleFont.lineHeight, max(titleFont.lineHeight, textHeight))
+    let showsDetail = isArrival
+      ? !(stopForDirectionSection(index.section, progress: progress)?.street.isEmpty ?? true)
+      : !(step.exitCodes ?? []).isEmpty || (step.destinations ?? []).contains {
+        navigationRoadKey($0) != navigationRoadKey(road ?? title)
+      }
+    let labelsHeight = distanceFont.lineHeight + 3 + titleHeight + (showsDetail ? 3 + detailFont.lineHeight : 0)
+    // Card margins and padding are fixed. Text scales and can wrap to two lines.
+    return ceil(max(44, labelsHeight) + 34)
+  }
+
+  private func formatDirectionRow(_ cell: UITableViewCell, at index: IndexPath) {
+    guard let progress = stepsProgress?(),
+          let step = directionStep(at: index, progress: progress),
           let row = cell.subviews.compactMap({ $0 as? StepInstructionsView }).first else { return }
-    let step = sections[index.section][index.row]
     let night = styleManager?.currentStyleType == .night
     let primaryColor = night ? UIColor.white : UIColor(white: 0.098, alpha: 1)
     let secondaryColor = night ? UIColor(white: 0.77, alpha: 1) : UIColor(white: 0.216, alpha: 1)
     let road = step.maneuverType == .arrive ? nil : navigationRoadTitle(names: step.names ?? step.exitNames,
       codes: step.codes, destinationCodes: step.destinationCodes)
-    let title = road.map(abbreviatedRoadText) ?? row.primaryLabel.attributedText?.string ?? step.instructions
+    let title = road.map(expandedDirectionRoadText) ?? row.primaryLabel.attributedText?.string ?? step.instructions
     var details = (step.destinations ?? []).filter { navigationRoadKey($0) != navigationRoadKey(road ?? title) }
-    if let exits = step.exitCodes, !exits.isEmpty { details.insert("Exit " + exits.joined(separator: " / "), at: 0) }
+    if step.maneuverType == .arrive {
+      let street = stopForDirectionSection(index.section, progress: progress)?.street
+        .components(separatedBy: ",").first?.trimmingCharacters(in: .whitespacesAndNewlines)
+      details = street.flatMap { $0.isEmpty ? nil : [$0] } ?? []
+    } else if let exits = step.exitCodes, !exits.isEmpty {
+      details.insert("Exit " + exits.joined(separator: " / "), at: 0)
+    }
     let card: NavigationStepCard
     if let existing = cell.subviews.compactMap({ $0 as? NavigationStepCard }).first { card = existing }
     else {
@@ -758,6 +811,9 @@ private final class DeliveryNavigationController: NavigationViewController {
       proxy.original = table.delegate
       proxy.format = { [weak self] cell, index in self?.formatDirectionRow(cell, at: index) }
       proxy.sectionTitle = { [weak self] section in self?.nextStopTitle(for: section) }
+      proxy.rowHeight = { [weak self] index, width in
+        self?.directionRowHeight(at: index, width: width) ?? UIFontMetrics.default.scaledValue(for: 88)
+      }
       stepsDelegate = proxy
       table.delegate = proxy
       table.reloadData()
@@ -766,7 +822,8 @@ private final class DeliveryNavigationController: NavigationViewController {
     table.separatorStyle = .none
     table.decelerationRate = .normal
     table.alwaysBounceVertical = true
-    table.contentInset = UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 0)
+    table.contentInsetAdjustmentBehavior = .never
+    table.contentInset = UIEdgeInsets(top: 4, left: 0, bottom: 8, right: 0)
     banner.backgroundColor = .clear
     steps.view.backgroundColor = .clear
     for background in steps.view.subviews.compactMap({ $0 as? StepsBackgroundView }) { background.backgroundColor = .clear }
@@ -796,9 +853,10 @@ private final class DeliveryNavigationController: NavigationViewController {
       if let index = table.indexPath(for: cell) { formatDirectionRow(cell, at: index) }
     }
     let headerHeight = steps.view.convert(CGPoint.zero, to: banner).y
-    let footerHeight = max(0, steps.view.bounds.height - table.bounds.height)
+    // Keep the collapse control in its own space below the scrolling rows.
+    let footerHeight = max(54, steps.view.bounds.height - table.bounds.height)
     let topY = top.view.convert(CGPoint.zero, to: view).y
-    let availableHeight = max(0, view.bounds.height - bottomOcclusion - topY - 12)
+    let availableHeight = max(0, view.bounds.height - bottomOcclusion - topY)
     let desiredHeight = min(availableHeight, headerHeight + table.contentSize.height + footerHeight + 12)
     // Mapbox 3.34.1 expands the top banner by tying its bottom to the host's bottom.
     guard let fullHeight = view.constraints.first(where: {
@@ -874,6 +932,7 @@ private final class DeliveryNavigationController: NavigationViewController {
   }
 }
 
+
 // A rolling window preserves FreightIQ order. Native arrival never authorizes the
 // next leg; only a successfully persisted FreightIQ Complete/Skip supplies a new window.
 final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate {
@@ -901,6 +960,7 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
   private let liveActivity = NavigationLiveActivity()
   private let notificationId = "com.freightiq.navigation.maneuver"
   private static var provider: MapboxNavigationProvider { FreightIQOfflineRoute.shared.provider }
+
 
   func configure(_ next: FreightIQNavigationRequest) {
     guard next.id != request?.id else { return }
@@ -1340,7 +1400,21 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
 
   func navigationViewController(_ navigationViewController: NavigationViewController,
                                 roadNameAt location: CLLocation) -> String? {
-    guard let road = Self.provider.mapboxNavigation.navigation().currentLocationMatching?.roadName?.text else { return nil }
+    let navigation = Self.provider.mapboxNavigation.navigation()
+    if let road = navigation.currentLocationMatching?.roadName?.text.trimmingCharacters(in: .whitespacesAndNewlines),
+       !road.isEmpty {
+      return abbreviatedRoadText(road)
+    }
+
+    // Some roads only have a reference on the route step. Use the current
+    // step near the driver's location, never the road at the next turn.
+    guard !isRerouting,
+          let step = navigation.currentRouteProgress?.routeProgress.currentLegProgress.currentStep,
+          step.maneuverType != .arrive,
+          let point = step.shape?.closestCoordinate(to: location.coordinate),
+          CLLocation(latitude: point.coordinate.latitude, longitude: point.coordinate.longitude).distance(from: location) <= 15,
+          let road = navigationRoadTitle(names: step.names, codes: step.codes, destinationCodes: nil)
+    else { return nil }
     return abbreviatedRoadText(road)
   }
 
@@ -1527,12 +1601,13 @@ private final class FreightIQOfflineRoute {
     routingConfig.rerouteConfig.urlOptionsCustomization = .init(StopRestrictionSession.shared.rerouteURL)
     routingConfig.fasterRouteDetectionConfig = nil
     routingConfig.alternativeRoutesDetectionConfig = nil
-    provider = MapboxNavigationProvider(coreConfig: CoreConfig(
+    let coreConfig = CoreConfig(
       routingConfig: routingConfig,
       locationSource: .custom(FreightIQNavigationLocationInput.make()),
       multilegAdvancing: .manually { _ in false },
       tilestoreConfig: configuration
-    ))
+    )
+    provider = MapboxNavigationProvider(coreConfig: coreConfig)
     if let pending = defaults.string(forKey: pendingKey) {
       if pending != saved?.id { store.removeTileRegion(forId: pending) }
       defaults.removeObject(forKey: pendingKey)

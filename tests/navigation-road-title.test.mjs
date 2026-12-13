@@ -64,6 +64,11 @@ precondition(navigationListSections(route, legIndex: 0, stepIndex: 1) == [[dRoad
 precondition(navigationListSections([[joalan, arrival], [joalan, aberdeen, arrival]], legIndex: 0, stepIndex: 0) == [[aberdeen, arrival]])
 precondition(navigationListSections([[joalan, arrival]], legIndex: 0, stepIndex: 0).isEmpty)
 precondition(navigationListSections(route, legIndex: 9, stepIndex: 0).isEmpty)
+// The destination belongs to the leg containing the arrival, including when
+// Mapbox has dropped the current leg from the expanded list.
+precondition(navigationListStopIndex(section: 0, legIndex: 1, stepIndex: 0, legStepCount: 5) == 1)
+precondition(navigationListStopIndex(section: 1, legIndex: 1, stepIndex: 0, legStepCount: 5) == 2)
+precondition(navigationListStopIndex(section: 0, legIndex: 1, stepIndex: 3, legStepCount: 5) == 2)
 `);
     execFileSync('xcrun', ['swift', join(folder, 'Checks.swift')]);
   } finally { rmSync(folder, { recursive: true, force: true }); }

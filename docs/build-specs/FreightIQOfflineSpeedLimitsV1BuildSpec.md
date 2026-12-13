@@ -21,7 +21,7 @@ The [CDOT highway inventory](https://data.colorado.gov/Transportation/Highways-i
 | 55 to 50 mph | 6.247 | 38.090766 | -107.997177 |
 | 50 to 55 mph | 4.021 | 38.068675 | -108.025204 |
 
-Use CDOT reference point 6.247 for the westbound 55 to 50 mph transition. The field notes were approximate and helped identify which transitions to look up. The coordinates represent CDOT's published zone boundaries. The reported 40 mph area near Placerville is outside this candidate until verified.
+The original catalog used CDOT reference point 6.247 for the westbound 55 to 50 mph transition. Bundled revision 2 moves that boundary 0.3 mile earlier and the 50 to 55 boundary 0.1 mile earlier based on the December 10 westbound field test. The 60 to 55 boundary stays at 9.401. The field notes were approximate and helped identify which transitions to look up. The coordinates represent CDOT's published zone boundaries. The reported 40 mph area near Placerville is outside this candidate until verified.
 
 ## Verification
 

@@ -37,12 +37,21 @@ test('invalid direct destinations cannot become navigation requests', () => {
 
 const guidance = readFileSync(new URL('../app/active-navigation.tsx', import.meta.url), 'utf8');
 test('starting and ending a map trip never starts or ends Today’s Route', async () => {
-  const begin = guidance.indexOf('onStart={(index) => void save(async () => {');
-  const end = guidance.indexOf('})}', begin);
-  const callback = guidance.slice(begin, end + 2).replace('onStart={', '');
-  const stopBegin = guidance.indexOf('onPress={() => void save(async () => {');
-  const stopEnd = guidance.indexOf('})}', stopBegin);
-  const stopCallback = guidance.slice(stopBegin, stopEnd + 2).replace('onPress={', '');
+  const screen = ts.createSourceFile('guidance.tsx', guidance, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let callback, stopCallback;
+  function visit(node) {
+    if (ts.isJsxAttribute(node) && node.name.getText(screen) === 'onStart' &&
+        node.parent.parent.tagName.getText(screen) === 'RoutePreview') {
+      callback = node.initializer.expression.getText(screen);
+    }
+    if (ts.isVariableDeclaration(node) && node.name.getText(screen) === 'endNavigation') {
+      stopCallback = node.initializer.getText(screen);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(screen);
+  assert.ok(callback && stopCallback, 'Expected RoutePreview start and endNavigation handlers');
+  assert.match(guidance, /onPress=\{\(\) => void endNavigation\(\)\}/);
   for (const direct of [true, false]) {
     let started = 0, ended = 0, backed = 0, choice = '', pending;
     const save = (fn) => { pending = fn(); };
@@ -51,9 +60,11 @@ test('starting and ending a map trip never starts or ends Today’s Route', asyn
     start(2); await pending;
     assert.equal(started, direct ? 0 : 1);
     assert.equal(choice, 'request|2');
-    const stop = new Function('directDestination','endExecution','router','save', `return (${stopCallback});`)(
-      direct, async () => ended++, { back: () => backed++ }, save);
+    const endingNavigation = { current: false };
+    const stop = new Function('directDestination','endExecution','router','save','endingNavigation', `return (${stopCallback});`)(
+      direct, async () => ended++, { back: () => backed++ }, save, endingNavigation);
     stop(); await pending;
+    assert.equal(endingNavigation.current, true);
     assert.equal(ended, direct ? 0 : 1);
     assert.equal(backed, 1);
   }

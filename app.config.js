@@ -25,9 +25,14 @@ module.exports = ({ config }) => {
   if (enableAndroidNavigation) {
     plugins.push("./plugins/withFreightIQAndroidNavigation.js");
   }
-  if (enableNavigation || enableAndroidNavigation) {
+  if (isDevelopment || enableNavigation || enableAndroidNavigation) {
     plugins.push(["expo-build-properties", {
-      ...(enableNavigation && { ios: { enableSceneSupport: true } }),
+      ...((isDevelopment || enableNavigation) && {
+        ios: {
+          ...(enableNavigation && { enableSceneSupport: true }),
+          ...(isDevelopment && { networkInspector: false }),
+        },
+      }),
       ...(enableAndroidNavigation && {
         android: { extraMavenRepos: ["https://api.mapbox.com/downloads/v2/releases/maven"] },
       }),

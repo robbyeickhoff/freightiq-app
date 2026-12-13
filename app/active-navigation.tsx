@@ -87,6 +87,7 @@ export default function ActiveNavigationScreen() {
   const [feedbackRequest, setFeedbackRequest] = useState(0);
   const [liveLegs, setLiveLegs] = useState<{ legs: PlannedLeg[]; updatedAt: number; requestId: string } | null>(null);
   const savingRef = useRef(false);
+  const endingNavigation = useRef(false);
   const [choices, setChoices] = useState<RouteChoice[]>([]);
   const [routeChoice, setRouteChoice] = useState("");
   const stops = useMemo(() => directStop ? [directStop] : orderedNavigationStops(route), [route, directStop]);
@@ -150,15 +151,28 @@ export default function ActiveNavigationScreen() {
   }, [activeKey, isReady, userId, openedByStaleActivity]);
 
   const save = async (action: () => Promise<void>) => {
-    if (savingRef.current) return;
+    if (savingRef.current || endingNavigation.current) return;
     savingRef.current = true;
     setBusy(true);
     try { await action(); }
     catch { Alert.alert("Change not saved", "Your current stop is unchanged. Please try again."); }
     finally { savingRef.current = false; setBusy(false); }
   };
+  const endNavigation = () => save(async () => {
+    // Ending execution clears the active stop before the route write returns.
+    // Let this explicit exit own the navigation transition.
+    endingNavigation.current = true;
+    try {
+      if (!directDestination) await endExecution();
+      router.back();
+    } catch (error) {
+      endingNavigation.current = false;
+      throw error;
+    }
+  });
+
   const onState = ({ nativeEvent: event }: { nativeEvent: StateEvent }) => {
-    if (event.requestId !== request?.id || event.stopId !== active?.id) return;
+    if (endingNavigation.current || event.requestId !== request?.id || event.stopId !== active?.id) return;
     if (event.state === "reportCondition") {
       const openReport = (index: number) => {
         const report = QUICK_OPERATIONS_REPORTS[index];
@@ -214,7 +228,7 @@ export default function ActiveNavigationScreen() {
       });
     }
   };
-  if ((openedByStaleActivity || (direct === undefined && !active)) && isReady) {
+  if (!endingNavigation.current && (openedByStaleActivity || (direct === undefined && !active)) && isReady) {
     return <Redirect href="/(tabs)/route" />;
   }
 
@@ -240,7 +254,7 @@ export default function ActiveNavigationScreen() {
       <RoutePlanSheet initialMode={planMode} visible={routePlanOpen} onClose={() => setRoutePlanOpen(false)} liveLegs={liveLegs} duringGuidance />
       {intelStop ? <NavigationStopIntel stop={intelStop} duringGuidance onClose={() => setIntelStop(null)} /> : null}
       <View style={styles.map}>
-        {active && request && NavigationView ? <NavigationView style={styles.map} request={request} routeChoice={routeChoice} feedbackRequest={feedbackRequest} bottomInset={panelHeight + insets.bottom + 20} dark={colorScheme === "dark"} onState={onState} /> : null}
+        {active && request && NavigationView ? <NavigationView style={styles.map} request={request} routeChoice={routeChoice} feedbackRequest={feedbackRequest} bottomInset={panelHeight + Math.max(insets.bottom, 12) + 16} dark={colorScheme === "dark"} onState={onState} /> : null}
         {active && !guidanceStarted && choices.length === 0 ? (
           <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.background }]} />
         ) : null}
@@ -328,10 +342,7 @@ export default function ActiveNavigationScreen() {
               accessibilityRole="button"
               accessibilityState={{ disabled: busy || !isReady }}
               disabled={busy || !isReady}
-              onPress={() => void save(async () => {
-                if (!directDestination) await endExecution();
-                router.back();
-              })}
+              onPress={() => void endNavigation()}
               style={styles.action}
             >
               <AppIcon name="close" color={colors.danger} /><Text style={[styles.actionLabel, { color: colors.danger }]}>End Navigation</Text>

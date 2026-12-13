@@ -58,6 +58,7 @@ import com.mapbox.common.location.Location
 import com.mapbox.maps.plugin.locationcomponent.location
 import com.mapbox.navigation.base.trip.model.RouteLegProgress
 import com.mapbox.navigation.base.trip.model.RouteProgress
+import com.mapbox.navigation.base.trip.model.RouteProgressState
 import com.mapbox.navigation.core.arrival.ArrivalController
 import com.mapbox.navigation.core.arrival.ArrivalObserver
 import com.mapbox.navigation.core.directions.session.RoutesObserver
@@ -164,6 +165,7 @@ class AndroidGuidanceRequest : Record {
 
 class AndroidGuidanceStop : Record {
   @Field var id: String = ""
+  @Field var street: String = ""
   @Field var latitude: Double = Double.NaN
   @Field var longitude: Double = Double.NaN
 }
@@ -303,6 +305,10 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   private val stepRows = LinearLayout(context).apply {
     orientation = LinearLayout.VERTICAL
   }
+  // Hold the SDK's current route while collapsed, not a view hierarchy per turn.
+  private var routeStepsForList: List<LegStep> = emptyList()
+  private var upcomingStart = 0
+  private var upcomingStreet = ""
   private var displayedSteps: List<LegStep>? = null
   private val stepsScroll = ScrollView(context).apply {
     visibility = GONE
@@ -379,6 +385,12 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   }
 
   private fun showSteps(expanded: Boolean) {
+    if (expanded) {
+      renderUpcomingSteps()
+    } else {
+      stepRows.removeAllViews()
+      displayedSteps = null
+    }
     stepsScroll.visibility = if (expanded) VISIBLE else GONE
     stepsClose.visibility = if (expanded) VISIBLE else GONE
     guidance.background = if (expanded) null else roundedSurface(18)
@@ -539,11 +551,17 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     lastNotificationContent = null
   }
 
+  private var trackedRoadStep: LegStep? = null
+
   private val progressObserver = RouteProgressObserver { progress ->
+    trackedRoadStep = null
     val current = activeRequest ?: return@RouteProgressObserver
     val leg = progress.currentLegProgress ?: return@RouteProgressObserver
     if (leg.legIndex != 0) return@RouteProgressObserver
     val step = leg.currentStepProgress
+    if (progress.currentState == RouteProgressState.TRACKING) {
+      trackedRoadStep = step?.step?.takeUnless { it.maneuver()?.type() == "arrive" }
+    }
     val routeSteps = progress.navigationRoute.directionsRoute.legs()?.getOrNull(leg.legIndex)?.steps().orEmpty()
     // A step's maneuver is at its start. Its remaining distance leads to the next step.
     val nextStep = step?.let { routeSteps.getOrNull(it.stepIndex + 1) }
@@ -564,9 +582,15 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
       .filterNot { it.isNullOrBlank() }.joinToString(", ")
     guidance.visibility = if (instructions.text.isEmpty()) GONE else VISIBLE
 
-    val upcoming = step?.let { routeSteps.drop(it.stepIndex + 2) }.orEmpty()
-    updateSteps(upcoming, nextStep?.distance())
-    val upcomingPoints = if ((step?.distanceRemaining ?: Float.MAX_VALUE) <= 500f) {
+    val start = step?.let { (it.stepIndex + 2).coerceIn(0, routeSteps.size) } ?: routeSteps.size
+    val street = current.stops.getOrNull(leg.legIndex)?.street.orEmpty()
+    if (routeStepsForList !== routeSteps || upcomingStart != start || upcomingStreet != street) {
+      routeStepsForList = routeSteps
+      upcomingStart = start
+      upcomingStreet = street
+      if (stepsScroll.visibility == VISIBLE) renderUpcomingSteps()
+    }
+    val upcomingPoints = if (current.exclusionPoints.isNotEmpty() && (step?.distanceRemaining ?: Float.MAX_VALUE) <= 500f) {
       nextStep?.geometry()?.let { LineString.fromPolyline(it, 6).coordinates() }.orEmpty()
     } else emptyList()
     val turnsOntoSection = upcomingPoints.size >= 2 && current.exclusionPoints.any {
@@ -689,7 +713,10 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     else -> "${kotlin.math.round(meters * 3.28084 / 10).toInt() * 10} ft"
   }
 
-  private fun updateSteps(upcoming: List<LegStep>, distanceToFirst: Double?) {
+  private fun renderUpcomingSteps() {
+    val upcoming = routeStepsForList.subList(upcomingStart, routeStepsForList.size)
+    val distanceToFirst = routeStepsForList.getOrNull(upcomingStart - 1)?.distance()
+    val destinationStreet = upcomingStreet
     if (displayedSteps != upcoming) {
       displayedSteps = upcoming
       stepRows.removeAllViews()
@@ -703,9 +730,9 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
       upcoming.forEach { step ->
         stepRows.addView(LinearLayout(context).apply {
           gravity = Gravity.CENTER_VERTICAL
-          minimumHeight = dp(108)
+          minimumHeight = dp(82)
           background = stepCardSurface()
-          setPadding(dp(16), dp(16), dp(16), dp(16))
+          setPadding(dp(16), dp(11), dp(16), dp(11))
           addView(TextView(context).apply {
             gravity = Gravity.CENTER
             textSize = 38f
@@ -741,7 +768,15 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
       val labels = row.getChildAt(1) as LinearLayout
       val distanceLabel = labels.getChildAt(0) as TextView
       if (distanceLabel.text.toString() != distance) distanceLabel.text = distance
-      row.contentDescription = listOf(distance, step.maneuver()?.instruction())
+      val arrivalStreet = destinationStreet.substringBefore(',').trim()
+        .takeIf { step.maneuver()?.type() == "arrive" && it.isNotEmpty() }
+      if (step.maneuver()?.type() == "arrive") {
+        val label = labels.getChildAt(1) as TextView
+        val instruction = abbreviatedRoadText(stepLabel(step))
+        val text = listOfNotNull(instruction, arrivalStreet).joinToString("\n")
+        if (label.text.toString() != text) label.text = text
+      }
+      row.contentDescription = listOf(distance, step.maneuver()?.instruction(), arrivalStreet)
         .filterNot { it.isNullOrBlank() }.joinToString(", ")
     }
   }
@@ -809,10 +844,11 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
       }
       val roadName = locationMatcherResult.road?.components
         ?.firstNotNullOfOrNull { it.text?.trim()?.takeIf(String::isNotEmpty) }
-      val roadLabel = roadName?.let(::abbreviatedRoadText)
-      if (currentRoad.text.toString() != roadLabel.orEmpty()) {
+      val routeRoad = trackedRoadStep?.takeUnless { locationMatcherResult.isOffRoad }
+      val roadLabel = abbreviatedRoadText(roadName ?: navigationRoadTitle(routeRoad?.name(), routeRoad?.ref()))
+      if (currentRoad.text.toString() != roadLabel) {
         currentRoad.text = roadLabel
-        currentRoad.visibility = if (roadName == null) GONE else VISIBLE
+        currentRoad.visibility = if (roadLabel.isBlank()) GONE else VISIBLE
         if (stepsScroll.visibility == VISIBLE) guidance.requestLayout()
       }
       val location = locationMatcherResult.enhancedLocation
@@ -1035,8 +1071,13 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
 
   private fun stop() {
     pendingRoutes = emptyList()
+    routeStepsForList = emptyList()
+    upcomingStart = 0
+    upcomingStreet = ""
+    showSteps(false)
     if (activeRequest == null) return
     activeRequest = null
+    trackedRoadStep = null
     latestSpeedLimitFix = null
     removeCallbacks(hideCurrentSpeed)
     currentSpeedBadge.visibility = GONE
