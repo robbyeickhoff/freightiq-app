@@ -21,6 +21,12 @@ export async function readPilotPreferences(signal: AbortSignal): Promise<ScopedR
 
 export async function submitPilotCorrection(record: CorrectionReviewRecord, signal: AbortSignal, candidate?: ConfirmedSequenceRule) {
   if (!routeLearningPilotEnabled) return false;
+  const positions = new Map(record.suggestedIds.map((id, index) => [id, index + 1]));
+  const chosenPositions = record.chosenIds.map(id => positions.get(id) ?? 0);
+  if (positions.size !== record.suggestedIds.length || chosenPositions.length !== positions.size ||
+      new Set(chosenPositions).size !== positions.size || chosenPositions.includes(0) ||
+      chosenPositions.every((position, index) => position === index + 1)) return false;
+
   const byId = new Map(record.stops.map(stop => [stop.id, stop]));
   const cells = (ids: string[]) => ids.flatMap(id => {
     const stop = byId.get(id);
@@ -28,12 +34,12 @@ export async function submitPilotCorrection(record: CorrectionReviewRecord, sign
   });
   const before = cells(record.suggestedIds);
   const after = cells(record.chosenIds);
-  if (before.length !== record.suggestedIds.length * 2 || after.length !== before.length ||
-      before.every((value, index) => value === after[index])) return false;
+  if (before.length !== positions.size * 2 || after.length !== before.length) return false;
+  const sameAreaOrder = before.every((value, index) => value === after[index]);
   const { error } = await supabase.from("route_learning_reports").upsert({
     report_key: `${record.routeKey}:${record.recordedAt}`,
     reason: record.reason, additional_reasons: record.additionalReasons ?? [], before_cells: before, after_cells: after,
-    ...(candidate && ("flow" in candidate
+    ...(sameAreaOrder ? { manual_after_order: chosenPositions } : candidate && !("stopOrder" in candidate) && ("flow" in candidate
       ? { candidate_flow: candidate.flow }
       : { candidate_cells: [...candidate.entry, ...candidate.earlier, ...candidate.later] })),
   }, { ignoreDuplicates: true }).abortSignal(signal);

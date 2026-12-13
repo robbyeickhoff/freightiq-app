@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-async function preview({ curb = true, learned = false, expensive = false, personal = [], review,
+async function preview({ curb = true, learned = false, expensive = false, personal = [], review, confirmed = [],
   durations = [[0, 40, 40], [40, 0, 50], [40, expensive ? 130 : 55, 0]],
   finish = { kind: 'open' },
 } = {}) {
@@ -44,7 +44,7 @@ async function preview({ curb = true, learned = false, expensive = false, person
     explanation: 'Free up space for pickups',
   }] : [];
   const result = await load('today-route-suggestion').suggestTodayRoute(
-    stops, null, new AbortController().signal, finish, undefined, 'first', preferences, undefined, personal, review,
+    stops, null, new AbortController().signal, finish, undefined, 'first', preferences, undefined, personal, review, confirmed,
   );
   return { ...result, ids: Array.from(result.order, stop => stop.id), calls };
 }
@@ -62,6 +62,31 @@ test('an applicable learned unload preference takes precedence over curbside', a
   assert.deepEqual(result.ids, ['first', 'inbound', 'town']);
   assert.equal(result.appliedPreferences[0].id, 'unload');
   assert.equal(result.preferredCurbside, false);
+});
+
+test('an applicable saved routing rule gets first consideration and skips further review', async () => {
+  const rule = {
+    id: 'saved-unload',
+    enabled: true,
+    maxExtraSeconds: 120,
+    text: 'Unload before the town delivery.',
+    stopOrder: {
+      approach: [4000, -10800], exit: null,
+      original: ['stop:town', 'stop:inbound'], preferred: ['stop:inbound', 'stop:town'],
+    },
+  };
+  let reviewCalls = 0;
+  const result = await preview({ learned: true, confirmed: [rule], review: async () => { reviewCalls++; } });
+  assert.deepEqual(result.ids, ['first', 'inbound', 'town']);
+  assert.equal(result.confirmedRuleNote, rule.text);
+  assert.equal(result.appliedPreferences.length, 0);
+  assert.equal(reviewCalls, 0);
+
+  const unmatched = await preview({ learned: true, confirmed: [{
+    ...rule, stopOrder: { ...rule.stopOrder, approach: [3900, -10800] },
+  }] });
+  assert.equal(unmatched.confirmedRuleNote, undefined);
+  assert.equal(unmatched.appliedPreferences[0].id, 'unload');
 });
 
 test('unavailable curbside data and expensive alternatives preserve the road-time order', async () => {

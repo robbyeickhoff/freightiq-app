@@ -187,10 +187,15 @@ export async function suggestTodayRoute(
     scoreOrder(curbCandidate, travelSeconds) <= scoreOrder(fastest, travelSeconds) + 60 &&
     scoreOrder(curbCandidate, curbCost) < scoreOrder(fastest, curbCost) - 0.01;
   const baseline = preferredCurbside ? curbCandidate : fastest;
+  const confirmed = !activeStopId
+    ? applyConfirmedSequenceRule(baseline, confirmedRules, fixedFirst?.id, lastStop?.id, (candidate, cap) =>
+      scoreOrder(candidate, zoneCrossing) <= baselineCrossings &&
+      scoreOrder(candidate, travelSeconds) <= scoreOrder(fastest, travelSeconds) + cap)
+    : { order: baseline };
   // Evaluate each matching preference against the proposed order, while keeping
   // its detour limit relative to the fastest road-time order.
   // Apply at most one, so independently reviewed rules cannot stack detours.
-  const guidance = !activeStopId && fixedFirst ? preferences
+  const guidance = !confirmed.rule && !activeStopId && fixedFirst ? preferences
     .filter(rule => inLearningBounds(fixedFirst, rule.entryBounds))
     .map(rule => ({ rule, result: compareSharedSequences({
       stops: movable.map((stop) => ({ id: stop.id, roadKey: learningRoadGroup(stop, rule) })),
@@ -211,9 +216,9 @@ export async function suggestTodayRoute(
   const appliedPreferences = guidance?.appliedPreferences ?? [];
   const sharedOrder = guidance
     ? [...fixedPrefix, ...guidance.proposedIds.map(id => deliveryById.get(id)!), ...fixedSuffix]
-    : baseline;
+    : confirmed.order;
   const sharedIds = sharedOrder.map(stop => stop.id);
-  const personalIds = guidance ? sharedIds : applyPersonalRoutePreferences(
+  const personalIds = guidance || confirmed.rule ? sharedIds : applyPersonalRoutePreferences(
     sharedIds, personalPreferences, fixedFirst?.id, lastStop?.id,
     ids => {
       const deliveries = ids.map(id => deliveryById.get(id)!);
@@ -223,12 +228,6 @@ export async function suggestTodayRoute(
   );
   const usedPersonalPreference = !sameDeliveryOrder(personalIds, sharedIds);
   let order = usedPersonalPreference ? personalIds.map(id => deliveryById.get(id)!) : sharedOrder;
-  const confirmed = !activeStopId && !guidance && !usedPersonalPreference
-    ? applyConfirmedSequenceRule(order, confirmedRules, fixedFirst?.id, lastStop?.id, (candidate, cap) =>
-      scoreOrder(candidate, zoneCrossing) <= baselineCrossings &&
-      scoreOrder(candidate, travelSeconds) <= scoreOrder(fastest, travelSeconds) + cap)
-    : { order };
-  order = confirmed.order;
   let reviewNote: string | undefined;
   if (review && !signal.aborted && !usedPersonalPreference && !confirmed.rule) {
     const approach = startYard ?? fixedFirst;

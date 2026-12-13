@@ -1,3 +1,4 @@
+import { fitSequenceRuleText } from "../supabase/functions/_shared/sequence-rule-text";
 import { learningCell } from "./route-learning-scope";
 import type { TodayRouteStop } from "./todays-route";
 
@@ -7,11 +8,13 @@ type RuleSettings = {
   text: string;
   maxExtraSeconds: number;
   enabled: boolean;
+  exampleOrder?: string[];
 };
 
 type RouteFlow = { approach: Cell; exit: Cell; original: Cell[]; preferred: Cell[] };
+type StopOrder = { approach: Cell | null; exit: Cell | null; original: string[]; preferred: string[] };
 export type ConfirmedSequenceRule = RuleSettings & (
-  { flow: RouteFlow } | { entry: Cell; earlier: Cell; later: Cell }
+  { flow: RouteFlow } | { stopOrder: StopOrder } | { entry: Cell; earlier: Cell; later: Cell }
 );
 
 const sameCell = (a: Cell, b: Cell) => a[0] === b[0] && a[1] === b[1];
@@ -20,12 +23,29 @@ const validCell = (value: unknown): value is Cell => Array.isArray(value) && val
 
 export function parseConfirmedSequenceRule(value: unknown): ConfirmedSequenceRule | undefined {
   if (!value || typeof value !== "object") return;
-  const rule = value as Partial<RuleSettings & { flow: RouteFlow; entry: Cell; earlier: Cell; later: Cell }>;
+  const rule = value as Partial<RuleSettings & { flow: RouteFlow; stopOrder: StopOrder; entry: Cell; earlier: Cell; later: Cell }>;
   if (typeof rule.id !== "string" || !rule.id || rule.id.length > 150 ||
       typeof rule.text !== "string" || !rule.text.trim() || rule.text.length > 300 ||
       typeof rule.enabled !== "boolean" || typeof rule.maxExtraSeconds !== "number" ||
       !Number.isInteger(rule.maxExtraSeconds) || rule.maxExtraSeconds < 0 || rule.maxExtraSeconds > 120) return;
-  const settings = { id: rule.id, text: rule.text.trim(), enabled: rule.enabled, maxExtraSeconds: rule.maxExtraSeconds };
+  const settings = { id: rule.id, text: rule.text.trim(), enabled: rule.enabled, maxExtraSeconds: rule.maxExtraSeconds,
+    ...(Array.isArray(rule.exampleOrder) && rule.exampleOrder.length >= 2 &&
+      rule.exampleOrder.length <= 23 && rule.exampleOrder.every(name => typeof name === "string")
+      ? { exampleOrder: rule.exampleOrder } : {}) };
+  if (rule.stopOrder !== undefined) {
+    const order = rule.stopOrder;
+    if (!order || (order.approach !== null && !validCell(order.approach)) ||
+        (order.exit !== null && !validCell(order.exit)) ||
+        !Array.isArray(order.original) || !Array.isArray(order.preferred) ||
+        order.original.length < 2 || order.original.length > 23 ||
+        order.original.length !== order.preferred.length ||
+        !order.original.every(key => typeof key === "string" && key.length > 0 && key.length <= 2048) ||
+        new Set(order.original).size !== order.original.length ||
+        new Set(order.preferred).size !== order.preferred.length ||
+        !order.preferred.every(key => order.original.includes(key)) ||
+        order.preferred.every((key, index) => key === order.original[index])) return;
+    return { ...settings, stopOrder: order };
+  }
   if (rule.flow !== undefined) {
     const { flow } = rule;
     if (!flow || !validCell(flow.approach) || !validCell(flow.exit) ||
@@ -46,28 +66,44 @@ export function parseConfirmedSequenceRule(value: unknown): ConfirmedSequenceRul
   return { ...settings, entry: rule.entry, earlier: rule.earlier, later: rule.later };
 }
 
+function stopRuleKey(stop: TodayRouteStop) {
+  return stop.freightIqStop === false && stop.manifestDeliveryKey
+    ? `manifest:${stop.manifestDeliveryKey}`
+    : `stop:${stop.id}`;
+}
+
 export function draftRouteFlowRule(
   proposal: unknown,
   evidence: { cells: Cell[]; before: number[]; after: number[] },
   id: string,
+  stops?: TodayRouteStop[],
 ) {
-  if (!proposal || typeof proposal !== "object" || !("explanation" in proposal)) return;
+  if (!proposal || typeof proposal !== "object" || !("explanation" in proposal) || typeof proposal.explanation !== "string") return;
   const { cells, before, after } = evidence;
   const start = before.findIndex((stop, index) => stop !== after[index]);
-  if (start < 1) return;
+  if (start < 0) return;
   let end = before.length - 1;
   while (before[end] === after[end]) end--;
-  if (end === before.length - 1) return;
   const original = before.slice(start, end + 1).map(stop => cells[stop]);
   const preferred = after.slice(start, end + 1).map(stop => cells[stop]);
   const approach = cells[after[start - 1]];
   const exit = cells[after[end + 1]];
-  if (!approach || !exit || original.some(cell => !cell) || preferred.some(cell => !cell)) return;
-  // Deliveries in the same area are interchangeable for a transferable flow lesson.
+  if (original.some(cell => !cell) || preferred.some(cell => !cell)) return;
+  // Area rules use consecutive areas rather than individual stops.
   const areaOrder = (stops: Cell[]) => stops.filter((cell, index) => index === 0 || !sameCell(cell, stops[index - 1]));
+  const settings = { id, text: fitSequenceRuleText(proposal.explanation), enabled: true, maxExtraSeconds: 120,
+    exampleOrder: stops && after.slice(start, end + 1).map(index => stops[index]?.name?.trim() || "Unnamed stop") };
+  const areaRule = approach && exit ? parseConfirmedSequenceRule({
+    ...settings, flow: { approach, exit, original: areaOrder(original), preferred: areaOrder(preferred) },
+  }) : undefined;
+  if (areaRule || !stops || stops.length !== cells.length) return areaRule;
+  const keys = stops.map(stopRuleKey);
   return parseConfirmedSequenceRule({
-    id, text: proposal.explanation, enabled: true, maxExtraSeconds: 120,
-    flow: { approach, exit, original: areaOrder(original), preferred: areaOrder(preferred) },
+    ...settings, stopOrder: {
+      approach: approach ?? null, exit: exit ?? null,
+      original: before.slice(start, end + 1).map(stop => keys[stop]),
+      preferred: after.slice(start, end + 1).map(stop => keys[stop]),
+    },
   });
 }
 
@@ -114,6 +150,24 @@ function applyRouteFlow(order: TodayRouteStop[], cells: Map<string, Cell>, flow:
   ];
 }
 
+function applyStopOrder(order: TodayRouteStop[], rule: StopOrder) {
+  const keys = order.map(stopRuleKey);
+  if (rule.original.some(key => keys.indexOf(key) !== keys.lastIndexOf(key))) return;
+  const start = keys.indexOf(rule.original[0]);
+  const end = start + rule.original.length;
+  if (start < 0 || !rule.original.every((key, index) => keys[start + index] === key)) return;
+  const approachMatches = rule.approach === null ? start === 0
+    : start > 0 && sameCell(learningCell(order[start - 1]), rule.approach);
+  const exitMatches = rule.exit === null ? end === order.length
+    : end < order.length && sameCell(learningCell(order[end]), rule.exit);
+  if (!approachMatches || !exitMatches) return;
+  return [
+    ...order.slice(0, start),
+    ...rule.preferred.map(key => order[keys.indexOf(key)]),
+    ...order.slice(end),
+  ];
+}
+
 export function applyConfirmedSequenceRule(
   order: TodayRouteStop[],
   rules: readonly ConfirmedSequenceRule[],
@@ -124,8 +178,10 @@ export function applyConfirmedSequenceRule(
   const cells = new Map(order.map(stop => [stop.id, learningCell(stop)]));
   for (const rule of rules) {
     if (!rule.enabled) continue;
-    if ("flow" in rule) {
-      const candidate = applyRouteFlow(order, cells, rule.flow);
+    if ("flow" in rule || "stopOrder" in rule) {
+      const candidate = "flow" in rule
+        ? applyRouteFlow(order, cells, rule.flow)
+        : applyStopOrder(order, rule.stopOrder);
       if (!candidate || (fixedFirst && candidate[0].id !== fixedFirst) ||
           (fixedLast && candidate.at(-1)?.id !== fixedLast) || !withinBudget(candidate, rule.maxExtraSeconds)) continue;
       return { order: candidate, rule };
@@ -145,4 +201,16 @@ export function applyConfirmedSequenceRule(
     return { order: candidate, rule };
   }
   return { order };
+}
+
+export function sequenceRuleInstruction(rule: ConfirmedSequenceRule) {
+  if ("flow" in rule) {
+    const { approach, exit, original, preferred } = rule.flow;
+    return JSON.stringify(["flow", approach, exit, original, preferred]);
+  }
+  if ("stopOrder" in rule) {
+    const { approach, exit, original, preferred } = rule.stopOrder;
+    return JSON.stringify(["stopOrder", approach, exit, original, preferred]);
+  }
+  return JSON.stringify(["area", rule.entry, rule.earlier, rule.later]);
 }

@@ -1,3 +1,4 @@
+import { fitSequenceRuleText } from "./sequence-rule-text.ts";
 // The provider receives only anonymous matrix indices or coarse correction cells.
 const index = (value: unknown, size: number): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value < size;
@@ -107,7 +108,7 @@ export async function askSequenceAI(
       max_output_tokens: 1800,
       instructions: review
         ? "Review anonymous stop indices for repeat visits to a zone or a missed approved before/after preference. Null costs mean unreachable. Preserve endpoints and pinned deliveries. Return an alternate order only for a concrete improvement, otherwise return null. Do not infer truck restrictions, access, receiving hours, or facts absent from the input."
-        : draftReasonInstruction + " " + (routeFlow
+        : draftReasonInstruction + " Write one or two complete sentences under 250 characters. " + (routeFlow
         ? "Review the suggested and edited route as a whole. Consider the approach, neighboring stops, the stops passed, and the onward leg together. Use selectedMoveOrder to identify which change the selected reasons explain. Write a short, reusable lesson for a driver facing the same route flow. Set reusable to false for a one-time change or when the reasons and order do not support a transferable lesson. Do not infer roads, actual turns, access conditions, or reasons absent from the input."
         : "Review the route flow first. Compare suggestedOrder with editedOrder, including the stops before and after movedStop and the stops it passed. editedOrderScope tells you whether the edited order includes all driver edits or only this move. Use selectedMoveOrder and reasons to attribute only this driver's selected move. Draft a plain-language lesson about its approach and onward flow when supported by the input. Then choose the supported pair by its zero-based position in pairs if it captures that lesson. Return a null pair if the move is one-time or the lesson cannot be represented by any supplied pair. Do not infer roads, actual turns, access conditions, or reasons absent from the input."),
       input: JSON.stringify(correction ? {
@@ -140,7 +141,7 @@ export async function askSequenceAI(
     return unusableOutput();
   }
   if (!object(parsed) || typeof parsed.explanation !== "string") return unusableOutput();
-  const explanation = parsed.explanation.trim().slice(0, 300);
+  const explanation = review ? parsed.explanation.trim().slice(0, 300) : fitSequenceRuleText(parsed.explanation);
   if (review && "baseline" in input) {
     if (!indices(parsed.order, input.durations.length) || !explanation) return null;
     return { order: parsed.order, explanation };

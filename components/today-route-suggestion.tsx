@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from "react-native";
+import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { HomeBaseForm } from "@/components/home-base-form";
@@ -17,8 +17,8 @@ import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { displayRouteEndpointAddress, displayStopName } from "@/utils/address-display";
 import { MAX_SUGGESTION_STOPS, suggestTodayRoute, type RouteSuggestionFinish } from "@/utils/today-route-suggestion";
-import type { ConfirmedSequenceRule } from "@/utils/confirmed-sequence-rules";
-import { deleteConfirmedSequenceRule, readConfirmedSequenceRules, setConfirmedSequenceRuleEnabled } from "@/utils/confirmed-sequence-rule-storage";
+import { RoutingRulesDisclosure } from "@/components/routing-rules-disclosure";
+import { readConfirmedSequenceRules } from "@/utils/confirmed-sequence-rule-storage";
 import { requestSequenceReview, sequenceAIEnabled } from "@/utils/sequence-ai-client";
 import { refreshSequenceStopPins } from "@/utils/sequence-stop-pins";
 import { drivingDistance, drivingTime } from "@/utils/route-plan";
@@ -91,10 +91,6 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
   const [yard, setYard] = useState<YardLocation | null>(null);
   const [startAtHomeBase, setStartAtHomeBase] = useState(true);
   const [useHomeBase, setUseHomeBase] = useState(false);
-  const [rulesOpen, setRulesOpen] = useState(false);
-  const [rules, setRules] = useState<ConfirmedSequenceRule[]>([]);
-  const [ruleBusy, setRuleBusy] = useState(false);
-  const [ruleError, setRuleError] = useState("");
   const [preview, setPreview] = useState<{ choicesKey: string; result: Awaited<ReturnType<typeof suggestTodayRoute>> }>();
   const [setupOpen, setSetupOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -139,7 +135,6 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
   }, [open, userId]);
 
   function close() {
-    setRulesOpen(false);
     if (applying) return;
     const controller = request.current;
     request.current = null;
@@ -165,21 +160,6 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
       setExpanded(null);
     } else if (homeBaseSetup === "finish") {
       setFinish("yard", true);
-    }
-  }
-
-  async function editRules(change?: () => Promise<void>) {
-    if (!userId || ruleBusy) return;
-    setRulesOpen(true);
-    setRuleBusy(true);
-    setRuleError("");
-    try {
-      if (change) await change();
-      setRules(await readConfirmedSequenceRules(userId));
-    } catch {
-      setRuleError(change ? "Couldn’t update your routing rules. Try again." : "Couldn’t load your routing rules.");
-    } finally {
-      setRuleBusy(false);
     }
   }
 
@@ -283,7 +263,8 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                 {suggestion ? (
                   <RouteOrderCard featured label="View Stop Order" stops={suggestion.order}
                     seconds={suggestion.estimatedSeconds} meters={suggestion.estimatedMeters}
-                    note={suggestion.confirmedRuleNote ?? suggestion.reviewNote ?? (suggestion.usedPersonalPreference ? "Uses a preference you saved on this phone." : suggestion.preferredCurbside ? "Favors easier curbside approaches." : suggestion.appliedPreferences.map(rule => rule.explanation).join(" "))} />
+                    note={suggestion.confirmedRuleNote ? `Used your saved routing rule. ${suggestion.confirmedRuleNote}`
+                      : suggestion.reviewNote ?? (suggestion.usedPersonalPreference ? "Uses a preference you saved on this phone." : suggestion.preferredCurbside ? "Favors easier curbside approaches." : suggestion.appliedPreferences.map(rule => rule.explanation).join(" "))} />
                 ) : null}
                 <AppCard clipContent>
                   {preview ? (
@@ -430,51 +411,7 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                       ? <Text style={text}>{`This start and finish support up to ${MAX_SUGGESTION_STOPS - (routePointCount - stops.length)} deliveries.`}</Text> : null}
                     {preview ? <Text style={{ ...text, color: colors.textSecondary }}>Route choices changed. Run Smart Sequence again to update the preview.</Text> : null}
                     {!preview && sequenceAIEnabled && userId ? (
-                      <>
-                        <AppButton size="compact" variant="secondary" style={{ alignSelf: "center" }}
-                          disabled={loading || ruleBusy}
-                          accessibilityState={{ expanded: rulesOpen }}
-                          onPress={() => rulesOpen ? setRulesOpen(false) : void editRules()}>
-                          {rulesOpen ? "Hide My Routing Rules" : "My Routing Rules"}
-                        </AppButton>
-                        {rulesOpen && ruleError ? (
-                          <View style={{ alignItems: "center", gap: Spacing.xs }}>
-                            <Text style={text} accessibilityLiveRegion="polite">{ruleError}</Text>
-                            <AppButton size="compact" variant="secondary" disabled={loading || ruleBusy}
-                              onPress={() => void editRules()}>Try Again</AppButton>
-                          </View>
-                        ) : null}
-                        {rulesOpen && !ruleError ? rules.length ? rules.map(rule => (
-                          <AppCard key={rule.id}>
-                            <View style={{ padding: Spacing.sm, gap: Spacing.sm }}>
-                              <Text style={text}>{rule.text}</Text>
-                              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: Spacing.sm }}>
-                                <AppButton size="compact" variant="secondary" disabled={ruleBusy || loading}
-                                  onPress={() => void editRules(() => setConfirmedSequenceRuleEnabled(userId, rule.id, !rule.enabled))}>
-                                  {rule.enabled ? "Disable" : "Enable"}
-                                </AppButton>
-                                <AppButton size="compact" variant="tertiary" disabled={ruleBusy || loading}
-                                  onPress={() => Alert.alert("Delete this rule?", "It will no longer affect your routes.", [
-                                    { text: "Cancel", style: "cancel" },
-                                    { text: "Delete", style: "destructive",
-                                      onPress: () => void editRules(() => deleteConfirmedSequenceRule(userId, rule.id)) },
-                                  ])}>Delete</AppButton>
-                              </View>
-                            </View>
-                          </AppCard>
-                        )) : (
-                          <View style={{ alignItems: "center", gap: Spacing.xs, paddingHorizontal: Spacing.sm }}>
-                            <Text style={{ ...text, textAlign: "center" }} accessibilityLiveRegion="polite">
-                              {ruleBusy ? "Loading your routing rules…" : "You haven’t saved any routing rules yet."}
-                            </Text>
-                            {!ruleBusy ? (
-                              <Text style={{ ...text, color: colors.textSecondary, textAlign: "center" }}>
-                                You can save a rule after editing the order suggested by Smart Sequence.
-                              </Text>
-                            ) : null}
-                          </View>
-                        ) : null}
-                      </>
+                      <RoutingRulesDisclosure key={userId} userId={userId} loading={loading} />
                     ) : null}
                   </>
                 )}
@@ -505,7 +442,7 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                     {preview ? "Rerun Smart Sequence" : "Optimize My Route"}
                   </AppButton>
                 )}
-                <AppButton size="compact" variant="secondary" disabled={applying} onPress={close}>Cancel</AppButton>
+                <AppButton size="compact" variant="tertiary" disabled={applying} onPress={close}>Cancel</AppButton>
               </View>
             </KeyboardAvoidingView>
             )}
