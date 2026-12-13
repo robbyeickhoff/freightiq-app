@@ -119,6 +119,24 @@ test('unit-first paperwork matches the same saved unit without confusing unit nu
  assert.equal(m.selectManifestMatch({...stop,street:'STE B2, 305 SOCIETY DR'},[c]),undefined);
  assert.notEqual(id.normalizeManifestStreet('Unit 102B, 560 Mountain Village Blvd'),id.normalizeManifestStreet('Unit 1028, 560 Mountain Village Blvd'));
 });
+test('missing apostrophes match the same business at a unique saved address', () => {
+  const stop = m.groupManifestPages([page('ruths', [shipment({
+    consigneeName: 'RUTHS TOFFEE', streetAddress: '584 MAIN ST',
+    city: 'NUCLA', postalCode: '81424',
+  })])])[0];
+  const saved = {
+    id: 'ruths-toffee', name: 'Ruth’s Toffee', address: '584 Main St, Nucla, CO 81424',
+    lat: 38, lng: -108, freightIqStop: true,
+  };
+
+  for (const name of ['Ruth’s Toffee', "Ruth's Toffee"]) {
+    assert.equal(m.selectManifestMatch(stop, [{ ...saved, name }])?.id, saved.id);
+  }
+  assert.equal(m.manifestSavedStopComparison(stop, saved).differences.name, false);
+  assert.equal(m.selectManifestMatch(stop, [{ ...saved, name: 'Another Business' }]), undefined);
+  assert.equal(m.selectManifestMatch({ ...stop, street: '585 MAIN ST' }, [saved]), undefined);
+  assert.equal(m.selectManifestMatch(stop, [saved, { ...saved, id: 'another-tenant' }]), undefined);
+});
 test('a different recipient name requires confirmation and keeps the saved choice available',()=>{
  const stop={...m.groupManifestPages([page('a',[shipment()])])[0],name:'ROBYN SHAW TWEED',street:'151 S PINE ST',city:'Telluride',postalCode:'81435'};
  const c={id:'tweed',name:'Tweed Interiors',address:'151 S Pine St, Telluride, Colorado 81435, United States',lat:38,lng:-108,freightIqStop:true};
@@ -310,7 +328,7 @@ test('a confidently read address can surface a truncated-name match for confirma
  assert.equal(m.selectManifestMatch(stop,candidates),undefined);
  const confirmed={...stop,reviewed:true,confirmedSavedStop:saved};
  assert.equal(m.selectManifestMatch(confirmed,candidates).id,'saved');
- for(const incomplete of [{...stop,city:''},{...stop,shipments:stop.shipments.map(s=>({...s,addressReviewState:'needs_review'}))}]) {
+ for(const incomplete of [{...stop,city:''},{...stop,shipments:stop.shipments.map(s=>({...s,addressReviewState:'unreadable'}))}]) {
    assert.equal(m.manifestCanLookUpLocation(incomplete),false);
    assert.equal(m.manifestChoicesForStop({...incomplete,candidates}).length,0);
  }

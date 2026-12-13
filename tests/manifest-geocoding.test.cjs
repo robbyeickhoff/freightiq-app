@@ -126,3 +126,26 @@ test('a close map street typo can be chosen and is not auto-applied', async () =
  assert.equal(r.result.candidates.length,1);
  assert.equal(r.result.precise,false);
 });
+
+test('Pacific Avenue is offered for Pacific Street only at the same house and locality', async () => {
+  const input = { street: '651 W PACIFIC ST', city: 'Telluride', state: 'CO', postalCode: '81435' };
+  const candidate = feature({
+    full_address: '651 West Pacific Avenue, Telluride, Colorado 81435, United States',
+  });
+  candidate.properties.context.address.name = '651 West Pacific Avenue';
+  const runCorrection = () => run(input, url =>
+    url.searchParams.get('types') === 'postcode' ? [] :
+      url.searchParams.get('address_line1') === '651 w pacific ave' ? [candidate] : []);
+  const result = await runCorrection();
+  assert.equal(result.result.candidates[0]?.address, candidate.properties.full_address);
+  assert.equal(result.result.autoCandidateId, null);
+  assert.equal(result.reservations, result.requests);
+
+  for (const address of ['651 East Pacific Avenue', '653 West Pacific Avenue', '651 West Pacific Drive']) {
+    candidate.properties.context.address.name = address;
+    assert.equal((await runCorrection()).result.candidates.length, 0);
+  }
+  candidate.properties.context.address.name = '651 West Pacific Avenue';
+  candidate.properties.match_code.postcode = 'unmatched';
+  assert.equal((await runCorrection()).result.candidates.length, 0);
+});

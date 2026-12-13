@@ -167,6 +167,24 @@ After successful handoff or explicit draft discard, delete this feature’s loca
 extraction draft; do not delete the originals in the phone library or remove added route stops.
 Account deletion must clean up any feature-owned server usage rows introduced by this slice.
 
+### Temporary photo cleanup
+
+December 12, 2026 approval covers camera, library and file imports. Release only this import's
+verified app-cache files after use, including unprocessed pages on cancellation or failure.
+Remove incomplete copies without losing committed pages. Never sweep shared cache folders,
+delete originals, or change draft retention, encryption, extraction or route behavior.
+Verify success, partial failure, cancellation, account changes and draft reopening locally.
+Check on devices with synthetic pages before release.
+
+### Encrypted mobile drafts
+
+December 12, 2026 approval covers the account's local draft details and stored page images.
+Use authenticated encryption with a device-protected key separate from login. Verify existing
+draft migration before removing legacy photos. Never fall back to writing unencrypted drafts.
+Keep previews in memory and preserve page order, edits, retry and existing submission rules.
+Verify restart, interrupted upgrades, account isolation, unreadable data and cleanup on discard,
+handoff and sign-out. Leave original files, route storage, login, search and backend unchanged.
+
 ## 8. Implementation scope and sequence after specification approval
 
 1. Implement pure extraction/grouping/matching and batch-append contracts with fixture tests.

@@ -7,7 +7,7 @@ function service(geocodeResult, savedLookupError){let saved=[],rows=[],geocodes=
   return name.startsWith('.')?load(path.resolve(path.dirname(file),name)+'.ts'):require(name);
  };vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports,require:req,__DEV__:true,process,Response,Date,Set,Map,Error});return cache[file]=exports;}
  const out=load(path.resolve('utils/manifest-service.ts'));const stop={id:'manifest:a:1',name:'Black Dog Equipment',street:'300 Denny Ct',city:'Montrose',state:'CO',postalCode:'81401',shipments:[{sourcePhotoId:'a',sourceRecordIndex:1,consigneeReviewState:'confident',addressReviewState:'confident'}],reviewed:false,excluded:false,candidates:[]};
- return {out,stop,point,reads,setSaved:v=>saved=v,setRows:v=>rows=v,setFailure:()=>fail=true,geocodes:()=>geocodes};
+ return {out,intake:load(path.resolve("utils/manifest-intake.ts")),stop,point,reads,setSaved:v=>saved=v,setRows:v=>rows=v,setFailure:()=>fail=true,geocodes:()=>geocodes};
 }
 test('refresh discovers newly saved Black Dog, preserving draft evidence without geocoding or rereading photos',async()=>{
  const t=service(),signal=new AbortController().signal;const located=await t.out.resolveManifestStop(t.stop,signal);assert.equal(located.resolution.freightIqStop,false);assert.equal(t.geocodes(),1);
@@ -115,4 +115,57 @@ test('older manifest service falls back while other saved lookup errors propagat
   const rejected = service(undefined, 'Enter a complete street, city and state/region.');
   await assert.rejects(rejected.out.resolveManifestStop(rejected.stop, signal));
   assert.equal(rejected.geocodes(), 0);
+});
+
+test('initial manifest review suggests Element 52 at the handwritten Davis address', async () => {
+  const signal = new AbortController().signal;
+  for (const addressReviewState of ['needs_review', 'handwritten_correction']) {
+    const t = service();
+    const saved = {
+      id: 'element-52', name: 'Element 52', address: '398 S Davis St., Telluride, Co, 81435',
+      lat: 37.93, lng: -107.81,
+    };
+    const otherStops = [
+      { ...saved, id: 'printed', address: '98 S Davis St, Telluride, CO 81435' },
+      { ...saved, id: 'pacific', name: 'YX TECH', address: '232 E Pacific Ave, Telluride, CO 81435' },
+      { ...saved, id: 'unit', address: '398 S Davis St Unit 2, Telluride, CO 81435' },
+      { ...saved, id: 'zip', address: '398 S Davis St, Telluride, CO 81430' },
+    ];
+    const stop = {
+      ...t.stop, name: 'YX TECH', street: '398 S DAVIS ST', city: 'Telluride', postalCode: '81435',
+      shipments: [{ ...t.stop.shipments[0], addressReviewState }],
+    };
+    t.setSaved([saved, ...otherStops]);
+    const result = await t.out.resolveManifestStop(stop, signal);
+    assert.equal(result.reviewed, false);
+    assert.equal(result.resolution, undefined);
+    assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result), candidate => candidate.id), [saved.id]);
+    assert.equal(t.geocodes(), 0);
+
+    if (addressReviewState === 'needs_review') {
+      t.setSaved(otherStops);
+      const withoutMatch = await t.out.resolveManifestStop(stop, signal);
+      assert.equal(t.intake.manifestChoicesForStop(withoutMatch).length, 0);
+      assert.equal(t.geocodes(), 1);
+    }
+  }
+});
+
+test('initial lookup offers the Montrose address while retaining photo review', async () => {
+  const address = {
+    id: 'montrose-address', name: '18436 6415 Court', address: '18436 6415 Court, Montrose, CO 81403',
+    street: '18436 6415 Court', state_code: 'CO', lat: 38.45, lng: -107.88,
+    freightIqStop: false, localityVerified: true,
+  };
+  const t = service({ candidates: [address], precise: true, autoCandidateId: address.id });
+  const stop = {
+    ...t.stop, name: 'MONTROSE HIGH SCHOOL', street: '18436 6415 COURT', postalCode: '81403',
+    shipments: [{ ...t.stop.shipments[0], addressReviewState: 'needs_review' }],
+  };
+
+  const result = await t.out.resolveManifestStop(stop, new AbortController().signal);
+  assert.equal(t.geocodes(), 1);
+  assert.equal(t.intake.manifestNeedsReview(result), true);
+  assert.equal(result.resolution, undefined);
+  assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result), candidate => candidate.id), [address.id]);
 });

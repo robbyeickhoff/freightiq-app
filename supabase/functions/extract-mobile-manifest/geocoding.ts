@@ -72,9 +72,13 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
   const lookupPostal = country === "US" ? postal.replace(/^(\d{5})-\d{4}$/, "$1") : postal;
   const structured = { address_line1: a.street, place: a.city, region: a.state, postcode: lookupPostal, types: "address,secondary_address" };
   const highway = country === "US" ? numberedHighway(a.street, a.state) : undefined;
+  const streetType = normalizeStreet(a.street).match(/^(\d+\S* .+ )(?:(st)|(ave))( unit .+)?$/);
+  const alternateStreetType = streetType
+    ? streetType[1] + (streetType[2] ? "ave" : "st") + (streetType[4] ?? "")
+    : undefined;
   let features = await request(structured);
   let postalCenter: { lat: number; lng: number } | undefined;
-  function core(f: Feature) {
+  function core(f: Feature, checkStreetTypeCorrection = false) {
     const p = f.properties, point = coordinate(f);
     if (!p || !point || !["address", "secondary_address"].includes(p.feature_type) ||
       !regionMatches(p) || !countryMatches(p) || !text(p.full_address)) return;
@@ -86,12 +90,16 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
       highway.family === mappedHighway.family && highway.number === mappedHighway.number &&
       (!highway.direction || !mappedHighway.direction || highway.direction === mappedHighway.direction) &&
       (!highway.unit || !mappedHighway.unit || highway.unit === mappedHighway.unit);
-    if (highway ? !sameHighway : !sameGeocodedStreet(a.street, street)) return;
+    if (checkStreetTypeCorrection) {
+      // Require the same house, direction, street name and unit for a suffix correction.
+      if (normalizeStreet(street) !== alternateStreetType ||
+          p.match_code?.place !== "matched" || (postal && p.match_code?.postcode !== "matched")) return;
+    } else if (highway ? !sameHighway : !sameGeocodedStreet(a.street, street)) return;
     // A supplied house number must be present and match; never accept a street centroid.
     if (p.match_code?.address_number !== "matched") return;
     // Keep the verified input alias for existing app builds' street check.
     // The display address still uses the provider's full address.
-    return { p, point, street: sameHighway ? a.street : street, identityStreet: mappedHighway?.expanded ?? street };
+    return { p, point, street: sameHighway || checkStreetTypeCorrection ? a.street : street, identityStreet: mappedHighway?.expanded ?? street };
   }
   function local(f: Feature) {
     const c = core(f);
@@ -131,10 +139,14 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
       features = [...features, ...await request(params)];
     }
   }
+  const streetTypeCorrections = alternateStreetType && !features.some(local)
+    ? await request({ ...structured, address_line1: alternateStreetType })
+    : [];
   const candidates: GeocodedCandidate[] = [], preciseIds: string[] = [];
   const candidateStreets: string[] = [];
-  for (const feature of features) {
-    const c = local(feature);
+  for (const feature of [...features, ...streetTypeCorrections]) {
+    const isStreetTypeCorrection = streetTypeCorrections.includes(feature);
+    const c = isStreetTypeCorrection ? core(feature, true) : local(feature);
     if (!c) continue;
     const { p, point, street, identityStreet } = c;
     // A nearby match with two conflicting locality components needs a driver choice.
@@ -151,7 +163,7 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
       ...(localityReviewRequired ? { localityReviewRequired: true } : {}),
       ...point, freightIqStop: false, localityVerified: true });
     const streetTypo = sameStreetAddress(a.street, street, true) && !sameStreetAddress(a.street, street);
-    if (!localityReviewRequired && !streetTypo && ["rooftop", "parcel", "point"].includes(p.coordinates?.accuracy) &&
+    if (!isStreetTypeCorrection && !localityReviewRequired && !streetTypo && ["rooftop", "parcel", "point"].includes(p.coordinates?.accuracy) &&
       ["exact", "high", "medium"].includes(p.match_code?.confidence)) preciseIds.push(id);
   }
   return { candidates, ...(!candidates.length && postalCenter ? { searchCenter: postalCenter } : {}), precise: preciseIds.length === 1, autoCandidateId: preciseIds.length === 1 ? preciseIds[0] : null };

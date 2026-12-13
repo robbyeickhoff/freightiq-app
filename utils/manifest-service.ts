@@ -50,8 +50,9 @@ export async function manifestAccess(signal?: AbortSignal): Promise<boolean> {
   const v = await invoke({ action: "access" }, signal);
   return v.allowed === true;
 }
-export async function extractManifestPhoto(photo: ManifestPhoto, signal: AbortSignal) {
-  const dataUrl = await manifestPhotoData(photo.uri);
+export async function extractManifestPhoto(userId: string, photo: ManifestPhoto, signal: AbortSignal) {
+  const dataUrl = await manifestPhotoData(userId, photo);
+  if (signal.aborted) throw Error("Manifest reading stopped.");
   const value = await invoke({ action: "extract", photo: { id: photo.id, dataUrl } }, signal);
   return validateManifestPage(value, photo.id);
 }
