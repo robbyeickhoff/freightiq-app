@@ -182,6 +182,7 @@ export function OperationsDrivingAlertControl({
     </>;
   }
 
+  const onOperationsBoard = origin === "operations";
   const content = (
     <AppCard contentStyle={[styles.card, compact && styles.compactCard]}>
       <View style={[styles.row, stackCompact && styles.stackedRow]}>
@@ -197,7 +198,12 @@ export function OperationsDrivingAlertControl({
         </View>
         <AppButton
           size="compact"
-          variant={active ? "secondary" : "primary"}
+          variant={onOperationsBoard || active ? "secondary" : "primary"}
+          style={onOperationsBoard && [
+            styles.boardAction,
+            { borderColor: active ? colors.danger : colors.accentStrong },
+          ]}
+          textStyle={onOperationsBoard && active && { color: colors.danger }}
           loading={busy}
           onPress={toggleAlerts}
         >
@@ -292,6 +298,7 @@ const styles = StyleSheet.create({
   navigationCommand: { maxWidth: "42%", textAlign: "right", fontSize: 15, fontWeight: "600" },
   card: { padding: 14, gap: 12 },
   compactCard: { paddingVertical: 8, paddingHorizontal: 12, gap: 8 },
+  boardAction: { alignSelf: "center", borderRadius: 24, maxWidth: "100%" },
   compactTitle: { fontSize: 15 },
   stackedRow: { flexDirection: "column", alignItems: "stretch" },
   stackedCopy: { flex: 0 },
