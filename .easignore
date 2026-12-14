@@ -71,6 +71,7 @@ app-example
 !/supabase/functions/_shared
 /supabase/functions/_shared/*
 !/supabase/functions/_shared/address-identity.ts
+!/supabase/functions/_shared/sequence-rule-text.ts
 /scripts/fixtures
 /tests
 /docs
