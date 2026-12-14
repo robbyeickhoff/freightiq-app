@@ -4,12 +4,7 @@ import { Stack } from "expo-router";
 export default function PrivacyAppLockScreen() {
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: "Privacy & App Lock",
-          headerBackButtonDisplayMode: "minimal",
-        }}
-      />
+      <Stack.Screen options={{ headerShown: false }} />
       <PrivacyAppLockContent />
     </>
   );

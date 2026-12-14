@@ -4,7 +4,7 @@ import { Stack } from "expo-router";
 export default function BuildRouteScreen() {
   return (
     <>
-      <Stack.Screen options={{ title: "Build a Route", headerBackButtonDisplayMode: "minimal" }} />
+      <Stack.Screen options={{ headerShown: false }} />
       <BuildRouteContent />
     </>
   );

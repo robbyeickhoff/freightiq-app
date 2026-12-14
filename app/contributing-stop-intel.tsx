@@ -4,12 +4,7 @@ import { Stack } from "expo-router";
 export default function ContributingStopIntelScreen() {
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: "Contributing Stop Intel",
-          headerBackButtonDisplayMode: "minimal",
-        }}
-      />
+      <Stack.Screen options={{ headerShown: false }} />
       <ContributingStopIntelContent />
     </>
   );

@@ -16,6 +16,7 @@ import { useNavigationPreference } from "@/context/navigation-preference-context
 import { useTodayRoute } from "@/context/todays-route-context";
 import { useRouteLearningPilotAccess } from "@/utils/use-route-learning-pilot-access";
 import { useAppTheme } from "@/context/theme-context";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon, type AppIconName } from "@/components/ui/app-icon";
 import { supabase } from "@/utils/supabase";
@@ -136,10 +137,17 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView
-      edges={["bottom"]}
+      edges={["top", "bottom"]}
       style={[styles.container, { backgroundColor: colors.background }]}
     >
-      <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
+      <DestinationBackButton
+        label="Back to Profile"
+        onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/profile")}
+      />
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>
+          Settings
+        </Text>
         <Text style={[styles.intro, { color: colors.textSecondary }]}>
           Manage how FreightIQ looks, find support, and control your account.
         </Text>
@@ -269,9 +277,10 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.md,
+    paddingTop: Spacing.sm,
     paddingBottom: Spacing.xl,
   },
+  title: { ...Typography.screenTitle, marginBottom: Spacing.xs },
   intro: {
     ...Typography.body,
     marginBottom: Spacing.lg,

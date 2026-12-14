@@ -1,8 +1,8 @@
+import { useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SettingsAction, SettingsDetail, SettingsHeading, settingsContent } from "@/components/ui/settings-detail";
 
-import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon } from "@/components/ui/app-icon";
 import { Borders, Spacing, Typography } from "@/constants/theme";
@@ -36,6 +36,7 @@ const TIMEOUT_OPTIONS: {
 ];
 
 export default function AppLockScreen() {
+  const { from } = useLocalSearchParams<{ from?: string }>();
   const { colors } = useAppTheme();
   const [capability, setCapability] = useState<AppLockCapability | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -143,11 +144,9 @@ export default function AppLockScreen() {
   }
 
   return (
-    <SafeAreaView
-      edges={["bottom"]}
-      style={[styles.screen, { backgroundColor: colors.background }]}
-    >
-      <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
+    <SettingsDetail backLabel={from === "stop" ? "Back to Stop" : "Back to Settings"}>
+      <ScrollView contentContainerStyle={settingsContent}>
+        <SettingsHeading>App Lock</SettingsHeading>
         <Text
           accessibilityLiveRegion="polite"
           style={[styles.intro, { color: colors.textSecondary }]}
@@ -203,32 +202,29 @@ export default function AppLockScreen() {
           </View>
         ) : null}
 
-        <AppButton
+        <SettingsAction
           disabled={isLoading || !userId}
-          fullWidth
           loading={isSaving}
           onPress={() => void changeSetting()}
-          variant={enabled ? "secondary" : "primary"}
+          tone={enabled ? "danger" : "outline"}
         >
           {enabled
             ? "Turn Off App Lock"
             : capability?.available
               ? `Use ${capability.label}`
               : "Review Device Settings"}
-        </AppButton>
+        </SettingsAction>
 
         <Text style={[styles.note, { color: colors.textSecondary }]}>
           App Lock protects access to FreightIQ on this device. Your FreightIQ email, password,
           account recovery, and logout remain available.
         </Text>
       </ScrollView>
-    </SafeAreaView>
+    </SettingsDetail>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  content: { gap: Spacing.md, padding: Spacing.md, paddingBottom: Spacing.xl },
   intro: { ...Typography.body },
   timingSection: { gap: Spacing.sm },
   sectionTitle: { ...Typography.sectionTitle },

@@ -1,7 +1,9 @@
+import { router } from "expo-router";
 import { Alert, Linking, ScrollView, StyleSheet, Text } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppButton } from "@/components/ui/app-button";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppCard } from "@/components/ui/app-card";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
@@ -22,25 +24,33 @@ export default function ContactSupportScreen() {
 
   return (
     <SafeAreaView
-      edges={["bottom"]}
+      edges={["top", "bottom"]}
       style={[styles.container, { backgroundColor: colors.background }]}
     >
-      <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
-        <Text style={[styles.eyebrow, { color: colors.accentStrong }]}>FreightIQ Support</Text>
-        <Text style={[styles.title, { color: colors.textPrimary }]}>How can we help?</Text>
+      <DestinationBackButton
+        label="Back to Settings"
+        onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/profile/settings")}
+      />
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text accessibilityRole="header" style={[Typography.screenTitle, { color: colors.textPrimary }]}>
+          Contact Support
+        </Text>
         <Text style={[styles.intro, { color: colors.textSecondary }]}>
           Contact FreightIQ for account access, incorrect or unsafe content, privacy and deletion
           questions, or general app problems.
         </Text>
 
-        <AppCard contentStyle={styles.card}>
+        <AppCard style={styles.panel} contentStyle={styles.card}>
           <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-            Open the support form
+            Support form
           </Text>
           <Text style={[styles.cardCopy, { color: colors.textSecondary }]}>
-            Send a question or describe what went wrong through the secure FreightIQ website.
+            Ask a question or describe the problem on the FreightIQ website.
           </Text>
           <AppButton
+            size="compact"
+            variant="secondary"
+            style={[styles.action, { borderColor: colors.accentStrong }]}
             accessibilityHint="Opens the FreightIQ support form in your browser"
             onPress={() => void openSupportDestination(SUPPORT_URL, "Support Form")}
           >
@@ -48,16 +58,17 @@ export default function ContactSupportScreen() {
           </AppButton>
         </AppCard>
 
-        <AppCard contentStyle={styles.card}>
-          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>Prefer email?</Text>
+        <AppCard style={styles.panel} contentStyle={styles.card}>
+          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>Email</Text>
           <Text style={[styles.cardCopy, { color: colors.textSecondary }]}>
-            Email hello@freightiqapp.com. Messages are reviewed directly. If a response is needed,
-            it will come from that address.
+            We review messages sent to hello@freightiqapp.com and reply from the same address.
           </Text>
           <AppButton
+            size="compact"
+            variant="secondary"
+            style={[styles.action, { borderColor: colors.accentStrong }]}
             accessibilityHint="Opens your email app addressed to FreightIQ"
             onPress={() => void openSupportDestination(SUPPORT_EMAIL_URL, "Email")}
-            variant="secondary"
           >
             Email FreightIQ
           </AppButton>
@@ -69,11 +80,11 @@ export default function ContactSupportScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { gap: Spacing.md, padding: Spacing.md, paddingBottom: Spacing.xl },
-  eyebrow: { ...Typography.operationalLabel, textTransform: "uppercase" },
-  title: { ...Typography.screenTitle },
-  intro: { ...Typography.body, marginBottom: Spacing.sm },
-  card: { gap: Spacing.md, padding: Spacing.md },
+  content: { paddingHorizontal: Spacing.md, paddingTop: Spacing.sm, paddingBottom: Spacing.xxl },
+  intro: { ...Typography.body, marginTop: Spacing.xs },
+  panel: { marginTop: Spacing.md },
+  card: { gap: Spacing.sm, padding: Spacing.md },
   cardTitle: { ...Typography.sectionTitle },
   cardCopy: { ...Typography.body },
+  action: { alignSelf: "center", borderRadius: 24, maxWidth: "100%", marginTop: Spacing.xs },
 });

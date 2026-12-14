@@ -14,7 +14,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SettingsAction, SettingsDetail, SettingsHeading, settingsContent } from "@/components/ui/settings-detail";
 
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
@@ -74,10 +74,7 @@ export default function DeleteAccountScreen() {
   }
 
   return (
-    <SafeAreaView
-      edges={["bottom"]}
-      style={[styles.container, { backgroundColor: colors.background }]}
-    >
+    <SettingsDetail>
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.keyboardAvoidingView}
@@ -85,14 +82,11 @@ export default function DeleteAccountScreen() {
         <ScrollView
           ref={scrollViewRef}
           automaticallyAdjustKeyboardInsets
-          contentContainerStyle={styles.content}
-          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={settingsContent}
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={[styles.title, { color: colors.textPrimary }]}>
-            Permanent account deletion
-          </Text>
+          <SettingsHeading>Delete Account</SettingsHeading>
           <Text style={[styles.intro, { color: colors.textSecondary }]}>
             Deleting your account removes your FreightIQ identity and user-linked contributions. You
             will be signed out on this device and cannot recover the account.
@@ -118,9 +112,9 @@ export default function DeleteAccountScreen() {
           </AppCard>
 
           {!confirmed ? (
-            <AppButton onPress={beginConfirmation} variant="destructive">
+            <SettingsAction onPress={beginConfirmation} tone="danger">
               Begin Account Deletion
-            </AppButton>
+            </SettingsAction>
           ) : (
             <View
               onLayout={(event) => {
@@ -172,17 +166,18 @@ export default function DeleteAccountScreen() {
                   ]}
                   value={confirmationText}
                 />
-                <AppButton
+                <SettingsAction
                   disabled={confirmationText !== "DELETE"}
                   loading={deleting}
                   onPress={() => void deleteAccount()}
-                  variant="destructive"
+                  tone="danger"
                 >
                   Permanently Delete Account
-                </AppButton>
+                </SettingsAction>
                 <AppButton
                   disabled={deleting}
                   onPress={() => setConfirmed(false)}
+                  size="compact"
                   variant="tertiary"
                 >
                   Cancel
@@ -207,15 +202,12 @@ export default function DeleteAccountScreen() {
           </View>
         </InputAccessoryView>
       ) : null}
-    </SafeAreaView>
+    </SettingsDetail>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
   keyboardAvoidingView: { flex: 1 },
-  content: { gap: Spacing.md, padding: Spacing.md, paddingBottom: Spacing.xl },
-  title: { ...Typography.screenTitle },
   intro: { ...Typography.body },
   card: { gap: Spacing.sm, padding: Spacing.md },
   confirmationCard: { gap: Spacing.md, padding: Spacing.md },

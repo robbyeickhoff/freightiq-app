@@ -2,9 +2,8 @@ import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import { useCallback, useState } from "react";
 import { useFocusEffect } from "expo-router";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SettingsAction, SettingsDetail, SettingsHeading, settingsContent } from "@/components/ui/settings-detail";
 
-import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
@@ -63,11 +62,9 @@ export default function RecentlyRemovedStopsScreen() {
   }
 
   return (
-    <SafeAreaView
-      edges={["bottom"]}
-      style={[styles.container, { backgroundColor: colors.background }]}
-    >
-      <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
+    <SettingsDetail>
+      <ScrollView contentContainerStyle={settingsContent}>
+        <SettingsHeading>Recently Removed Stops</SettingsHeading>
         <Text style={[styles.intro, { color: colors.textSecondary }]}>
           Stops you remove stay recoverable for 30 days. Restoring a stop brings back its reports,
           Delivery Zone, and Locked Personal Intel.
@@ -86,7 +83,7 @@ export default function RecentlyRemovedStopsScreen() {
         ) : (
           stops.map((stop) => (
             <AppCard key={stop.id} contentStyle={styles.card}>
-              <View style={styles.copy}>
+              <View>
                 <Text style={[styles.title, { color: colors.textPrimary }]}>{displayStopName(stop.name)}</Text>
                 {stop.address ? (
                   <Text style={[styles.meta, { color: colors.textSecondary }]}>{abbreviateAddress(stop.address)}</Text>
@@ -95,35 +92,28 @@ export default function RecentlyRemovedStopsScreen() {
                   {recoveryLabel(stop.recovery_expires_at)}
                 </Text>
               </View>
-              <AppButton
+              <SettingsAction
+                tone="primary"
                 accessibilityHint={`Restores ${stop.name} and its saved Intel`}
                 loading={restoringId === stop.id}
                 onPress={() => void restore(stop)}
-                size="compact"
-                variant="secondary"
               >
                 Restore
-              </AppButton>
+              </SettingsAction>
             </AppCard>
           ))
         )}
       </ScrollView>
-    </SafeAreaView>
+    </SettingsDetail>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { gap: Spacing.md, padding: Spacing.md, paddingBottom: Spacing.xl },
   intro: { ...Typography.body },
   card: {
-    alignItems: "center",
-    flexDirection: "row",
     gap: Spacing.md,
-    justifyContent: "space-between",
     padding: Spacing.md,
   },
-  copy: { flex: 1 },
   title: { ...Typography.sectionTitle },
   meta: { ...Typography.supporting, marginTop: Spacing.xs },
   emptyCard: { gap: Spacing.xs, padding: Spacing.lg },

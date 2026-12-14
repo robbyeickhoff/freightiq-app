@@ -9,12 +9,7 @@ type HelpScreenProps = {
 export default function HelpScreen({ navigationHandlers }: HelpScreenProps) {
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: "Help Center",
-          headerBackButtonDisplayMode: "minimal",
-        }}
-      />
+      <Stack.Screen options={{ headerShown: false }} />
       <HelpCenterContent navigationHandlers={navigationHandlers} />
     </>
   );

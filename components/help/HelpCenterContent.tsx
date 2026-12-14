@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon, type AppIconName } from "@/components/ui/app-icon";
 import { Radius, Sizes, Spacing, Typography } from "@/constants/theme";
@@ -110,15 +111,23 @@ export default function HelpCenterContent({ navigationHandlers }: HelpCenterCont
 
   return (
     <SafeAreaView
-      edges={["bottom"]}
+      edges={["top", "bottom"]}
       style={[styles.container, { backgroundColor: colors.background }]}
     >
-      <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
+      <DestinationBackButton
+        label={navigationHandlers ? "Back to Settings" : "Back to Welcome"}
+        onPress={() => {
+          if (router.canGoBack()) router.back();
+          else router.replace(navigationHandlers ? "/(tabs)/profile/settings" : "/welcome");
+        }}
+      />
+      <ScrollView contentContainerStyle={styles.content}>
         <Text
+          accessibilityRole="header"
           maxFontSizeMultiplier={HELP_TITLE_MAX_FONT_MULTIPLIER}
           style={[styles.title, { color: colors.textPrimary }]}
         >
-          Learn FreightIQ
+          Help Center
         </Text>
         <Text style={[styles.helperText, { color: colors.textSecondary }]}>
           Practical guides to help you get the most out of FreightIQ in the field.
@@ -210,7 +219,7 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: Spacing.md,
-    paddingTop: Spacing.lg,
+    paddingTop: Spacing.sm,
     paddingBottom: Spacing.xxl,
   },
   title: {

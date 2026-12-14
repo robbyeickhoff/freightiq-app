@@ -5,8 +5,10 @@ import {
   AppState,
   Linking,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
+  Switch,
   Text,
   useWindowDimensions,
   View,
@@ -16,7 +18,7 @@ import { useFocusEffect } from "expo-router";
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon } from "@/components/ui/app-icon";
-import { Typography } from "@/constants/theme";
+import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { OPERATIONS_CATEGORIES, type OperationsCategory } from "@/utils/operations-board";
 import {
@@ -47,7 +49,8 @@ export function OperationsDrivingAlertControl({
 }) {
   const { colors } = useAppTheme();
   const { width, fontScale } = useWindowDimensions();
-  const stackCompact = compact && (fontScale >= 1.5 || width < 350);
+  const stackCompact = (compact || origin === "settings") && (fontScale >= 1.5 || width < 350);
+  const wrapDurations = width < 380 || fontScale > 1.15;
   const [userId, setUserId] = useState("");
   const [status, setStatus] = useState("Off");
   const [active, setActive] = useState(false);
@@ -182,7 +185,7 @@ export function OperationsDrivingAlertControl({
     </>;
   }
 
-  const onOperationsBoard = origin === "operations";
+  const outlinedAction = origin === "operations" || origin === "settings";
   const content = (
     <AppCard contentStyle={[styles.card, compact && styles.compactCard]}>
       <View style={[styles.row, stackCompact && styles.stackedRow]}>
@@ -190,7 +193,7 @@ export function OperationsDrivingAlertControl({
           <Text
             style={[styles.title, compact && styles.compactTitle, { color: colors.textPrimary }]}
           >
-            Driving Alerts
+            {origin === "settings" ? "Status" : "Driving Alerts"}
           </Text>
           <Text style={[styles.status, { color: colors.textSecondary }]}>
             {origin === "settings" ? status : shortStatus}
@@ -198,12 +201,12 @@ export function OperationsDrivingAlertControl({
         </View>
         <AppButton
           size="compact"
-          variant={onOperationsBoard || active ? "secondary" : "primary"}
-          style={onOperationsBoard && [
-            styles.boardAction,
+          variant={outlinedAction || active ? "secondary" : "primary"}
+          style={outlinedAction && [
+            styles.alertAction,
             { borderColor: active ? colors.danger : colors.accentStrong },
           ]}
-          textStyle={onOperationsBoard && active && { color: colors.danger }}
+          textStyle={outlinedAction && active && { color: colors.danger }}
           loading={busy}
           onPress={toggleAlerts}
         >
@@ -215,15 +218,24 @@ export function OperationsDrivingAlertControl({
           Open Device Settings
         </AppButton>
       ) : null}
-      {showCategories ? (
-        <View style={styles.options}>
-          <Text style={[styles.caption, { color: colors.textSecondary }]}>Default duration</Text>
+      {showCategories && (
+        <View style={[styles.options, { borderTopColor: colors.border }]}>
+          <Text style={[styles.title, { color: colors.textPrimary }]}>Default duration</Text>
           <View style={styles.durationOptions}>
             {DRIVING_ALERT_DURATIONS.map((hours) => (
               <AppButton
                 key={hours}
                 size="compact"
-                variant={hours === duration ? "primary" : "secondary"}
+                variant="secondary"
+                style={[
+                  styles.duration,
+                  wrapDurations && styles.wideDuration,
+                  hours === duration && {
+                    backgroundColor: colors.accentMuted,
+                    borderColor: colors.accentStrong,
+                  },
+                ]}
+                textStyle={hours === duration && { color: colors.accentStrong }}
                 accessibilityLabel={`${hours} hours`}
                 accessibilityState={{ selected: hours === duration }}
                 disabled={!userId}
@@ -237,30 +249,53 @@ export function OperationsDrivingAlertControl({
               </AppButton>
             ))}
           </View>
-          <Text style={[styles.caption, { color: colors.textSecondary }]}>Notify me about</Text>
-          {OPERATIONS_CATEGORIES.map((item) => {
-            const enabled = categories.includes(item.value);
-            return (
-              <Pressable
-                key={item.value}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: enabled }}
-                onPress={() => userId && void setDrivingCategory(userId, item.value, !enabled)}
-                style={styles.option}
-              >
-                <Text style={[styles.optionText, { color: colors.textPrimary }]}>{item.label}</Text>
-                <Text style={{ color: colors.accentStrong }}>{enabled ? "✓ On" : "Off"}</Text>
-              </Pressable>
-            );
-          })}
-          <Text style={[styles.caption, { color: colors.textSecondary }]}>
-            Alerts work during a session, including while another app is open. Your location remains
-            on this device. Notification and location permissions are required. You can stop at any
-            time.
-          </Text>
         </View>
-      ) : null}
+      )}
     </AppCard>
+  );
+  if (showCategories) return (
+    <>
+      {content}
+      <Text style={[styles.heading, { color: colors.textSecondary }]}>NOTIFY ME ABOUT</Text>
+      <AppCard clipContent>
+        {OPERATIONS_CATEGORIES.map((item, index) => {
+          const enabled = categories.includes(item.value);
+          return (
+            <Pressable
+              key={item.value}
+              accessibilityRole="switch"
+              accessibilityLabel={item.label}
+              accessibilityState={{ checked: enabled, disabled: !userId }}
+              disabled={!userId}
+              onPress={() => {
+                void setDrivingCategory(userId, item.value, !enabled).catch(() =>
+                  Alert.alert("Couldn’t save alert preference", "Please try again."),
+                );
+              }}
+              style={({ pressed }) => [
+                styles.option,
+                index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+                pressed && { backgroundColor: colors.accentMuted },
+              ]}
+            >
+              <Text style={[styles.optionText, { color: colors.textPrimary }]}>{item.label}</Text>
+              <Switch
+                pointerEvents="none"
+                accessible={false}
+                importantForAccessibility="no"
+                value={enabled}
+                thumbColor={Platform.OS === "android" && enabled ? colors.accent : undefined}
+                trackColor={{ true: Platform.OS === "android" ? colors.accentMuted : colors.accent }}
+              />
+            </Pressable>
+          );
+        })}
+      </AppCard>
+      <Text style={[styles.caption, { color: colors.textSecondary }]}>
+        Alerts work during a session, including while another app is open. Your location remains
+        on this device. Notification and location permissions are required. You can stop at any time.
+      </Text>
+    </>
   );
   if (!menuOnly) return content;
   return <>
@@ -298,7 +333,7 @@ const styles = StyleSheet.create({
   navigationCommand: { maxWidth: "42%", textAlign: "right", fontSize: 15, fontWeight: "600" },
   card: { padding: 14, gap: 12 },
   compactCard: { paddingVertical: 8, paddingHorizontal: 12, gap: 8 },
-  boardAction: { alignSelf: "center", borderRadius: 24, maxWidth: "100%" },
+  alertAction: { alignSelf: "center", borderRadius: 24, maxWidth: "100%" },
   compactTitle: { fontSize: 15 },
   stackedRow: { flexDirection: "column", alignItems: "stretch" },
   stackedCopy: { flex: 0 },
@@ -306,14 +341,20 @@ const styles = StyleSheet.create({
   copy: { flex: 1, gap: 3 },
   title: { fontSize: 16, fontWeight: "700" },
   status: { fontSize: 13 },
-  options: { gap: 8 },
+  options: { gap: Spacing.sm, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: Spacing.sm },
+  heading: { ...Typography.operationalLabel, marginTop: Spacing.lg, marginBottom: Spacing.sm },
+  duration: { flexGrow: 1, flexBasis: 0, paddingHorizontal: Spacing.xs, borderRadius: 24 },
+  wideDuration: { flexBasis: "45%" },
   durationOptions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   option: {
-    minHeight: 44,
+    minHeight: 52,
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-  optionText: { flex: 1, fontSize: 15 },
-  caption: { fontSize: 13, lineHeight: 19 },
+  optionText: { flex: 1, ...Typography.body },
+  caption: { marginTop: Spacing.md, fontSize: 13, lineHeight: 19 },
 });

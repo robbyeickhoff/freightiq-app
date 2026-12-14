@@ -147,7 +147,7 @@ test("Compact alerts are opt-in and preserve font scaling and existing actions",
     "utf8",
   );
   assert.match(control, /compact = false/);
-  assert.match(control, /compact && \(fontScale >= 1\.5 \|\| width < 350\)/);
+  assert.match(control, /\(compact \|\| origin === "settings"\) && \(fontScale >= 1\.5 \|\| width < 350\)/);
   assert.match(control, /stackCompact && styles.stackedRow/);
   assert.match(control, /stackCompact && styles.stackedCopy/);
   assert.match(control, /stopDrivingAlerts\(userId\)/);

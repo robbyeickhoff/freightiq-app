@@ -4,12 +4,7 @@ import { Stack } from "expo-router";
 export default function UsingTheMapScreen() {
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: "Using the Map",
-          headerBackButtonDisplayMode: "minimal",
-        }}
-      />
+      <Stack.Screen options={{ headerShown: false }} />
       <UsingTheMapContent />
     </>
   );

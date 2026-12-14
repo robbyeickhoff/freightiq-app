@@ -1,3 +1,5 @@
+import { useDisclosureScroll } from "@/hooks/use-disclosure-scroll";
+import { stopReportTargets } from "@/utils/stop-report-targets";
 import { StatusBar } from "expo-status-bar";
 import { MapIcon } from "../../components/MapIcon";
 import { rememberRecentStop } from "@/utils/recent-stops";
@@ -12,7 +14,8 @@ import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { TabActions, useIsFocused, useNavigation } from "expo-router/react-navigation";
 import { type PropsWithChildren, useEffect, useMemo, useRef, useState } from "react";
-import type { StyleProp, ViewStyle } from "react-native";
+import { disclosureScrollTarget } from "../../utils/disclosure-scroll";
+import type { LayoutChangeEvent, StyleProp, ViewStyle } from "react-native";
 import {
   ActivityIndicator,
   BackHandler,
@@ -43,7 +46,7 @@ import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppButton } from "../../components/ui/app-button";
 import { AppCard } from "../../components/ui/app-card";
 import { AppIcon } from "../../components/ui/app-icon";
-import { Spacing, Typography } from "../../constants/theme";
+import { Borders, Spacing, Typography } from "../../constants/theme";
 import { useAppTheme } from "../../context/theme-context";
 import { useReducedMotion } from "../../hooks/use-reduced-motion";
 import { recordFoundingDriverActivity } from "../../utils/founding-driver-activity";
@@ -369,6 +372,8 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   routeParams: ReturnType<typeof useLocalSearchParams>;
 }) {
   const scrollViewRef = useRef<ScrollView | null>(null);
+  const reveal = useDisclosureScroll((y, animated) => scrollViewRef.current?.scrollTo({ y, animated }));
+  const [choosingReport, setChoosingReport] = useState(false);
   const stopScrollY = useRef(0);
   const restoreContactScrollY = useRef<number | null>(null);
   const additionalIntelScrollRef = useRef<ScrollView | null>(null);
@@ -596,6 +601,9 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   const [savingAddress, setSavingAddress] = useState(false);
   const [reportsExpanded, setReportsExpanded] = useState(viewReports);
   const [reportsSectionY, setReportsSectionY] = useState(0);
+  const stopViewportHeight = useRef(0);
+  const pendingReportReveal = useRef(false);
+  const beforeReportReveal = useRef<number | null>(null);
   const handledReportsScroll = useRef("");
   const reportIsSaved = Boolean(myReportId && savedReportSnapshot === currentReportSnapshot);
   const inheritedCoreIntel = inheritedCoreIntelRef.current;
@@ -683,6 +691,8 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   }, [lat, lng, stopId]);
 
   useEffect(() => {
+    pendingReportReveal.current = false;
+    beforeReportReveal.current = null;
     if (viewReports) setReportsExpanded(true);
     if (!openedAt) return;
 
@@ -692,6 +702,36 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
     setReportsExpanded(false);
     scrollViewRef.current?.scrollTo({ y: 0, animated: false });
   }, [openedAt, viewReports]);
+
+  function toggleDriverReports() {
+    pendingReportReveal.current = !reportsExpanded;
+    if (!reportsExpanded) beforeReportReveal.current = null;
+    setReportsExpanded(!reportsExpanded);
+  }
+
+  function revealFirstReport(event: LayoutChangeEvent) {
+    if (!pendingReportReveal.current || !reportsExpanded) return;
+    pendingReportReveal.current = false;
+    const { y, height } = event.nativeEvent.layout;
+    const target = disclosureScrollTarget(
+      stopScrollY.current,
+      stopViewportHeight.current,
+      reportsSectionY,
+      reportsSectionY + Borders.thin + y + height,
+      Spacing.sm,
+    );
+    if (target === null) return;
+    beforeReportReveal.current = Math.max(0, stopScrollY.current);
+    scrollViewRef.current?.scrollTo({ y: target, animated: !reduceMotionEnabled });
+  }
+
+  function layoutReportsSection(event: LayoutChangeEvent) {
+    setReportsSectionY(event.nativeEvent.layout.y);
+    if (reportsExpanded || beforeReportReveal.current === null) return;
+    const y = beforeReportReveal.current;
+    beforeReportReveal.current = null;
+    scrollViewRef.current?.scrollTo({ y, animated: !reduceMotionEnabled });
+  }
 
   useEffect(() => {
     // Content above Driver Reports moves when Contact / Check-In expands.
@@ -1034,7 +1074,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
             { text: "Not Now", style: "cancel" },
             {
               text: "Open App Lock",
-              onPress: () => router.push("/(tabs)/profile/app-lock"),
+              onPress: () => router.push({ pathname: "/(tabs)/profile/app-lock", params: { from: "stop" } }),
             },
           ],
         );
@@ -1536,6 +1576,21 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
     return copy;
   }, [blockedContributorIds, reports, voteStatsByReportId]);
 
+  const reportTargets = stopReportTargets(stopId, stopOwnerId, sessionUserId, sortedReports);
+
+  function openReport(target: (typeof reportTargets)[number]) {
+    setChoosingReport(false);
+    router.push({
+      pathname: "/report-stop-content",
+      params: {
+        subjectType: target.subjectType,
+        subjectId: target.subjectId,
+        ownerId: target.ownerId,
+        ...(target.subjectType === "report" ? { ownerName: target.ownerName } : {}),
+      },
+    });
+  }
+
   const deliverFromChips: {
     value: Exclude<typeof deliverFromType, "">;
     label: string;
@@ -1587,6 +1642,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   }
 
   function addContactPerson() {
+    if (contactEditorOpen) reveal.toggle(`contact-${contactPeople.length}`, false);
     setExpandedContactIndex(contactPeople.length);
     setContactPeople((previous) => [...previous, { name: "", phones: [] }]);
   }
@@ -2596,7 +2652,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   function renderContactCheckIn() {
     const hasContact = contactPeople.length > 0 || Boolean(checkInNotes.trim());
     return (
-      <AppCard contentStyle={styles.v2SectionCard}>
+      <AppCard contentStyle={styles.v2SectionCard} onLayout={(event) => reveal.layout("contacts", event)}>
         <Text style={[styles.v2SectionTitle, { color: colors.textPrimary }]}>Contact / Check-In</Text>
         {contactEditorOpen ? (
           <>
@@ -2612,6 +2668,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                 return (
                   <View
                     key={`contact-person-${personIndex}`}
+                    onLayout={(event) => reveal.layout(`contact-${personIndex}`, event)}
                     style={[
                       intelStyles.contactPersonCard,
                       expanded ? styles.contactPersonCardExpanded : null,
@@ -2624,7 +2681,10 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                       accessibilityHint={
                         expanded ? "Collapses this contact" : "Expands this contact to edit"
                       }
-                      onPress={() => setExpandedContactIndex(expanded ? null : personIndex)}
+                      onPress={() => {
+                        reveal.toggle(`contact-${personIndex}`, expanded);
+                        setExpandedContactIndex(expanded ? null : personIndex);
+                      }}
                       style={styles.contactSummaryHeader}
                     >
                       <View style={styles.contactSummaryCopy}>
@@ -2928,6 +2988,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                 originalContact.current = { people: contactPeople, notes: checkInNotes, scrollY: stopScrollY.current };
                 setExpandedContactIndex(null);
                 if (!hasContact) addContactPerson();
+                reveal.toggle("contacts", false);
                 setContactEditorOpen(true);
               }}
             >
@@ -2984,7 +3045,19 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
           ) : null}
           <ScrollView
             ref={scrollViewRef}
-            onScroll={(event) => { stopScrollY.current = event.nativeEvent.contentOffset.y; }}
+            onLayout={(event) => {
+              reveal.onLayout(event);
+              stopViewportHeight.current = event.nativeEvent.layout.height;
+            }}
+            onScrollBeginDrag={() => {
+              reveal.cancel();
+              pendingReportReveal.current = false;
+              beforeReportReveal.current = null;
+            }}
+            onScroll={(event) => {
+              reveal.onScroll(event);
+              stopScrollY.current = event.nativeEvent.contentOffset.y;
+            }}
             scrollEventThrottle={16}
             style={{ flex: 1, backgroundColor: colors.background }}
             contentContainerStyle={styles.container}
@@ -3126,7 +3199,8 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                   </View>
                   <AppButton
                     disabled={Boolean(offlineSavedAt) || contactEditorOpen}
-                    fullWidth
+                    size="compact"
+                    style={styles.reportSaveAction}
                     loading={loading}
                     maxFontSizeMultiplier={
                       usesAccessibilityLayout ? STOP_DISCLOSURE_MAX_FONT_MULTIPLIER : undefined
@@ -3176,7 +3250,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
 
             <AppCard
               contentStyle={styles.v2SectionCard}
-              onLayout={(event) => setReportsSectionY(event.nativeEvent.layout.y)}
+              onLayout={layoutReportsSection}
             >
               <Pressable
                 accessibilityRole="button"
@@ -3186,7 +3260,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                   usesAccessibilityLayout ? styles.accessibilityDisclosureHeader : null,
                   pressed ? styles.disclosureRowPressed : null,
                 ]}
-                onPress={() => setReportsExpanded((v) => !v)}
+                onPress={toggleDriverReports}
               >
                 <Text
                   maxFontSizeMultiplier={
@@ -3214,7 +3288,10 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
               </Pressable>
 
               {reportsExpanded && reportsLoadError ? (
-                <View style={styles.reportsLoadingState}>
+                <View
+                  onLayout={sortedReports.length === 0 ? revealFirstReport : undefined}
+                  style={styles.reportsLoadingState}
+                >
                   <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
                     {reportReadMessage} Any reports already loaded are still shown.
                   </Text>
@@ -3233,7 +3310,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                   </View>
                 ) : sortedReports.length === 0 && reportsLoadError ? null : sortedReports.length ===
                   0 ? (
-                  <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                  <Text onLayout={revealFirstReport} style={[styles.emptyText, { color: colors.textSecondary }]}>
                     No reports yet. Be the first driver to add intel.
                   </Text>
                 ) : (
@@ -3251,6 +3328,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                     return (
                       <View
                         key={r.id}
+                        onLayout={index === 0 ? revealFirstReport : undefined}
                         style={[
                           styles.reportCard,
                           { borderTopColor: colors.border },
@@ -3353,6 +3431,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                               {reportContact.people.map((person, personIndex) => (
                                 <View
                                   key={`contact-person-${personIndex}`}
+                    onLayout={(event) => reveal.layout(`contact-${personIndex}`, event)}
                                   style={styles.reportContactPerson}
                                 >
                                   {person.name ? (
@@ -3489,75 +3568,68 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                             </Text>
                           </Pressable>
                         </View>
-
-                        {r.user_id !== sessionUserId ? (
-                          <Pressable
-                            disabled={Boolean(offlineSavedAt)}
-                            accessibilityHint={`Opens reporting and blocking options for ${r.username ?? "this contributor"}`}
-                            accessibilityRole="button"
-                            onPress={() =>
-                              router.push({
-                                pathname: "/(tabs)/profile/report-content",
-                                params: {
-                                  ownerId: r.user_id,
-                                  ownerName: r.username ?? "Driver",
-                                  subjectId: r.id,
-                                  subjectType: "report",
-                                },
-                              })
-                            }
-                            style={({ pressed }) => [
-                              styles.reportSafetyAction,
-                              { borderColor: colors.border },
-                              offlineSavedAt ? { opacity: 0.5 } : null,
-                              pressed ? styles.reportSafetyActionPressed : null,
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.reportSafetyActionText,
-                                { color: colors.textSecondary },
-                              ]}
-                            >
-                              Report or Block
-                            </Text>
-                          </Pressable>
-                        ) : null}
                       </View>
                     );
                   })
                 )
               ) : null}
 
-              {stopOwnerId && stopOwnerId !== sessionUserId ? (
-                <>
+              {reportTargets.length > 0 ? (
+                <View onLayout={(event) => reveal.layout("report-options", event)}>
                   <View style={[styles.groupedDivider, { backgroundColor: colors.border }]} />
                   <Pressable
                     disabled={Boolean(offlineSavedAt)}
-                    accessibilityHint="Reports incorrect, unsafe, private, abusive, or unrelated stop content"
                     accessibilityRole="button"
-                    onPress={() =>
-                      router.push({
-                        pathname: "/(tabs)/profile/report-content",
-                        params: {
-                          ownerId: stopOwnerId,
-                          subjectId: stopId,
-                          subjectType: "stop",
-                        },
-                      })
-                    }
+                    accessibilityState={reportTargets.length > 1 ? { expanded: choosingReport } : undefined}
+                    onPress={() => {
+                      if (reportTargets.length === 1) return openReport(reportTargets[0]);
+                      reveal.toggle("report-options", choosingReport);
+                      setChoosingReport(!choosingReport);
+                    }}
                     style={({ pressed }) => [
                       styles.groupedDisclosureRow,
                       offlineSavedAt ? { opacity: 0.5 } : null,
                       pressed ? styles.disclosureRowPressed : null,
                     ]}
                   >
-                    <Text style={[styles.disclosureLabel, { color: colors.textSecondary }]}>
-                      Report Stop Content
+                    <Text style={[styles.disclosureLabel, { color: colors.accentStrong }]}>
+                      Report an Issue
                     </Text>
-                    <AppIcon color={colors.textSecondary} name="chevronRight" />
+                    <AppIcon
+                      color={colors.accentStrong}
+                      name="chevronRight"
+                      style={choosingReport && reportTargets.length > 1 ? { transform: [{ rotate: "90deg" }] } : undefined}
+                    />
                   </Pressable>
-                </>
+                  {choosingReport && reportTargets.length > 1 ? (
+                    <>
+                      <Text style={[Typography.body, { color: colors.textSecondary }]}>
+                        What’s the issue with?
+                      </Text>
+                      {reportTargets.map((target) => (
+                        <AppButton
+                          key={target.subjectType + target.subjectId}
+                          disabled={Boolean(offlineSavedAt)}
+                          variant="tertiary"
+                          size="compact"
+                          onPress={() => openReport(target)}
+                          style={styles.groupedDisclosureRow}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text style={[Typography.buttonLabel, { color: colors.textPrimary }]}>
+                              {target.subjectType === "stop" ? "Stop details" : `Report by ${target.ownerName}`}
+                            </Text>
+                            <Text style={[Typography.supporting, { color: colors.textSecondary }]}>
+                              {target.subjectType === "stop" ? displayStopName(title)
+                                : `Updated ${formatWhen(target.updatedAt)} · Report or block driver`}
+                            </Text>
+                          </View>
+                          <AppIcon name="chevronRight" color={colors.accentStrong} />
+                        </AppButton>
+                      ))}
+                    </>
+                  ) : null}
+                </View>
               ) : null}
 
               {canDeleteStop ? (
@@ -3832,13 +3904,14 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                         <Text style={intelStyles.reportSavedStatusText}>Report saved</Text>
                       </View>
                     ) : (
-                      <Pressable
-                        style={intelStyles.saveBtn}
+                      <AppButton
+                        size="compact"
+                        style={styles.reportSaveAction}
                         onPress={() => void saveMyReport()}
-                        disabled={loading}
+                        loading={loading}
                       >
-                        <Text style={intelStyles.saveBtnText}>{reportSaveLabel}</Text>
-                      </Pressable>
+                        {reportSaveLabel}
+                      </AppButton>
                     )}
                   </View>
                 </ScrollView>
@@ -4897,16 +4970,6 @@ const styles = StyleSheet.create({
   },
   bold: { fontWeight: "800" },
   reportVotes: { color: "#666", marginTop: 4, fontWeight: "700" },
-  reportSafetyAction: {
-    alignItems: "center",
-    borderTopWidth: 1,
-    marginTop: Spacing.sm,
-    minHeight: 44,
-    justifyContent: "center",
-    paddingTop: Spacing.sm,
-  },
-  reportSafetyActionPressed: { opacity: 0.65 },
-  reportSafetyActionText: { ...Typography.buttonLabel },
   helperText: {
     color: "#666",
     fontSize: 13,
@@ -4931,6 +4994,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     paddingTop: Spacing.lg,
   },
+  reportSaveAction: { alignSelf: "center", borderRadius: 24, maxWidth: "100%" },
   privateIntelAction: {
     alignSelf: "center",
     borderRadius: 24,

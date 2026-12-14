@@ -1,8 +1,4 @@
-import { useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-
-import { useHelpGuideStyles } from "@/components/help/use-help-guide-styles";
+import { HelpGuide } from "@/components/help/HelpGuide";
 
 const sections = [
   {
@@ -48,43 +44,13 @@ const sections = [
 ] as const;
 
 export default function OperationsBoardContent() {
-  const [expandedSection, setExpandedSection] = useState("");
-  const styles = useHelpGuideStyles();
-
   return (
-    <SafeAreaView edges={["bottom"]} style={styles.container}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.sectionTitle}>Current Conditions from Local Drivers</Text>
-        <Text style={styles.helperText}>
-          Use Operations to see what drivers are encountering now and share a condition that may
-          affect the next driver.
-        </Text>
-
-        {sections.map((section) => {
-          const expanded = expandedSection === section.id;
-          return (
-            <View key={section.id}>
-              <Pressable
-                accessibilityHint={`${expanded ? "Collapses" : "Expands"} ${section.title}`}
-                accessibilityRole="button"
-                accessibilityState={{ expanded }}
-                onPress={() => setExpandedSection(expanded ? "" : section.id)}
-              >
-                <View style={styles.expandedHeader}>
-                  <Text style={styles.stepTitle}>
-                    {expanded ? "▼" : "▶"} {section.title}
-                  </Text>
-                </View>
-              </Pressable>
-              {expanded ? (
-                <View style={styles.contentPanel}>
-                  <Text style={styles.step}>{section.body}</Text>
-                </View>
-              ) : null}
-            </View>
-          );
-        })}
-      </ScrollView>
-    </SafeAreaView>
+    <HelpGuide
+      title={"Operations Board"}
+      intro={
+        "Use Operations to see what drivers are encountering now and share a condition that may affect the next driver."
+      }
+      sections={sections}
+    />
   );
 }

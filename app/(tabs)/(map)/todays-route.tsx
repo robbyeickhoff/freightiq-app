@@ -1,3 +1,4 @@
+import { useDisclosureScroll } from "@/hooks/use-disclosure-scroll";
 import { useMapSuspension } from "@/hooks/use-map-suspension";
 import { useManifestAccess } from "@/utils/use-manifest-access";
 import { useManifestDraftSummary } from "@/utils/use-manifest-draft-summary";
@@ -18,6 +19,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import type { FlatList } from "react-native-gesture-handler";
 import DraggableFlatList, {
   ScaleDecorator,
   type RenderItemParams,
@@ -301,6 +303,8 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
   );
   const [routeReadError, setRouteReadError] = useState<string | null>(null);
   const [routeReadRetry, setRouteReadRetry] = useState(0);
+  const nextPanel = useRef<ScrollView>(null);
+  const revealIntel = useDisclosureScroll((y, animated) => nextPanel.current?.scrollTo({ y, animated }));
   const [nextStopExpanded, setNextStopExpanded] = useState(false);
   const [nextStopIntel, setNextStopIntel] = useState<RouteCoreIntel | null>(null);
   const [nextStopIntelStatus, setNextStopIntelStatus] = useState<
@@ -418,6 +422,8 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
   );
   const routeComplete = completed.length > 0 && upcoming.length === 0;
   const routeKey = `${route.date}:${route.createdAt}`;
+  const routeList = useRef<FlatList<TodayRouteStop>>(null);
+  const reveal = useDisclosureScroll((offset, animated) => routeList.current?.scrollToOffset({ offset, animated }));
   const [completedDisclosure, setCompletedDisclosure] = useState<{ key: string; expanded: boolean }>();
   const completedDisclosureKey = JSON.stringify([userId, routeKey, routeComplete]);
   const completedExpanded = completedDisclosure?.key === completedDisclosureKey
@@ -1255,156 +1261,177 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
               Elevation.sheet,
             ]}
           >
-            <View style={styles.nextStopSheetContent}>
-              {nextStop ? (
-                <View style={styles.nextStopCopyRow}>
-                  <Pressable
-                    accessibilityHint="Returns to the ordered route list"
-                    accessibilityLabel={`Open route list at ${nextStop.name}`}
-                    accessibilityRole="button"
-                    onPress={() => setShowRouteList(true)}
-                    style={({ pressed }) => [
-                      styles.nextStopSummary,
-                      pressed && styles.nextStopInfoPressed,
-                    ]}
-                  >
-                    <View
-                      style={[styles.nextStopPosition, { backgroundColor: colors.accentMuted }]}
-                    >
-                      <Text style={[styles.nextStopPositionText, { color: colors.accentStrong }]}>
-                        1
-                      </Text>
-                    </View>
-                    <View style={styles.nextStopCopy}>
-                      <Text style={[styles.nextStopEyebrow, { color: colors.accentStrong }]}>
-                        Next Stop
-                      </Text>
-                      <Text
-                        numberOfLines={usesAccessibilityLayout ? 2 : 1}
-                        style={[styles.nextStopName, { color: colors.textPrimary }]}
-                      >
-                        {displayStopName(nextStop.name)}
-                      </Text>
-                      <Text
-                        numberOfLines={usesAccessibilityLayout ? 2 : 1}
-                        style={[styles.nextStopAddress, { color: colors.textSecondary }]}
-                      >
-                        {compactAddress(nextStop.address)}
-                      </Text>
-                    </View>
-                  </Pressable>
-                  <Pressable
-                    accessibilityHint="Shows or hides the four core intel details for this stop"
-                    accessibilityLabel={`${nextStopExpanded ? "Collapse" : "Expand"} core intel for ${nextStop.name}`}
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: nextStopExpanded }}
-                    hitSlop={6}
-                    disabled={nextStop?.freightIqStop === false}
-                    onPress={() => setNextStopExpanded((expanded) => !expanded)}
-                    style={({ pressed }) => [
-                      styles.nextStopDisclosure,
-                      pressed && styles.nextStopInfoPressed,
-                    ]}
-                  >
-                    <AppIcon
-                      name="chevronRight"
-                      color={colors.textSecondary}
-                      size={26}
-                      style={{ transform: [{ rotate: nextStopExpanded ? "-90deg" : "90deg" }] }}
-                    />
-                  </Pressable>
-                </View>
-              ) : (
-                <Pressable
-                  accessibilityHint="Returns to the ordered route list"
-                  accessibilityLabel="Open route list. All stops completed"
-                  accessibilityRole="button"
-                  onPress={() => setShowRouteList(true)}
-                  style={({ pressed }) => [
-                    styles.allCompleteSheetCopy,
-                    pressed && styles.nextStopInfoPressed,
-                  ]}
-                >
-                  <AppIcon name="complete" active color={colors.success} size={28} />
-                  <View style={styles.nextStopCopy}>
-                    <Text style={[styles.nextStopName, { color: colors.textPrimary }]}>
-                      All stops completed
-                    </Text>
-                    <Text style={[styles.nextStopAddress, { color: colors.textSecondary }]}>
-                      Open the route list to review or undo.
-                    </Text>
-                  </View>
-                  <AppIcon name="chevronRight" color={colors.textSecondary} size={26} />
-                </Pressable>
-              )}
-            </View>
-
-            {nextStop && nextStopExpanded ? (
-              <View style={[styles.nextStopCoreIntel, { borderTopColor: colors.border }]}>
-                <Text style={[styles.nextStopCoreIntelHeading, { color: colors.textSecondary }]}>
-                  CORE INTEL
-                </Text>
-                <View style={styles.nextStopCoreIntelGrid}>
-                  {nextStopCoreIntel.map((item) => (
+            <ScrollView
+              key={nextStopId}
+              ref={nextPanel}
+              onLayout={revealIntel.onLayout}
+              onScroll={revealIntel.onScroll}
+              onScrollBeginDrag={revealIntel.cancel}
+              scrollEventThrottle={16}
+              contentContainerStyle={styles.nextStopScrollContent}
+              alwaysBounceVertical={false}
+              nestedScrollEnabled
+            >
+              <View style={styles.nextStopSheetContent}>
+                {nextStop ? (
+                  <View style={styles.nextStopCopyRow}>
                     <Pressable
-                      accessibilityLabel={
-                        item.onPress ? "Saved Delivery Zone, view on map" : undefined
-                      }
-                      accessibilityRole={item.onPress ? "button" : undefined}
-                      disabled={!item.onPress}
-                      key={item.label}
-                      onPress={item.onPress}
+                      accessibilityHint="Returns to the ordered route list"
+                      accessibilityLabel={`Open route list at ${nextStop.name}`}
+                      accessibilityRole="button"
+                      onPress={() => setShowRouteList(true)}
                       style={({ pressed }) => [
-                        styles.nextStopCoreIntelItem,
-                        usesAccessibilityLayout && styles.nextStopCoreIntelItemLargeText,
+                        styles.nextStopSummary,
                         pressed && styles.nextStopInfoPressed,
                       ]}
                     >
                       <View
-                        style={[
-                          styles.nextStopCoreIntelIcon,
-                          { backgroundColor: colors.accentMuted },
-                        ]}
+                        style={[styles.nextStopPosition, { backgroundColor: colors.accentMuted }]}
                       >
-                        <AppIcon
-                          color={item.complete ? colors.accentStrong : colors.textSecondary}
-                          name={item.icon}
-                          size={18}
-                        />
+                        <Text style={[styles.nextStopPositionText, { color: colors.accentStrong }]}>
+                          1
+                        </Text>
                       </View>
-                      <View style={styles.nextStopCoreIntelCopy}>
-                        <Text
-                          style={[styles.nextStopCoreIntelLabel, { color: colors.textSecondary }]}
-                        >
-                          {item.label}
+                      <View style={styles.nextStopCopy}>
+                        <Text style={[styles.nextStopEyebrow, { color: colors.accentStrong }]}>
+                          Next Stop
                         </Text>
                         <Text
-                          numberOfLines={usesAccessibilityLayout ? undefined : 1}
-                          style={[
-                            styles.nextStopCoreIntelValue,
-                            {
-                              color: item.onPress
-                                ? colors.accentStrong
-                                : item.complete
-                                  ? colors.textPrimary
-                                  : colors.textSecondary,
-                            },
-                          ]}
+                          numberOfLines={usesAccessibilityLayout ? 2 : 1}
+                          style={[styles.nextStopName, { color: colors.textPrimary }]}
                         >
-                          {item.value}
+                          {displayStopName(nextStop.name)}
+                        </Text>
+                        <Text
+                          numberOfLines={usesAccessibilityLayout ? 2 : 1}
+                          style={[styles.nextStopAddress, { color: colors.textSecondary }]}
+                        >
+                          {compactAddress(nextStop.address)}
                         </Text>
                       </View>
                     </Pressable>
-                  ))}
-                </View>
+                    <Pressable
+                      accessibilityHint="Shows or hides the four core intel details for this stop"
+                      accessibilityLabel={`${nextStopExpanded ? "Collapse" : "Expand"} core intel for ${nextStop.name}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: nextStopExpanded }}
+                      hitSlop={6}
+                      disabled={nextStop?.freightIqStop === false}
+                      onPress={() => {
+                        revealIntel.toggle("intel", nextStopExpanded);
+                        setNextStopExpanded(!nextStopExpanded);
+                      }}
+                      style={({ pressed }) => [
+                        styles.nextStopDisclosure,
+                        pressed && styles.nextStopInfoPressed,
+                      ]}
+                    >
+                      <AppIcon
+                        name="chevronRight"
+                        color={colors.textSecondary}
+                        size={26}
+                        style={{ transform: [{ rotate: nextStopExpanded ? "-90deg" : "90deg" }] }}
+                      />
+                    </Pressable>
+                  </View>
+                ) : (
+                  <Pressable
+                    accessibilityHint="Returns to the ordered route list"
+                    accessibilityLabel="Open route list. All stops completed"
+                    accessibilityRole="button"
+                    onPress={() => setShowRouteList(true)}
+                    style={({ pressed }) => [
+                      styles.allCompleteSheetCopy,
+                      pressed && styles.nextStopInfoPressed,
+                    ]}
+                  >
+                    <AppIcon name="complete" active color={colors.success} size={28} />
+                    <View style={styles.nextStopCopy}>
+                      <Text style={[styles.nextStopName, { color: colors.textPrimary }]}>
+                        All stops completed
+                      </Text>
+                      <Text style={[styles.nextStopAddress, { color: colors.textSecondary }]}>
+                        Open the route list to review or undo.
+                      </Text>
+                    </View>
+                    <AppIcon name="chevronRight" color={colors.textSecondary} size={26} />
+                  </Pressable>
+                )}
               </View>
-            ) : null}
 
-
+              {nextStop && nextStopExpanded ? (
+                <View
+                  onLayout={(event) => revealIntel.layout("intel", event)}
+                  style={[styles.nextStopCoreIntel, { borderTopColor: colors.border }]}
+                >
+                  <Text style={[styles.nextStopCoreIntelHeading, { color: colors.textSecondary }]}>
+                    CORE INTEL
+                  </Text>
+                  <View style={styles.nextStopCoreIntelGrid}>
+                    {nextStopCoreIntel.map((item) => (
+                      <Pressable
+                        accessibilityLabel={
+                          item.onPress ? "Saved Delivery Zone, view on map" : undefined
+                        }
+                        accessibilityRole={item.onPress ? "button" : undefined}
+                        disabled={!item.onPress}
+                        key={item.label}
+                        onPress={item.onPress}
+                        style={({ pressed }) => [
+                          styles.nextStopCoreIntelItem,
+                          usesAccessibilityLayout && styles.nextStopCoreIntelItemLargeText,
+                          pressed && styles.nextStopInfoPressed,
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.nextStopCoreIntelIcon,
+                            { backgroundColor: colors.accentMuted },
+                          ]}
+                        >
+                          <AppIcon
+                            color={item.complete ? colors.accentStrong : colors.textSecondary}
+                            name={item.icon}
+                            size={18}
+                          />
+                        </View>
+                        <View style={styles.nextStopCoreIntelCopy}>
+                          <Text
+                            style={[styles.nextStopCoreIntelLabel, { color: colors.textSecondary }]}
+                          >
+                            {item.label}
+                          </Text>
+                          <Text
+                            numberOfLines={usesAccessibilityLayout ? undefined : 1}
+                            style={[
+                              styles.nextStopCoreIntelValue,
+                              {
+                                color: item.onPress
+                                  ? colors.accentStrong
+                                  : item.complete
+                                    ? colors.textPrimary
+                                    : colors.textSecondary,
+                              },
+                            ]}
+                          >
+                            {item.value}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+            </ScrollView>
           </View>
         </View>
       ) : (
         <DraggableFlatList
+          ref={routeList}
+          onLayout={reveal.onLayout}
+          onScrollOffsetChange={reveal.onOffset}
+          onScrollBeginDrag={reveal.cancel}
+          onDragBegin={reveal.cancel}
           containerStyle={{ flex: 1, minHeight: 0 }}
           style={{ flex: 1 }}
           contentContainerStyle={styles.listContent}
@@ -1473,7 +1500,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
           ListFooterComponent={sequencing && !routeComplete ? null :
             <View style={[styles.footer, routeComplete && styles.completedFooter]}>
               {completed.length > 0 ? (
-                <>
+                <View onLayout={(event) => reveal.layout(completedDisclosureKey, event)} style={{ gap: Spacing.sm }}>
                   <AppCard clipContent>
                     {routeComplete ? (
                       <>
@@ -1487,7 +1514,10 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
                       </>
                     ) : null}
                     <SequenceChoiceRow large label={routeComplete ? `Completed Stops · ${completed.length}` : "Completed Stops"} expanded={completedExpanded}
-                      onPress={() => setCompletedDisclosure({ key: completedDisclosureKey, expanded: !completedExpanded })} />
+                      onPress={() => {
+                        reveal.toggle(completedDisclosureKey, completedExpanded);
+                        setCompletedDisclosure({ key: completedDisclosureKey, expanded: !completedExpanded });
+                      }} />
                   </AppCard>
                   {completedExpanded ? completed.map((stop) => (
                     <AppCard
@@ -1528,7 +1558,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
                       </View>
                     </AppCard>
                   )) : null}
-                </>
+                </View>
               ) : null}
               {routeComplete ? (
                 <>
@@ -1793,7 +1823,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.large,
     borderWidth: Borders.thin,
     bottom: Spacing.sm,
-    gap: Spacing.xs,
+    maxHeight: "90%",
     left: Spacing.sm,
     minHeight: 146,
     padding: Spacing.sm,
@@ -1803,7 +1833,8 @@ const styles = StyleSheet.create({
   nextStopSheetLargeText: {
     minHeight: 208,
   },
-  nextStopSheetContent: { flex: 1, justifyContent: "center" },
+  nextStopScrollContent: { flexGrow: 1, gap: Spacing.xs },
+  nextStopSheetContent: { flexGrow: 1, justifyContent: "center" },
   nextStopCopyRow: { alignItems: "center", flexDirection: "row", gap: Spacing.sm },
   nextStopSummary: {
     alignItems: "center",

@@ -1,7 +1,6 @@
 import { Alert, Linking, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SettingsAction, SettingsDetail, SettingsHeading, settingsContent } from "@/components/ui/settings-detail";
 
-import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { Radius, Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
@@ -42,17 +41,9 @@ export default function CommunityGuidelinesScreen() {
   }
 
   return (
-    <SafeAreaView
-      edges={["bottom"]}
-      style={[styles.container, { backgroundColor: colors.background }]}
-    >
-      <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
-        <Text style={[styles.eyebrow, { color: colors.accentStrong }]}>
-          Professional driver intel
-        </Text>
-        <Text style={[styles.title, { color: colors.textPrimary }]}>
-          Keep FreightIQ useful and trusted.
-        </Text>
+    <SettingsDetail>
+      <ScrollView contentContainerStyle={settingsContent}>
+        <SettingsHeading>Community Guidelines</SettingsHeading>
         <Text style={[styles.intro, { color: colors.textSecondary }]}>
           FreightIQ is a professional operations network. Contributions should help drivers complete
           deliveries safely and respectfully.
@@ -88,23 +79,18 @@ export default function CommunityGuidelinesScreen() {
           </Text>
         </View>
 
-        <AppButton
+        <SettingsAction
           accessibilityHint="Opens the complete public Community Guidelines in your browser"
           onPress={() => void openFullGuidelines()}
-          variant="secondary"
         >
           Read Full Guidelines
-        </AppButton>
+        </SettingsAction>
       </ScrollView>
-    </SafeAreaView>
+    </SettingsDetail>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { gap: Spacing.md, padding: Spacing.md, paddingBottom: Spacing.xl },
-  eyebrow: { ...Typography.operationalLabel, textTransform: "uppercase" },
-  title: { ...Typography.screenTitle },
   intro: { ...Typography.body, marginBottom: Spacing.sm },
   guidelineList: { gap: 0, paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm },
   guideline: { gap: Spacing.xs, paddingVertical: Spacing.sm },

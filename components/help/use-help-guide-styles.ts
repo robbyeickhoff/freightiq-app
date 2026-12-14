@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { StyleSheet } from "react-native";
 
-import { Borders, Radius, Spacing, Typography } from "@/constants/theme";
+import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 
 export function useHelpGuideStyles() {
@@ -16,7 +16,7 @@ export function useHelpGuideStyles() {
         },
         content: {
           paddingHorizontal: Spacing.md,
-          paddingTop: Spacing.lg,
+          paddingTop: Spacing.sm,
           paddingBottom: Spacing.xxl,
         },
         step: {
@@ -52,32 +52,6 @@ export function useHelpGuideStyles() {
           ...Typography.body,
           color: colors.textSecondary,
           marginBottom: Spacing.md,
-        },
-        body: {
-          ...Typography.body,
-          color: colors.textSecondary,
-          marginBottom: Spacing.md,
-        },
-        expandedHeader: {
-          minHeight: 52,
-          justifyContent: "center",
-          backgroundColor: colors.surfaceElevated,
-          borderColor: colors.border,
-          borderWidth: Borders.thin,
-          borderRadius: Radius.large,
-          paddingVertical: Spacing.sm,
-          paddingHorizontal: Spacing.md,
-          marginBottom: Spacing.xs,
-        },
-        contentPanel: {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
-          borderWidth: Borders.thin,
-          borderRadius: Radius.large,
-          marginHorizontal: Spacing.sm,
-          marginBottom: Spacing.md,
-          paddingHorizontal: Spacing.md,
-          paddingVertical: Spacing.md,
         },
         exampleItem: {
           marginBottom: Spacing.sm,

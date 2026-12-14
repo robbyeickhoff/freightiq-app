@@ -1,3 +1,4 @@
+import { useDisclosureScroll } from "@/hooks/use-disclosure-scroll";
 import { displayStopName } from "@/utils/address-display";
 import { operationsScreenPaths } from "@/utils/operations-screen-paths";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -154,6 +155,11 @@ export default function OperationsBoardScreen() {
       return Date.parse(bTime) - Date.parse(aTime);
     });
   }, [category, history, official, source, updates]);
+  const board = useRef<FlatList<(typeof visibleUpdates)[number]>>(null);
+  const reveal = useDisclosureScroll(
+    (offset, animated) => board.current?.scrollToOffset({ offset, animated }),
+    insets.top,
+  );
   const selectedCategoryLabel = category ? categoryLabel(category) : "All Conditions";
   const selectedDirectoryItem = useMemo(
     () => directorySelection(directory, area),
@@ -952,8 +958,15 @@ export default function OperationsBoardScreen() {
   );
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top, backgroundColor: colors.background }]}>
+    <View
+      onLayout={reveal.onLayout}
+      style={[styles.screen, { paddingTop: insets.top, backgroundColor: colors.background }]}
+    >
       <FlatList
+        ref={board}
+        onScroll={reveal.onScroll}
+        scrollEventThrottle={16}
+        onScrollBeginDrag={reveal.cancel}
         style={styles.scroll}
         data={loading ? [] : visibleUpdates}
         extraData={expandedOfficialIds}
@@ -1047,7 +1060,7 @@ export default function OperationsBoardScreen() {
         }
         renderItem={({ item }) =>
           "source" in item ? (
-            <AppCard contentStyle={styles.card}>
+            <AppCard contentStyle={styles.card} onLayout={(event) => reveal.layout(item.id, event)}>
               <View style={styles.meta}>
                 <Text style={[styles.category, { color: colors.accentStrong }]}>
                   {officialSourceLabel(item.source)}
@@ -1110,14 +1123,15 @@ export default function OperationsBoardScreen() {
                   accessibilityState={{ expanded: expandedOfficialIds.has(item.id) }}
                   size="compact"
                   variant="tertiary"
-                  onPress={() =>
+                  onPress={() => {
+                    reveal.toggle(item.id, expandedOfficialIds.has(item.id));
                     setExpandedOfficialIds((current) => {
                       const next = new Set(current);
                       if (next.has(item.id)) next.delete(item.id);
                       else next.add(item.id);
                       return next;
-                    })
-                  }
+                    });
+                  }}
                 >
                   {expandedOfficialIds.has(item.id) ? "Hide Details" : "Show Details"}
                 </AppButton>

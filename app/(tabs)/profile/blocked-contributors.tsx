@@ -1,9 +1,8 @@
 import { useCallback, useState } from "react";
 import { useFocusEffect } from "expo-router";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SettingsAction, SettingsDetail, SettingsHeading, settingsContent } from "@/components/ui/settings-detail";
 
-import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
@@ -82,11 +81,9 @@ export default function BlockedContributorsScreen() {
   }
 
   return (
-    <SafeAreaView
-      edges={["bottom"]}
-      style={[styles.container, { backgroundColor: colors.background }]}
-    >
-      <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
+    <SettingsDetail>
+      <ScrollView contentContainerStyle={settingsContent}>
+        <SettingsHeading>Blocked Contributors</SettingsHeading>
         <Text style={[styles.intro, { color: colors.textSecondary }]}>
           Reports from blocked contributors are hidden for you. Neutral stop details and shared Core
           Intel remain available. Contributors are not notified when you block or unblock them.
@@ -106,7 +103,7 @@ export default function BlockedContributorsScreen() {
         ) : (
           contributors.map((contributor) => (
             <AppCard key={contributor.id} contentStyle={styles.card}>
-              <View style={styles.copy}>
+              <View>
                 <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
                   {contributor.username}
                 </Text>
@@ -116,35 +113,28 @@ export default function BlockedContributorsScreen() {
                   </Text>
                 ) : null}
               </View>
-              <AppButton
+              <SettingsAction
+                tone="primary"
                 accessibilityHint={`Restores Driver Reports from ${contributor.username}`}
                 loading={unblockingId === contributor.id}
                 onPress={() => void unblock(contributor)}
-                size="compact"
-                variant="secondary"
               >
                 Unblock
-              </AppButton>
+              </SettingsAction>
             </AppCard>
           ))
         )}
       </ScrollView>
-    </SafeAreaView>
+    </SettingsDetail>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  content: { gap: Spacing.md, padding: Spacing.md, paddingBottom: Spacing.xl },
   intro: { ...Typography.body },
   card: {
-    alignItems: "center",
-    flexDirection: "row",
     gap: Spacing.md,
-    justifyContent: "space-between",
     padding: Spacing.md,
   },
-  copy: { flex: 1 },
   cardTitle: { ...Typography.sectionTitle },
   meta: { ...Typography.supporting, marginTop: Spacing.xs },
   emptyCard: { gap: Spacing.xs, padding: Spacing.lg },

@@ -698,6 +698,17 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
     void selectStop(p, { skipNearbyChoice: true });
   }
 
+  const stopInputProps = {
+    keyboardAppearance: colorScheme,
+    placeholderTextColor: colors.textSecondary,
+    selectionColor: colors.accentStrong,
+  };
+  const stopField = { backgroundColor: colors.surfaceElevated, borderColor: colors.border };
+  const stopInput = [styles.input, stopField, { color: colors.textPrimary }];
+  const stopTitle = [Typography.sectionTitle, { color: colors.textPrimary }];
+  const stopHelp = [Typography.supporting, { color: colors.textSecondary }];
+  const stopOutline = [styles.stopAction, { borderColor: colors.accentStrong }];
+
   const [newPinOpen, setNewPinOpen] = useState(false);
   const [createPinStep, setCreatePinStep] = useState<"check" | "adjust" | "details">("details");
   const [createPinLocation, setCreatePinLocation] = useState<Region | null>(null);
@@ -713,7 +724,7 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
   const pendingCreatedStopNavigationRef = useRef<Pin | null>(null);
 
   useEffect(() => {
-    if (Platform.OS !== "android" || !newPinOpen) {
+    if (!newPinOpen) {
       setCreateStopKeyboardTop(null);
       return;
     }
@@ -4791,24 +4802,34 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
         }}
       >
         {createPinStep === "adjust" && createPinLocation ? (
-          <View style={[
-            styles.createPinAdjustScreen,
-            { paddingTop: safeAreaInsets.top, paddingBottom: safeAreaInsets.bottom },
-          ]}>
+          <View
+            style={[
+              styles.createPinAdjustScreen,
+              { backgroundColor: colors.background },
+              { paddingTop: safeAreaInsets.top, paddingBottom: safeAreaInsets.bottom },
+            ]}
+          >
             <View style={styles.createPinAdjustControls}>
-              <Text style={styles.modalTitle}>Adjust Pin</Text>
-              <Text style={styles.modalHelp}>{newPinAddress || "Selected stop"}</Text>
-              <Text style={styles.modalHelp}>Move the map until the crosshair is over the correct stop location.</Text>
+              <Text style={stopTitle}>Adjust Pin</Text>
+              <Text style={stopHelp}>{newPinAddress || "Selected stop"}</Text>
+              <Text style={stopHelp}>
+                Move the map until the crosshair is over the correct stop location.
+              </Text>
             </View>
             <View style={styles.createPinAdjustMap}>
               <MapView
                 style={StyleSheet.absoluteFill}
+                userInterfaceStyle={colorScheme}
                 mapType="satellite"
                 initialRegion={createPinLocation}
                 rotateEnabled={false}
                 pitchEnabled={false}
-                onRegionChange={() => { adjustedPinRegion.current = null; }}
-                onRegionChangeComplete={(next) => { adjustedPinRegion.current = next; }}
+                onRegionChange={() => {
+                  adjustedPinRegion.current = null;
+                }}
+                onRegionChangeComplete={(next) => {
+                  adjustedPinRegion.current = next;
+                }}
               />
               <View pointerEvents="none" style={styles.crosshairWrap}>
                 <View style={styles.crosshairOuter} />
@@ -4817,6 +4838,8 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
             </View>
             <View style={styles.createPinAdjustControls}>
               <AppButton
+                size="compact"
+                style={styles.stopAction}
                 onPress={() => {
                   const next = adjustedPinRegion.current;
                   if (!next) {
@@ -4829,189 +4852,216 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
               >
                 Use This Location
               </AppButton>
-              <Pressable
-                accessibilityRole="button"
+              <AppButton
+                size="compact"
+                variant="tertiary"
+                style={styles.stopAction}
                 onPress={() => setCreatePinStep("check")}
-                style={({ pressed }) => [
-                  styles.createPinDismiss,
-                  pressed && styles.createPinDismissPressed,
-                ]}
               >
-                <Text style={styles.createPinDismissText}>Back</Text>
-              </Pressable>
+                Back
+              </AppButton>
             </View>
           </View>
         ) : (
-        <View style={styles.modalBackdrop}>
-          <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
-            style={[
-              styles.createStopKeyboardFrame,
-              createStopKeyboardOverlap > 0 && { paddingBottom: createStopKeyboardOverlap },
-            ]}
-          >
-            <View
+          <View style={[styles.modalBackdrop, { backgroundColor: colors.overlay }]}>
+            <KeyboardAvoidingView
+              behavior={Platform.OS === "ios" ? "padding" : undefined}
               style={[
-                styles.modalCard,
-                styles.createStopModalCard,
-                createStopCardMaxHeight !== undefined && { maxHeight: createStopCardMaxHeight },
+                styles.createStopKeyboardFrame,
+                createStopKeyboardOverlap > 0 && { paddingBottom: createStopKeyboardOverlap },
               ]}
             >
-              {createPinStep === "check" && createPinLocation ? (
-                <>
-                  <Text style={styles.modalTitle}>Check Stop Location</Text>
-                  <Text style={styles.modalHelp}>
-                    Make sure the pin is in the correct location
-                  </Text>
-                  <View style={styles.createPinMap}>
-                    <MapView
-                      style={StyleSheet.absoluteFill}
-                      mapType="satellite"
-                      initialRegion={createPinLocation}
-                      scrollEnabled={false}
-                      zoomEnabled={false}
-                      rotateEnabled={false}
-                      pitchEnabled={false}
+              <View
+                style={[
+                  styles.modalCard,
+                  { backgroundColor: colors.surface },
+                  styles.createStopModalCard,
+                  createStopKeyboardTop === null && {
+                    paddingBottom: Math.max(14, safeAreaInsets.bottom + 8),
+                  },
+                  createStopCardMaxHeight !== undefined && { maxHeight: createStopCardMaxHeight },
+                ]}
+              >
+                {createPinStep === "check" && createPinLocation ? (
+                  <>
+                    <Text style={stopTitle}>Check Stop Location</Text>
+                    <Text style={stopHelp}>Make sure the pin is in the correct location</Text>
+                    <View style={styles.createPinMap}>
+                      <MapView
+                        style={StyleSheet.absoluteFill}
+                        userInterfaceStyle={colorScheme}
+                        mapType="satellite"
+                        initialRegion={createPinLocation}
+                        scrollEnabled={false}
+                        zoomEnabled={false}
+                        rotateEnabled={false}
+                        pitchEnabled={false}
+                      >
+                        <Marker coordinate={createPinLocation} />
+                      </MapView>
+                    </View>
+                    <AppButton
+                      size="compact"
+                      style={styles.stopAction}
+                      onPress={() => setCreatePinStep("details")}
                     >
-                      <Marker coordinate={createPinLocation} />
-                    </MapView>
-                  </View>
-                      <AppButton onPress={() => setCreatePinStep("details")}>
-                        Pin Looks Right
-                      </AppButton>
-                      <AppButton
-                        variant="secondary"
-                        onPress={() => {
-                          adjustedPinRegion.current = createPinLocation;
-                          setCreatePinStep("adjust");
-                        }}
-                      >
-                        Adjust Pin
-                      </AppButton>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => setNewPinOpen(false)}
-                        style={({ pressed }) => [
-                          styles.createPinDismiss,
-                          pressed && styles.createPinDismissPressed,
-                        ]}
-                      >
-                        <Text style={styles.createPinDismissText}>Cancel</Text>
-                      </Pressable>
-                </>
-              ) : (
-              <>
-                <Text style={styles.modalTitle}>Create Stop</Text>
-                <Text style={styles.modalHelp}>Confirm the stop details.</Text>
+                      Pin Looks Right
+                    </AppButton>
+                    <AppButton
+                      variant="secondary"
+                      size="compact"
+                      style={stopOutline}
+                      onPress={() => {
+                        adjustedPinRegion.current = createPinLocation;
+                        setCreatePinStep("adjust");
+                      }}
+                    >
+                      Adjust Pin
+                    </AppButton>
+                    <AppButton
+                      size="compact"
+                      variant="tertiary"
+                      style={styles.stopAction}
+                      onPress={() => setNewPinOpen(false)}
+                    >
+                      Cancel
+                    </AppButton>
+                  </>
+                ) : (
+                  <>
+                    <Text style={stopTitle}>Create Stop</Text>
+                    <Text style={stopHelp}>Confirm the stop details.</Text>
 
-                <ScrollView
-                  keyboardShouldPersistTaps="handled"
-                  contentContainerStyle={styles.createStopFormContent}
-                  style={styles.createStopFormScroll}
-                >
-                  <TextInput
-                    value={newPinName}
-                    onChangeText={setNewPinName}
-                    placeholder="Business / Receiver name (required)"
-                    style={styles.input}
-                    autoFocus={!tempSearchPin}
-                  />
+                    <ScrollView
+                      keyboardShouldPersistTaps="handled"
+                      contentContainerStyle={styles.createStopFormContent}
+                      style={styles.createStopFormScroll}
+                    >
+                      <TextInput
+                        {...stopInputProps}
+                        value={newPinName}
+                        onChangeText={setNewPinName}
+                        accessibilityLabel="Business or receiver name (required)"
+                        placeholder="Business or receiver (required)"
+                        style={stopInput}
+                        autoFocus={!tempSearchPin}
+                      />
 
-                  <TextInput
-                    value={newPinAddress}
-                    onChangeText={setNewPinAddress}
-                    placeholder="Address (optional)"
-                    style={styles.input}
-                  />
+                      <TextInput
+                        {...stopInputProps}
+                        value={newPinAddress}
+                        onChangeText={setNewPinAddress}
+                        accessibilityLabel="Address (optional)"
+                        placeholder="Address (optional)"
+                        style={stopInput}
+                      />
 
-                  {newPinLocalityEditing ? (
-                    <View style={styles.localityEditor}>
-                      <Text style={styles.localityEditorLabel}>City and state / province</Text>
-                      <View style={styles.localityRow}>
-                        <TextInput
-                          accessibilityLabel="Stop city"
-                          autoCapitalize="words"
-                          onChangeText={setNewPinCity}
-                          placeholder="City"
-                          style={[styles.input, styles.localityCityInput]}
-                          value={newPinCity}
-                        />
-                        <TextInput
-                          accessibilityLabel="Stop state or province code"
-                          autoCapitalize="characters"
-                          autoCorrect={false}
-                          maxLength={2}
-                          onChangeText={setNewPinStateCode}
-                          placeholder="State / Province"
-                          style={[styles.input, styles.localityStateInput]}
-                          value={newPinStateCode}
-                        />
-                      </View>
-                      <View style={styles.localityEditorActions}>
+                      {newPinLocalityEditing ? (
+                        <View style={styles.localityEditor}>
+                          <Text style={[styles.localityEditorLabel, { color: colors.textPrimary }]}>
+                            City and state / province code
+                          </Text>
+                          <View style={styles.localityRow}>
+                            <TextInput
+                              {...stopInputProps}
+                              accessibilityLabel="Stop city"
+                              autoCapitalize="words"
+                              onChangeText={setNewPinCity}
+                              placeholder="City"
+                              style={[stopInput, styles.localityCityInput]}
+                              value={newPinCity}
+                            />
+                            <TextInput
+                              {...stopInputProps}
+                              accessibilityLabel="Stop state or province code"
+                              autoCapitalize="characters"
+                              autoCorrect={false}
+                              maxLength={2}
+                              onChangeText={setNewPinStateCode}
+                              placeholder="Code"
+                              style={[stopInput, styles.localityStateInput]}
+                              value={newPinStateCode}
+                            />
+                          </View>
+                          <View style={styles.localityEditorActions}>
+                            <AppButton
+                              size="compact"
+                              variant="tertiary"
+                              style={styles.stopAction}
+                              onPress={() => {
+                                setNewPinCityUnknown(true);
+                                setNewPinLocalityEditing(false);
+                                Keyboard.dismiss();
+                              }}
+                            >
+                              City unknown
+                            </AppButton>
+                            <AppButton
+                              size="compact"
+                              style={styles.stopAction}
+                              onPress={finishNewPinLocalityEditing}
+                            >
+                              Done
+                            </AppButton>
+                          </View>
+                        </View>
+                      ) : (
                         <Pressable
                           accessibilityRole="button"
                           onPress={() => {
-                            setNewPinCityUnknown(true);
-                            setNewPinLocalityEditing(false);
-                            Keyboard.dismiss();
+                            setNewPinCityUnknown(false);
+                            setNewPinLocalityEditing(true);
                           }}
-                          style={styles.localityUnknownButton}
+                          style={[styles.localitySummaryRow, stopField]}
                         >
-                          <Text style={styles.localityUnknownButtonText}>City unknown</Text>
+                          <View style={styles.localitySummaryCopy}>
+                            <Text
+                              style={[styles.localitySummaryLabel, { color: colors.textSecondary }]}
+                            >
+                              City
+                            </Text>
+                            <Text
+                              style={[styles.localitySummaryValue, { color: colors.textPrimary }]}
+                            >
+                              {newPinCityUnknown
+                                ? "Unknown"
+                                : [newPinCity.trim(), newPinStateCode.trim().toUpperCase()]
+                                    .filter(Boolean)
+                                    .join(", ") || "Unconfirmed"}
+                            </Text>
+                          </View>
+                          <Text style={[styles.localityChangeText, { color: colors.accentStrong }]}>
+                            Change
+                          </Text>
                         </Pressable>
-                        <Pressable
-                          accessibilityRole="button"
-                          onPress={finishNewPinLocalityEditing}
-                          style={styles.localityDoneButton}
-                        >
-                          <Text style={styles.localityDoneButtonText}>Done</Text>
-                        </Pressable>
-                      </View>
+                      )}
+                    </ScrollView>
+
+                    <View style={styles.modalRow}>
+                      <AppButton
+                        size="compact"
+                        variant="secondary"
+                        style={stopOutline}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setNewPinOpen(false);
+                        }}
+                      >
+                        Cancel
+                      </AppButton>
+                      <AppButton
+                        size="compact"
+                        style={styles.stopAction}
+                        onPress={saveNewPinAtCenter}
+                      >
+                        Create Stop
+                      </AppButton>
                     </View>
-                  ) : (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => {
-                        setNewPinCityUnknown(false);
-                        setNewPinLocalityEditing(true);
-                      }}
-                      style={styles.localitySummaryRow}
-                    >
-                      <View style={styles.localitySummaryCopy}>
-                        <Text style={styles.localitySummaryLabel}>City</Text>
-                        <Text style={styles.localitySummaryValue}>
-                          {newPinCityUnknown
-                            ? "Unknown"
-                            : [newPinCity.trim(), newPinStateCode.trim().toUpperCase()]
-                                .filter(Boolean)
-                                .join(", ") || "Unconfirmed"}
-                        </Text>
-                      </View>
-                      <Text style={styles.localityChangeText}>Change</Text>
-                    </Pressable>
-                  )}
-                </ScrollView>
-
-                <View style={styles.modalRow}>
-                  <Pressable
-                    style={[styles.modalBtn, styles.modalBtnGhost]}
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setNewPinOpen(false);
-                    }}
-                  >
-                    <Text style={[styles.modalBtnText, styles.modalBtnTextGhost]}>Cancel</Text>
-                  </Pressable>
-
-                  <Pressable style={styles.modalBtn} onPress={saveNewPinAtCenter}>
-                    <Text style={styles.modalBtnText}>Create Stop</Text>
-                  </Pressable>
-                </View>
-              </>
-              )}
-            </View>
-          </KeyboardAvoidingView>
-        </View>
+                  </>
+                )}
+              </View>
+            </KeyboardAvoidingView>
+          </View>
         )}
       </Modal>
       </View>
@@ -5020,17 +5070,8 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
 }
 
 const styles = StyleSheet.create({
-  createPinDismiss: {
-    minHeight: 44,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-  },
-  createPinDismissPressed: { backgroundColor: "#f0f0f0" },
-  createPinDismissText: { color: "#30343a", fontSize: 17, fontWeight: "600" },
-  createPinAdjustScreen: { flex: 1, backgroundColor: "white" },
+  stopAction: { alignSelf: "center", borderRadius: 24, maxWidth: "100%" },
+  createPinAdjustScreen: { flex: 1 },
   createPinAdjustMap: { flex: 1 },
   createPinAdjustControls: { padding: 14, gap: 8 },
   createPinMap: { height: 220, flexShrink: 1, minHeight: 100, overflow: "hidden", borderRadius: 12 },
@@ -5825,11 +5866,9 @@ const styles = StyleSheet.create({
 
   input: {
     borderWidth: 1,
-    borderColor: "#ddd",
     borderRadius: 12,
     padding: 12,
     fontSize: 16,
-    backgroundColor: "white",
   },
 
   localityEditor: {
@@ -5837,7 +5876,6 @@ const styles = StyleSheet.create({
   },
 
   localityEditorLabel: {
-    color: "#111827",
     fontSize: 14,
     fontWeight: "800",
   },
@@ -5856,40 +5894,15 @@ const styles = StyleSheet.create({
   },
 
   localityEditorActions: {
+    flexWrap: "wrap",
+    gap: Spacing.xs,
     alignItems: "center",
     flexDirection: "row",
     justifyContent: "space-between",
   },
 
-  localityUnknownButton: {
-    minHeight: 40,
-    justifyContent: "center",
-    paddingHorizontal: 4,
-  },
-
-  localityUnknownButtonText: {
-    color: "#6b7280",
-    fontSize: 14,
-    fontWeight: "700",
-  },
-
-  localityDoneButton: {
-    backgroundColor: "#111827",
-    borderRadius: 10,
-    justifyContent: "center",
-    minHeight: 40,
-    paddingHorizontal: 18,
-  },
-
-  localityDoneButtonText: {
-    color: "white",
-    fontSize: 14,
-    fontWeight: "800",
-  },
-
   localitySummaryRow: {
     alignItems: "center",
-    borderColor: "#e5e7eb",
     borderRadius: 12,
     borderWidth: 1,
     flexDirection: "row",
@@ -5903,42 +5916,28 @@ const styles = StyleSheet.create({
   },
 
   localitySummaryLabel: {
-    color: "#6b7280",
     fontSize: 12,
     fontWeight: "700",
   },
 
   localitySummaryValue: {
-    color: "#111827",
     fontSize: 16,
     fontWeight: "800",
   },
 
   localityChangeText: {
-    color: "#ff7a00",
     fontSize: 14,
     fontWeight: "800",
   },
 
-  modalRow: { flexDirection: "row", gap: 10, marginTop: 6 },
-
-  modalBtn: {
-    flex: 1,
-    minHeight: 44,
-    backgroundColor: "black",
-    paddingVertical: 12,
-    borderRadius: 14,
-    alignItems: "center",
+  modalRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: Spacing.sm,
+    marginTop: Spacing.xs,
   },
 
-  modalBtnGhost: {
-    backgroundColor: "#f8fafc",
-    borderWidth: 1,
-    borderColor: "#e5e7eb",
-  },
-
-  modalBtnText: { color: "white", fontWeight: "900", fontSize: 16 },
-  modalBtnTextGhost: { color: "black" },
 
   entranceMarkerWrap: {
     alignItems: "center",

@@ -489,12 +489,8 @@ function RootNavigator() {
       >
         <Stack.Screen name="onboarding" options={{ headerShown: false }} />
         <Stack.Screen name="setup-profile" options={{ headerShown: false }} />
-        <Stack.Screen
-          name="tractor-type"
-          options={{
-            title: "Tractor Type",
-          }}
-        />
+        <Stack.Screen name="tractor-type" options={{ headerShown: false }} />
+        <Stack.Screen name="report-stop-content" options={{ headerShown: false }} />
         <Stack.Screen name="auth" options={{ headerShown: false }} />
         <Stack.Screen name="create-account" options={{ headerShown: false }} />
         <Stack.Screen name="forgot-password" options={{ headerShown: false }} />

@@ -4,12 +4,7 @@ import { Stack } from "expo-router";
 export default function FindingStopsScreen() {
   return (
     <>
-      <Stack.Screen
-        options={{
-          title: "Finding Stops",
-          headerBackButtonDisplayMode: "minimal",
-        }}
-      />
+      <Stack.Screen options={{ headerShown: false }} />
       <FindingStopsContent />
     </>
   );

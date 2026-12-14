@@ -144,16 +144,14 @@ export default function ReportContentScreen() {
 
   return (
     <SafeAreaView
-      edges={isOperations ? ["top", "bottom"] : ["bottom"]}
+      edges={["top", "bottom"]}
       style={[styles.container, { backgroundColor: colors.background }]}
     >
-      {isOperations ? (
-        <DestinationBackButton
-          label="Back to Operations"
-          chevronColor={colors.accent}
-          onPress={() => router.back()}
-        />
-      ) : null}
+      <DestinationBackButton
+        label={isOperations ? "Back to Operations" : "Back to Stop"}
+        chevronColor={isOperations ? colors.accent : colors.accentStrong}
+        onPress={() => router.back()}
+      />
       <ScrollView
         ref={scrollViewRef}
         automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
@@ -162,10 +160,11 @@ export default function ReportContentScreen() {
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         keyboardShouldPersistTaps="handled"
       >
-        {isOperations ? (
-          <Text accessibilityRole="header" style={[Typography.screenTitle, { color: colors.textPrimary }]}>
-            Report Content
-          </Text>
+        <Text accessibilityRole="header" style={[Typography.screenTitle, { color: colors.textPrimary }]}>
+          {isOperations ? "Report Content" : params.subjectType === "stop" ? "Report Stop Details" : "Report Driver Content"}
+        </Text>
+        {params.subjectType === "report" && params.ownerName ? (
+          <Text style={[Typography.sectionTitle, { color: colors.textPrimary }]}>Report by {params.ownerName}</Text>
         ) : null}
         <Text style={[styles.intro, { color: colors.textSecondary }]}>
           Select the reason that best describes the problem. Reporting does not immediately remove
