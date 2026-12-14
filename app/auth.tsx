@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Keyboard,
@@ -9,6 +9,7 @@ import {
   StyleSheet,
   Switch,
   Text,
+  type TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -18,6 +19,8 @@ import { AppCard } from "@/components/ui/app-card";
 import { AppTextField } from "@/components/ui/app-text-field";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { signInScrollDelta } from "@/utils/sign-in-scroll";
 import { friendlyAuthError } from "@/utils/auth-errors";
 import {
   authenticateForAppLock,
@@ -42,6 +45,34 @@ export default function AuthScreen() {
   useEffect(() => {
     void getAppLockCapability().then(setBiometricCapability);
   }, []);
+
+  const scroll = useRef<ScrollView>(null);
+  const offset = useRef(0);
+  const emailInput = useRef<TextInput>(null);
+  const passwordInput = useRef<TextInput>(null);
+  const biometricSwitch = useRef<Switch>(null);
+  const reducedMotion = useReducedMotion();
+
+  const revealSignIn = useCallback(() => {
+    if (!Keyboard.isVisible()) return;
+    const input = emailInput.current?.isFocused() ? emailInput.current : passwordInput.current;
+    if (!input?.isFocused()) return;
+    scroll.current?.getNativeScrollRef()?.measureInWindow((_, top, _width, height) => {
+      input.measureInWindow((_x, inputY) => {
+        biometricSwitch.current?.measureInWindow((_left, y, _w, size) => {
+          if (!Keyboard.isVisible() || !input.isFocused() || !size) return;
+          const delta = signInScrollDelta(height, inputY - top, y + size - top, Spacing.sm);
+          if (Math.abs(delta) < 1) return;
+          scroll.current?.scrollTo({ y: Math.max(0, offset.current + delta), animated: !reducedMotion });
+        });
+      });
+    });
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    const subscription = Keyboard.addListener("keyboardDidShow", revealSignIn);
+    return () => subscription.remove();
+  }, [revealSignIn]);
 
   function validateEmail(): string | null {
     const normalizedEmail = email.trim().toLowerCase();
@@ -110,6 +141,10 @@ export default function AuthScreen() {
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <ScrollView
+          ref={scroll}
+          onLayout={revealSignIn}
+          onScroll={(event) => { offset.current = event.nativeEvent.contentOffset.y; }}
+          scrollEventThrottle={16}
           contentContainerStyle={styles.container}
           keyboardDismissMode="interactive"
           keyboardShouldPersistTaps="handled"
@@ -127,6 +162,8 @@ export default function AuthScreen() {
               autoCapitalize="none"
               autoComplete="email"
               keyboardType="email-address"
+              ref={emailInput}
+              onFocus={revealSignIn}
               label="Email"
               onChangeText={(value) => {
                 setEmail(value);
@@ -142,6 +179,8 @@ export default function AuthScreen() {
             <AppTextField
               autoCapitalize="none"
               autoComplete="current-password"
+              ref={passwordInput}
+              onFocus={revealSignIn}
               label="Password"
               onChangeText={(value) => {
                 setPassword(value);
@@ -193,6 +232,7 @@ export default function AuthScreen() {
                   </Text>
                 </View>
                 <Switch
+                  ref={biometricSwitch}
                   accessibilityLabel={`Use ${biometricCapability?.label ?? "biometrics"} after signing in`}
                   accessibilityState={{
                     checked: useBiometrics,
@@ -201,8 +241,15 @@ export default function AuthScreen() {
                   disabled={!biometricCapability?.available}
                   ios_backgroundColor={colors.border}
                   onValueChange={setUseBiometrics}
-                  thumbColor={Platform.OS === "android" ? colors.surfaceElevated : undefined}
-                  trackColor={{ false: colors.border, true: colors.accent }}
+                  thumbColor={
+                    Platform.OS === "android"
+                      ? useBiometrics ? colors.textOnAccent : colors.textPrimary
+                      : undefined
+                  }
+                  trackColor={{
+                    false: Platform.OS === "android" ? colors.disabled : colors.border,
+                    true: colors.accent,
+                  }}
                   value={useBiometrics}
                 />
               </View>
