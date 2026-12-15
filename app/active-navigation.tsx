@@ -19,7 +19,7 @@ import { useAppTheme } from "@/context/theme-context";
 import { QUICK_OPERATIONS_REPORTS } from "@/utils/operations-board";
 import { embeddedNavigationModule, hasEmbeddedNavigation } from "@/utils/embedded-navigation";
 import { RoutePlanSheet } from "@/components/route-plan-sheet";
-import type { TodayRouteStop } from "@/utils/todays-route";
+import type { RouteStopInput, TodayRouteStop } from "@/utils/todays-route";
 import { navigationSpeedLimits } from "@/utils/verified-speed-limits";
 import { readDirectNavigation } from "@/utils/direct-navigation";
 import { readNavigationRoadRestriction } from "@/utils/stop-road-restriction";
@@ -46,10 +46,21 @@ export default function ActiveNavigationScreen() {
   useFocusEffect(preserveFocusedNavigation);
   const { fromLiveActivity, previewStart, direct, returnTo } =
     useLocalSearchParams<{ fromLiveActivity?: string; previewStart?: string; direct?: string; returnTo?: string }>();
-  const directDestination = useMemo(() => readDirectNavigation(direct), [direct]);
-  const directStop = useMemo<TodayRouteStop | null>(() => directDestination ? {
+  const destination = useMemo(() => readDirectNavigation(direct), [direct]);
+  const { route, isReady, isStale, userId, clearRoute, arrive, completeStop, skipActiveStop, startExecution, endExecution } = useTodayRoute();
+  const [visit, setVisit] = useState<{ id: string; stop: RouteStopInput; userId: string | null } | null>(null);
+  const homeBase = destination?.id === "direct:home-base";
+  // Only the visit added in this Home Base session can interrupt guidance.
+  // Completing it leaves any retained route's active delivery untouched.
+  const pickupStop = homeBase && visit && visit.userId === userId
+    ? route.stops.find(stop => stop.id === visit.id && stop.status === "upcoming") : undefined;
+  const pickup = pickupStop ? visit : null;
+  const keptPickup = !!pickupStop && route.execution.activeStopId !== pickupStop.id;
+  const directDestination = pickup ? null : destination;
+  const canAddPickup = homeBase && !pickup;
+  const directStop = useMemo<TodayRouteStop | null>(() => pickupStop ?? (directDestination ? {
     ...directDestination, status: "upcoming", completedAt: null,
-  } : null, [directDestination]);
+  } : null), [directDestination, pickupStop]);
   const [directArrived, setDirectArrived] = useState(false);
   const backLabel = directDestination && returnTo !== "route" ? "Back to Map" : "Back to Route";
   const missingDestinationMessage = returnTo === "route"
@@ -67,11 +78,11 @@ export default function ActiveNavigationScreen() {
   );
   const [intelStop, setIntelStop] = useState<TodayRouteStop | null>(null);
   const [planMode, setPlanMode] = useState<"route" | "search">("route");
-  const { route, isReady, userId, arrive, completeStop, skipActiveStop, startExecution, endExecution } = useTodayRoute();
   const { colors, colorScheme } = useAppTheme();
   const [guidanceStarted, setGuidanceStarted] = useState(false);
-  const active = direct !== undefined && !directDestination ? undefined : directStop ?? route.stops.find((stop) => stop.id === route.execution.activeStopId && stop.status === "upcoming")
+  const active = direct !== undefined && !destination ? undefined : directStop ?? route.stops.find((stop) => stop.id === route.execution.activeStopId && stop.status === "upcoming")
     ?? (previewStart === "1" && !guidanceStarted ? route.stops.find((stop) => stop.status === "upcoming") : undefined);
+  const intelTarget = pickup ? pickup.stop : active;
   const [request, setRequest] = useState<Request | null>(null);
   const previewStops = useMemo(() => request?.stops.slice(0, request.exclusionPoints?.length ? 1 : request.stops.length) ?? [], [request]);
   const [message, setMessage] = useState("Finding your location…");
@@ -92,6 +103,11 @@ export default function ActiveNavigationScreen() {
   const [isEnding, setIsEnding] = useState(false);
   const [choices, setChoices] = useState<RouteChoice[]>([]);
   const [routeChoice, setRouteChoice] = useState("");
+  const [homeDecision, setHomeDecision] = useState<typeof route | null>(null);
+  const clearOnStart = useRef<(() => Promise<void>) | null>(null);
+  const remaining = homeBase ? route.stops.filter(stop => stop.status === "upcoming").length : 0;
+  const askAboutRoute = returnTo === "route" && homeBase && remaining > 0 && homeDecision !== route &&
+    !guidanceStarted && !routeChoice && choices.length > 0 && !failed;
   const stops = useMemo(() => directStop ? [directStop] : orderedNavigationStops(route), [route, directStop]);
   const activeStreetAddress = active?.address.split(/[,\n]/, 1)[0].trim() ?? "";
   const activeKey = `${routePlanSignature(stops.slice(0, 24))}:${retry}`;
@@ -99,6 +115,8 @@ export default function ActiveNavigationScreen() {
   useEffect(() => {
     let current = true;
     if (openedByStaleActivity || !active || !NavigationView || !isReady) return;
+    clearOnStart.current = null;
+    setHomeDecision(null);
     setChoices([]);
     setDirectArrived(false);
     setRouteChoice("");
@@ -114,9 +132,9 @@ export default function ActiveNavigationScreen() {
         if (!permission.granted) throw new Error("Allow location access to start navigation.");
         const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
         if (!userId) throw new Error("Sign in before starting navigation so saved road restrictions can be checked.");
-        const { restriction, warning } = (active.freightIqStop === false || (directDestination && !directDestination.freightIqStop))
+        const { restriction, warning } = !intelTarget || intelTarget.freightIqStop === false
           ? { restriction: null, warning: "" }
-          : await readNavigationRoadRestriction(userId, active.id);
+          : await readNavigationRoadRestriction(userId, intelTarget.id);
         const speedLimits = await navigationSpeedLimits(userId);
         if (!current) return;
         setRestrictionNotice(restriction ? warning : "");
@@ -165,7 +183,7 @@ export default function ActiveNavigationScreen() {
     endingNavigation.current = true;
     setIsEnding(true);
     try {
-      if (!directDestination) await endExecution();
+      if (!directDestination && !keptPickup) await endExecution();
       router.back();
     } catch (error) {
       endingNavigation.current = false;
@@ -195,7 +213,7 @@ export default function ActiveNavigationScreen() {
       }
       return;
     }
-    if (event.state === "closed") { router.back(); return; }
+    if (event.state === "closed") { clearOnStart.current = null; router.back(); return; }
     if (event.state === "loading" && guidanceStarted) {
       setFailed(false);
       setMessage("Restoring navigation…");
@@ -205,6 +223,13 @@ export default function ActiveNavigationScreen() {
       setMessage("");
     }
     if (event.state === "started" || event.state === "progress") {
+      // Only consume the driver's choice once the selected preview has started.
+      // Cancel, failed previews and unrelated navigation never clear a route.
+      if (homeBase && routeChoice && clearOnStart.current) {
+        const clear = clearOnStart.current;
+        clearOnStart.current = null;
+        void clear().catch(() => Alert.alert("Check Today’s Route", "Home Base navigation started. We couldn’t confirm that your route was cleared."));
+      }
       if (restrictionNotice && !warnedRestrictionStops.current.has(event.stopId)) {
         warnedRestrictionStops.current.add(event.stopId);
         Alert.alert("Previously flagged road", restrictionNotice, [{ text: "OK" }]);
@@ -221,11 +246,11 @@ export default function ActiveNavigationScreen() {
         ? previous
         : { legs: event.legs, updatedAt, requestId: event.requestId });
     }
-    if (event.state === "error") { setChoices([]); setFailed(true); setMessage(event.message); }
+    if (event.state === "error") { clearOnStart.current = null; setChoices([]); setFailed(true); setMessage(event.message); }
     // Native arrival may follow immediately after a completion write. Queue it in
     // the provider rather than dropping it behind the driver's tap guard.
     if (event.state === "arrived" || event.state === "arrivedNearby") {
-      if (directDestination) { setDirectArrived(true); return; }
+      if (directDestination || keptPickup) { setDirectArrived(true); return; }
       void arrive(event.stopId, event.state === "arrivedNearby" ? "proximity" : "mapbox").catch(() => {
         Alert.alert("Arrival not saved", "You can still tap Complete Stop. Your route remains saved.");
       });
@@ -238,6 +263,27 @@ export default function ActiveNavigationScreen() {
   return (
     <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.background }]}>
       <Stack.Screen options={{ headerShown: false }} />
+      {askAboutRoute && (
+        <Modal transparent onRequestClose={() => router.back()}>
+          <View style={styles.reportBackdrop}>
+            <ScrollView bounces={false} style={[styles.reportCard, { backgroundColor: colors.surface }]} contentContainerStyle={styles.reportOptions}>
+              <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>Head back to Home Base?</Text>
+              <Text style={[styles.homeCopy, { color: colors.textSecondary }]}>
+                You have {remaining} unfinished {remaining === 1 ? "stop" : "stops"}. Keep your route to resume later, or clear all stops, including completed ones, when navigation starts.
+              </Text>
+              <AppButton onPress={() => {
+                clearOnStart.current = null;
+                setHomeDecision(route);
+              }}>Keep Route</AppButton>
+              <AppButton variant="secondary" style={{ borderColor: colors.danger }} textStyle={{ color: colors.danger }} onPress={() => {
+                clearOnStart.current = () => clearRoute(route);
+                setHomeDecision(route);
+              }}>Clear Route</AppButton>
+              <AppButton variant="tertiary" onPress={() => router.back()}>Cancel</AppButton>
+            </ScrollView>
+          </View>
+        </Modal>
+      )}
       {Platform.OS === "android" ? (
         <Modal transparent visible={reportPickerOpen} onRequestClose={() => setReportPickerOpen(false)}>
           <View style={styles.reportBackdrop}>
@@ -254,7 +300,13 @@ export default function ActiveNavigationScreen() {
           </View>
         </Modal>
       ) : null}
-      <RoutePlanSheet initialMode={planMode} visible={routePlanOpen} onClose={() => setRoutePlanOpen(false)} liveLegs={liveLegs} duringGuidance />
+      <RoutePlanSheet initialMode={planMode} visible={routePlanOpen} onClose={() => setRoutePlanOpen(false)}
+        liveLegs={liveLegs} duringGuidance
+        onPickupAdded={homeBase ? (id, stop) => {
+          setVisit({ id, stop, userId });
+          setPanelOpen(false);
+          setRoutePlanOpen(false);
+        } : undefined} />
       {intelStop ? <NavigationStopIntel stop={intelStop} duringGuidance onClose={() => setIntelStop(null)} /> : null}
       <View style={styles.map}>
         {active && request && NavigationView ? <NavigationView style={styles.map} request={request} routeChoice={routeChoice} feedbackRequest={feedbackRequest} bottomInset={panelHeight + Math.max(insets.bottom, 12) + 16} dark={colorScheme === "dark"} onState={onState} /> : null}
@@ -269,7 +321,7 @@ export default function ActiveNavigationScreen() {
           {!guidanceStarted && <AppButton variant="secondary" onPress={() => router.back()}>{backLabel}</AppButton>}
         </View> : null}
         {!isReady ? <ActivityIndicator style={styles.emptyState} color={colors.textPrimary} /> : null}
-        {isReady && direct !== undefined && !directDestination ? <View style={styles.emptyState}>
+        {isReady && direct !== undefined && !destination ? <View style={styles.emptyState}>
           <Text style={[styles.title, { color: colors.textPrimary }]}>Destination unavailable</Text>
           <Text style={{ color: colors.textSecondary }}>{missingDestinationMessage}</Text>
         </View> : null}
@@ -312,9 +364,9 @@ export default function ActiveNavigationScreen() {
           showsVerticalScrollIndicator
           persistentScrollbar={Platform.OS === "android"}
         >
-          <Pressable disabled={active.freightIqStop === false || (!!directDestination && !directDestination.freightIqStop)} onPress={() => setIntelStop(active)} accessibilityRole="button" accessibilityLabel={`View ${active.name} stop Intel`} style={styles.business}>
+          <Pressable disabled={intelTarget?.freightIqStop === false} onPress={() => setIntelStop(pickup ? { ...active, ...pickup.stop, freightIqStop: pickup.stop.freightIqStop ?? true } : active)} accessibilityRole="button" accessibilityLabel={`View ${active.name} stop Intel`} style={styles.business}>
             <Text numberOfLines={2} style={[styles.title, { color: colors.textPrimary, flex: 1 }]}>{displayStopName(active.name)}</Text>
-            {active.freightIqStop !== false && (!directDestination || directDestination.freightIqStop) && <View style={styles.intelAction}>
+            {intelTarget?.freightIqStop !== false && <View style={styles.intelAction}>
               <Text style={[styles.intelLabel, { color: colors.accentStrong }]}>Stop Intel</Text>
               <AppIcon name="chevronRight" color={colors.accentStrong} size={20} />
             </View>}
@@ -322,7 +374,19 @@ export default function ActiveNavigationScreen() {
           {activeStreetAddress ? <Text style={[styles.streetAddress, { color: colors.textSecondary }]}>
             {abbreviateAddress(activeStreetAddress)}
           </Text> : null}
-          {!directDestination && <View style={styles.toolbar}>
+          {canAddPickup && (
+            <View style={[styles.group, { backgroundColor: colors.background }]}>
+              <NavigationAction icon="add" label="Add Stop" disabled={busy || !isReady} onPress={() => {
+                if (isStale) {
+                  Alert.alert("Route from an earlier day", "Keep or replace the earlier route in Today’s Route before adding a stop.");
+                  return;
+                }
+                setPlanMode("search");
+                setRoutePlanOpen(true);
+              }} />
+            </View>
+          )}
+          {!destination && <View style={styles.toolbar}>
             <AppButton size="compact" variant="tertiary" onPress={() => { setPlanMode("route"); setRoutePlanOpen(true); }}>View Route</AppButton>
           </View>}
           <View style={[styles.group, { backgroundColor: colors.background }]}>
@@ -332,11 +396,11 @@ export default function ActiveNavigationScreen() {
           {!directDestination && (
           <View style={[styles.group, { backgroundColor: colors.background }]}>
             <NavigationAction icon="complete" label="Complete Stop" disabled={busy || !isReady} onPress={() => void save(() => completeStop(active.id, true))} />
-            <NavigationAction icon="route" label="Skip for Now" disabled={busy || !isReady || stops.length < 2} onPress={() => void save(skipActiveStop)} />
+            {!pickup && <NavigationAction icon="route" label="Skip for Now" disabled={busy || !isReady || stops.length < 2} onPress={() => void save(skipActiveStop)} />}
           </View>
           )}
           <View style={[styles.group, { backgroundColor: colors.background }]}>
-            {!directDestination && (
+            {!destination && (
             <Pressable accessibilityRole="button" onPress={() => { setPlanMode("search"); setRoutePlanOpen(true); }} style={styles.action}>
               <AppIcon name="add" color={colors.accentStrong} /><Text style={[styles.actionLabel, { color: colors.textPrimary }]}>Add Stop</Text>
             </Pressable>
@@ -568,6 +632,7 @@ const styles = StyleSheet.create({
   reportBackdrop: { flex: 1, justifyContent: "center", padding: 24, backgroundColor: "rgba(0,0,0,0.65)" },
   reportCard: { flexGrow: 0, borderRadius: 20 },
   reportOptions: { padding: 20, gap: 12 },
+  homeCopy: { fontSize: 16, lineHeight: 23 },
   tripSummary: { alignItems: "center", gap: 2, paddingTop: 4 },
   tripDuration: { fontSize: 26, fontWeight: "700" },
   metricsTarget: { alignSelf: "stretch" },

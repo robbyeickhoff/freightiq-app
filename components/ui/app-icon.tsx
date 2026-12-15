@@ -22,6 +22,7 @@ const ICONS = {
   findingStops: { default: "location-searching" },
   gettingStarted: { default: "local-shipping" },
   help: { default: "help-outline", active: "help" },
+  home: { default: "home" },
   mail: { default: "mail-outline" },
   manifest: { default: "description" },
   privacy: { default: "privacy-tip" },

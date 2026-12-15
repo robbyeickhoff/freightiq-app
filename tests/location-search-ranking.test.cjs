@@ -63,3 +63,35 @@ test('word priority respects explicit towns, word boundaries and address searche
     assert.equal(rank([local, {...distant, name}], query)[0].id, 'near', query);
   }
 });
+
+test('exact saved street and locality outrank a postal-town place and unrelated local businesses',()=>{
+  const saved={...row('saved','freightiq',200,'The Peaks Resort and Spa','Mountain Village'),
+    address:'136 Country Club Dr. Mountain Village, Colorado 81435, United States'};
+  const place={...row('place','place',10,'136 Country Club Dr','Telluride'),
+    address:'136 Country Club Dr, Telluride, CO 81435'};
+  const items=[place,row('other','freightiq',30,'Other','Telluride'),saved];
+  for(const q of ['136 country club drive, telluride','136 Country Club Dr Telluride','136 Country Club Drive, Telluride, CO 81435','136 Country Club Dr Telluride Colorado 81435','136 Country Club Dr, Telluride, CO'])
+    assert.equal(rank(items,q)[0].id,'saved');
+  const suffix = ', co 81435';
+  for (let i = 1; i <= suffix.length; i++) {
+    const query = '136 country club drive telluride' + suffix.slice(0, i);
+    assert.equal(rank(items, query)[0].id, 'saved', query);
+  }
+  assert.notEqual(rank(items,'136 Country Club Drive, Telluride, CO 81401')[0].id,'saved');
+});
+
+test('numbered street prefixes keep a matching saved stop above generic suggestions', () => {
+  const saved = {...row('saved', 'freightiq', 155000, 'The Peaks'),
+    address: '136 Country Club Dr. Mountain Village, CO 81435'};
+  const place = row('place', 'place', 1000, '136 Country Club Park Rd', 'Grand Junction');
+  for (const end of ['cl', 'clu', 'club', 'club d', 'club dr', 'club dri', 'club driv', 'club drive']) {
+    assert.equal(rank([place, saved], '136 country ' + end)[0].id, 'saved', end);
+  }
+  for (let length = 1; length <= 'telluride'.length; length++) {
+    const query = '136 country club drive ' + 'telluride'.slice(0, length);
+    assert.equal(rank([place, saved], query)[0].id, 'saved', query);
+  }
+  for (const query of ['136', '137 country clu', '136 country club park', '136 country club drive Ouray']) {
+    assert.equal(rank([place, saved], query)[0].id, 'place', query);
+  }
+});

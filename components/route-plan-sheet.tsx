@@ -6,7 +6,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { RouteMetrics } from "@/components/route-metrics";
 import { isOfflineRouteReady } from "@/components/offline-route-download";
 import { NavigationStopIntel } from "@/components/navigation-stop-intel";
-import type { TodayRouteStop } from "@/utils/todays-route";
+import type { RouteStopInput, TodayRouteStop } from "@/utils/todays-route";
 import HomeScreen from "@/app/(tabs)/(map)/index";
 import type { PreviewIntelEntry } from "@/app/(tabs)/stop";
 import MapView, { Marker, Polyline } from "react-native-maps";
@@ -18,14 +18,16 @@ import { useTodayRoute } from "@/context/todays-route-context";
 import { useRoutePlan } from "@/hooks/use-route-plan";
 import { drivingDistance, drivingTime, estimatedArrivals, orderedNavigationStops, routePlanTotals, type PlannedLeg } from "@/utils/route-plan";
 
-export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = false, initialMode = "route" }: {
+export function RoutePlanSheet({ visible, onClose, onPickupAdded, liveLegs, duringGuidance = false, initialMode = "route" }: {
   visible: boolean; onClose: () => void; liveLegs?: { legs: PlannedLeg[]; updatedAt: number } | null;
   duringGuidance?: boolean;
+  onPickupAdded?: (visitId: string, stop: RouteStopInput) => void;
   initialMode?: "route" | "search";
 }) {
   const inline = duringGuidance && Platform.OS === "ios";
-  const { route, reorderStops, removeStop, userId } = useTodayRoute();
-  const [mode, setMode] = useState(initialMode);
+  const { route, addHomeBasePickup, reorderStops, removeStop, userId } = useTodayRoute();
+  const [selectedMode, setMode] = useState(initialMode);
+  const mode = onPickupAdded ? "search" : selectedMode;
   const [editing, setEditing] = useState(false);
   const [addedId, setAddedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -62,6 +64,20 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
     catch { Alert.alert("Change not saved", "Your route is unchanged. Please try again."); }
     finally { savingRef.current = false; setSaving(false); }
   };
+  const addPickup = onPickupAdded ? async (stop: RouteStopInput) => {
+    if (savingRef.current) return "duplicate" as const;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const visit = await addHomeBasePickup(stop);
+      if (typeof visit === "string") return visit;
+      onPickupAdded(visit.id, stop);
+      return "added" as const;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  } : undefined;
   const map = useRef<MapView>(null);
   const liveMatches = liveLegs && liveLegs.legs.length > 0 && liveLegs.legs.every((leg, index) => leg.stopId === stops[index]?.id);
   const legs = liveMatches ? [...liveLegs.legs, ...(plan?.legs.slice(liveLegs.legs.length) ?? [])] : plan?.legs ?? [];
@@ -87,14 +103,15 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
             </View>
           ) : null}
         </View>
-        <AppButton size="compact" variant="secondary" style={styles.headerButton} textStyle={styles.buttonLabel} onPress={onClose}>{route.execution.status === "active" ? "Resume" : "Done"}</AppButton>
+        <AppButton size="compact" variant="secondary" style={styles.headerButton} textStyle={styles.buttonLabel} disabled={!!onPickupAdded && saving} onPress={onClose}>{onPickupAdded ? "Cancel" : route.execution.status === "active" ? "Resume" : "Done"}</AppButton>
       </View>
       {mode === "search" ? <>
         <View style={styles.header}>
-          <AppButton variant="tertiary" size="compact" onPress={() => setMode("route")}>View Route</AppButton>
-          <Text accessibilityLiveRegion="polite" style={{ color: colors.textPrimary, flex: 1 }}>{added ? `✓ Added ${added.name}` : "Search, select, and add a stop"}</Text>
+          {!onPickupAdded && <AppButton variant="tertiary" size="compact" onPress={() => setMode("route")}>View Route</AppButton>}
+          <Text accessibilityLiveRegion="polite" style={{ color: colors.textPrimary, flex: 1 }}>{onPickupAdded ? "Add a stop before returning to Home Base." : added ? `✓ Added ${added.name}` : "Search, select, and add a stop"}</Text>
         </View>
-        <HomeScreen routeAddMode routeAddBackRef={routeAddBackRef} onRouteStopAdded={(id) => {
+        <HomeScreen routeAddMode addPickup={addPickup} routeAddBackRef={routeAddBackRef} onRouteStopAdded={(id) => {
+          if (onPickupAdded) return;
           setAddedId(id);
           if (route.execution.status === "active") onClose();
         }} onRouteAddDone={() => setMode("route")}
@@ -184,6 +201,7 @@ export function RoutePlanSheet({ visible, onClose, liveLegs, duringGuidance = fa
     return visible ? <View accessibilityViewIsModal style={styles.overlay}>{content}</View> : null;
   }
   return <Modal visible={visible} animationType="slide" presentationStyle="overFullScreen" onRequestClose={() => {
+    if (onPickupAdded && savingRef.current) return;
     if (!routeAddBackRef.current?.()) onClose();
   }}>
     <GestureHandlerRootView style={styles.screen}><SafeAreaProvider>{content}</SafeAreaProvider></GestureHandlerRootView>

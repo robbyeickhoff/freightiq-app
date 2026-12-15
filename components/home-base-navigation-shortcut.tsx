@@ -16,9 +16,10 @@ import { hasEmbeddedNavigation } from "@/utils/embedded-navigation";
 import { displayRouteEndpointAddress } from "@/utils/address-display";
 import { readHomeBaseDestination, searchYardAddresses } from "@/utils/home-base-yard";
 
-export function HomeBaseNavigationShortcut({ userId, searchResult = false }: {
+export function HomeBaseNavigationShortcut({ userId, searchResult = false, compact = false }: {
   userId: string;
   searchResult?: boolean;
+  compact?: boolean;
 }) {
   const { colors } = useAppTheme();
   const router = useRouter();
@@ -84,13 +85,13 @@ export function HomeBaseNavigationShortcut({ userId, searchResult = false }: {
             disabled={busy} onPress={() => void navigate()} />
         </AppCard>
       ) : (
-        <AppButton size="compact" variant="primary" loading={busy}
-          style={{ alignSelf: "flex-start", borderRadius: 22 }}
+        <AppButton size="compact" variant="secondary" loading={busy}
+          style={[{ alignSelf: "center", maxWidth: "100%", borderRadius: 22 }, compact && { paddingHorizontal: Spacing.sm }]}
           accessibilityLabel={label}
           onPress={() => void navigate()}>
-          <AppIcon name="navigation" size={17} color={colors.textOnAccent} />
-          <Text style={{ ...Typography.supporting, color: colors.textOnAccent, fontWeight: "700", flexShrink: 1 }}>
-            {label}
+          <AppIcon name={compact ? "home" : "navigation"} size={compact ? 18 : 17} color={colors.accentStrong} />
+          <Text style={{ ...Typography.supporting, color: colors.textPrimary, fontWeight: "700", flexShrink: 1 }}>
+            {compact ? "Home Base" : label}
           </Text>
         </AppButton>
       )}

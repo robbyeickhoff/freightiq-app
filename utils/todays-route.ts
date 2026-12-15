@@ -296,6 +296,29 @@ export function addRouteStop(
   };
 }
 
+// Keep the driver’s existing run independent from a detour on the way home.
+export function startHomeBasePickup(route: TodayRoute, input: RouteStopInput, now = new Date()) {
+  if (isRouteStale(route, now)) {
+    throw new Error("Check Today's Route before starting a pickup.");
+  }
+  // A return visit needs a separate history entry. Never reopen the delivery
+  // or send a synthetic visit ID to the shared stop service.
+  let visit = input;
+  let index = route.stops.length;
+  while (route.stops.some(stop => stop.id === visit.id)) {
+    visit = { ...input, id: `pickup:${index++}:${input.id}`, freightIqStop: false };
+  }
+  // Append without reordering an active route or replacing its arrival.
+  const kept = route.stops.some(stop => stop.status === "upcoming");
+  const result = addRouteStop(kept ? { ...route, execution: draftExecution() } : route, visit, now);
+  if (result.status !== "added") return { ...result, route };
+  return {
+    status: "added" as const,
+    visitId: visit.id,
+    route: kept ? { ...result.route, execution: route.execution } : startRouteExecution(result.route, now),
+  };
+}
+
 export function reorderUpcomingStops(
   route: TodayRoute,
   upcoming: TodayRouteStop[],

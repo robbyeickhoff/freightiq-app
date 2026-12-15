@@ -437,7 +437,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
   const nextStop = upcoming.find((stop) => stop.id === route.execution.activeStopId) ?? upcoming[0];
   const nextStopId = nextStop?.id ?? null;
   const [stopDisclosure, setStopDisclosure] = useState<{ nextId: string | null; openId: string | null }>();
-  const openStopId = stopDisclosure?.nextId === nextStopId ? stopDisclosure.openId : nextStopId;
+  const openStopId = stopDisclosure?.nextId === nextStopId ? stopDisclosure.openId : null;
   const repeatedStreets = useMemo(() => {
     const counts = new Map<string, number>();
     for (const stop of upcoming) {
@@ -1071,6 +1071,13 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
     },
   ];
 
+  const homeBaseInList = !!nextStop && (!isTab || showRouteList);
+  const homeBaseShortcut = userId && isReady ? (
+    <View style={homeBaseInList ? undefined : styles.homeBaseAction}>
+      <HomeBaseNavigationShortcut key={userId} userId={userId} compact={homeBaseInList} />
+    </View>
+  ) : null;
+
   const renderRouteScreen = (offlineAction: ReactNode, savedStopsAction: ReactNode) => (
     <SafeAreaView edges={isTab ? ["top", "left", "right"] : undefined} style={[styles.screen, { backgroundColor: colors.background }]}>
       <RoutePlanSheet visible={routePlanOpen} initialMode={routePlanMode} onClose={() => setRoutePlanOpen(false)} />
@@ -1142,11 +1149,11 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
       ) : null}
 
       {checkingEmptyRoute ? (
-        <View style={styles.emptyState}>
+        <View style={[styles.emptyState, { flex: 1 }]}>
           <ActivityIndicator color={colors.accentStrong} accessibilityLabel="Loading route options" />
         </View>
       ) : route.stops.length === 0 ? (
-        <View style={styles.emptyState}>
+        <ScrollView contentContainerStyle={styles.emptyState}>
           <View style={[styles.emptyIcon, { backgroundColor: colors.accentMuted }]}>
             <AppIcon name={canImportManifest ? "manifest" : "navigation"} color={colors.accentStrong} size={32} />
           </View>
@@ -1170,7 +1177,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
               {canImportManifest ? "Find Stops on Map" : "Return to Map"}
             </AppButton>
           </View>
-        </View>
+        </ScrollView>
       ) : isTab && !showRouteList ? (
         <View style={styles.overviewContainer}>
           {overviewSuspended ? null : overviewInitialRegion ? (
@@ -1442,13 +1449,13 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
             <View style={styles.listHeader}>
               {nextStop ? (
                 <>
-                  {upcoming.length > 1 ? (
-                    <View style={sequencing ? styles.sequenceHeading : styles.sequenceActions}>
-                      {sequencing ? (
-                        <Text accessibilityRole="header" style={[styles.sectionTitle, styles.routeSectionTitle, { color: colors.textPrimary }]}>
-                          Sequence Stops
-                        </Text>
-                      ) : null}
+                  <View style={styles.sequenceHeading}>
+                    {sequencing ? (
+                      <Text accessibilityRole="header" style={[styles.sectionTitle, styles.routeSectionTitle, { color: colors.textPrimary }]}>
+                        Sequence Stops
+                      </Text>
+                    ) : null}
+                    {upcoming.length > 1 ? (
                       <AppButton size="compact" variant="secondary" disabled={sequenceSaving}
                         style={[styles.sequenceButton, { backgroundColor: sequenceSaving ? colors.surface : colors.accentMuted }]}
                         accessibilityLabel={sequencing ? "Done" : "Sequence Stops"}
@@ -1458,9 +1465,10 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
                           {sequencing ? "Done" : "Sequence Stops"}
                         </Text>
                       </AppButton>
-                      {!sequencing ? savedStopsAction : null}
-                    </View>
-                  ) : savedStopsAction}
+                    ) : null}
+                    {!sequencing ? homeBaseShortcut : null}
+                    {!sequencing ? savedStopsAction : null}
+                  </View>
                   {canSuggestOrder && sequencing ? (
                     <View style={styles.sequenceActions}>
                       {upcoming.length >= 3 && upcoming.length <= MAX_SUGGESTION_STOPS ? (
@@ -1562,11 +1570,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
               ) : null}
               {routeComplete ? (
                 <>
-                  {userId && isReady ? (
-                    <View style={styles.homeBaseAction}>
-                      <HomeBaseNavigationShortcut key={userId} userId={userId} />
-                    </View>
-                  ) : null}
+                  {homeBaseShortcut}
                   <AppCard clipContent>
                     {canImportManifest ? (
                       <>
@@ -1615,6 +1619,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         {offlineAction}
       </View> : null}
 
+      {!sequencing && !routeComplete && !checkingEmptyRoute && !homeBaseInList ? homeBaseShortcut : null}
       {!sequencing && upcoming.length > 0 ? <View style={[styles.executionBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
         <OperationsDrivingAlertControl origin="route" menuOnly />
         <AppButton size="compact" disabled={navigationLaunching || !isReady} style={styles.executionAction} onPress={() => {
@@ -1943,7 +1948,7 @@ const styles = StyleSheet.create({
   footer: { gap: Spacing.sm, paddingTop: Spacing.md },
   completedFooter: { paddingTop: 0 },
   completionStatus: { flexDirection: "row", alignItems: "center", gap: Spacing.sm, padding: Spacing.md },
-  homeBaseAction: { alignItems: "center" },
+  homeBaseAction: { alignItems: "center", paddingVertical: Spacing.xs, paddingHorizontal: Spacing.md },
   completedCard: {
     alignItems: "center",
     flexDirection: "row",
@@ -1957,7 +1962,7 @@ const styles = StyleSheet.create({
   completedName: { ...Typography.supporting, fontWeight: "600" },
   emptyState: {
     alignItems: "center",
-    flex: 1,
+    flexGrow: 1,
     gap: Spacing.md,
     justifyContent: "center",
     padding: Spacing.xl,

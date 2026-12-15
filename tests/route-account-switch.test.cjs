@@ -200,3 +200,16 @@ test("unmount invalidates a pending route load", async () => {
   await flush();
   assert.equal(app.changes.at(-1).route.stops.length, 0);
 });
+
+test("Home Base cannot clear a replaced route or another driver's stops", async () => {
+  const app = setup();
+  app.emit("A", "INITIAL_SESSION");
+  await flush();
+  const original = app.view();
+  await assert.rejects(original.clearRoute(route("A")), /Route changed/);
+  assert.equal(app.view().route, original.route);
+  app.emit("B");
+  await flush();
+  await assert.rejects(original.clearRoute(original.route), /unavailable/);
+  assert.equal(app.view().route.stops[0].id, "B");
+});

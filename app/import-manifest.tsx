@@ -15,7 +15,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { Stack, useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import { importManifestPhotos } from "@/utils/manifest-photo-import";
 import { ManifestPageImage } from "@/components/manifest-page-image";
@@ -535,11 +535,14 @@ export default function ImportManifest() {
   ];
   return (
     <SafeAreaView
-      edges={["left", "right", "bottom"]}
       style={[styles.screen, { backgroundColor: colors.background }]}
     >
-      <Stack.Screen options={{ title: "Import Manifest", headerBackTitle: "Route" }} />
+      <DestinationBackButton
+        label="Back to Route"
+        onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/route")}
+      />
       <ScrollView ref={reviewScroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <Text accessibilityRole="header" style={[Typography.screenTitle, text]}>Import Manifest</Text>
         {error ? (
           <Text accessibilityRole="alert" style={{ color: colors.danger }}>
             {error}

@@ -24,6 +24,7 @@ import {
   replaceManifestStops,
   arriveAtRouteStop,
   startRouteExecution,
+  startHomeBasePickup,
   navigateToRouteStop,
   skipActiveRouteStop,
   carryRouteForward,
@@ -43,6 +44,7 @@ import {
 } from "@/utils/todays-route";
 
 type TodayRouteContextValue = {
+  addHomeBasePickup: (stop: RouteStopInput) => Promise<{ id: string } | "full" | "duplicate">;
   startExecution: () => Promise<void>;
   endExecution: () => Promise<void>;
   navigateToStop: (stop: RouteStopInput) => Promise<void>;
@@ -51,7 +53,7 @@ type TodayRouteContextValue = {
   addManifest: (stops: RouteStopInput[], expectedUserId: string, replacement?: { expectedUpdatedAt: string }) => Promise<{ added: number; duplicates: number }>;
   addStop: (stop: RouteStopInput) => Promise<AddRouteStopResult["status"] | "signed_out" | "stale">;
   carryForward: () => Promise<void>;
-  clearRoute: () => Promise<void>;
+  clearRoute: (expected?: TodayRoute) => Promise<void>;
   completeStop: (stopId: string, completed: boolean) => Promise<void>;
   isReady: boolean;
   routeLoadFailed: boolean;
@@ -170,6 +172,19 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
       await stopRouteDrivingAlerts(activeUserId);
   }, []);
 
+  const addHomeBasePickup = useCallback(
+    (stop: RouteStopInput) => enqueue(async () => {
+      const result = startHomeBasePickup(routeRef.current, stop);
+      if (result.status !== "added") return result.status;
+      const id = result.visitId;
+      if (!id) throw new Error("Pickup unavailable.");
+      await persist(result.route);
+      if (loadIdRef.current !== loadId) throw new Error("Route account changed.");
+      return { id };
+    }),
+    [enqueue, persist, loadId],
+  );
+
   const addStop = useCallback(
     async (stop: RouteStopInput) => {
       if (!userIdRef.current) return "signed_out" as const;
@@ -206,8 +221,9 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
     [enqueue, persist],
   );
   const clearRoute = useCallback(
-    async () =>
+    async (expected?: TodayRoute) =>
       enqueue(async () => {
+        if (expected && expected !== routeRef.current) throw new Error("Route changed before clearing.");
         const activeUserId = userIdRef.current;
         if (!activeUserId) return;
         const generation = loadIdRef.current;
@@ -336,6 +352,7 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
       arrive,
       skipActiveStop,
       addStop,
+      addHomeBasePickup,
       addManifest,
       carryForward,
       clearRoute,
@@ -360,6 +377,7 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
       arrive,
       skipActiveStop,
       addStop,
+      addHomeBasePickup,
       addManifest,
       carryForward,
       clearRoute,

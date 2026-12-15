@@ -8,6 +8,11 @@ const manifestRegions: Record<string, string> = Object.fromEntries(
       return [name.toLowerCase(), code];
     }),
 );
+// Match the region from the end so multi-word states stay together.
+export const regionSuffix = new RegExp(
+  "[,\\s]+(" + [...Object.keys(manifestRegions), ...Object.values(manifestRegions)].join("|") + ")$",
+  "i",
+);
 export function normalizeManifestRegion(value: string): string {
   return (manifestRegions[value.trim().toLowerCase()] ?? value.trim()).toLowerCase();
 }

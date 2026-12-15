@@ -1,4 +1,5 @@
 import { cleanLocationSearchQuery, sameGeocodedStreet, sameStreetAddress } from "./address-identity";
+import { splitStopAddress } from "./saved-stop-address";
 import { abbreviateAddress } from "./address-display";
 import {
   manifestDeliveryKey,
@@ -372,6 +373,18 @@ function manifestPostalCode(value: string): string {
     .replace(/^(\d{5})-\d{4}$/, "$1");
 }
 function manifestCandidateAddress(candidate: ManifestCandidate) {
+  if (candidate.freightIqStop && candidate.city && candidate.state_code) {
+    const parsed = splitStopAddress(candidate.address, candidate.city);
+    if (parsed && parsed.region === normalizeManifestRegion(candidate.state_code)) {
+      return {
+        displayStreet: parsed.street,
+        street: normalizeManifestStreet(parsed.street),
+        city: parsed.city,
+        region: parsed.region,
+        postalCode: parsed.postal,
+      };
+    }
+  }
   const parts = candidate.address.split(",").map((part) => part.trim());
   if (/^(?:United States(?: of America)?|USA|US|Canada)\.?$/i.test(parts[parts.length - 1] ?? ""))
     parts.pop();
@@ -517,7 +530,9 @@ function manifestAnnotatedSavedMatch(stop: ManifestStop, candidate: ManifestCand
       manifestUnit(street) !== manifestUnit(address.displayStreet)) return false;
   const postal = manifestPostalCode(stop.postalCode);
   if (postal && address.postalCode && postal !== address.postalCode) return false;
-  const postalTownAlias = !address.postalCode && address.region === "co" && postal === "81435" &&
+  // When just one side has the known postal ZIP, allow a driver choice only.
+  const postalTownAlias = (!address.postalCode || !postal) && address.region === "co" &&
+    (postal || address.postalCode) === "81435" &&
     manifestTown(stop.city) === "telluride" && manifestTown(address.city) === "mountain village";
   if (!postalTownAlias && manifestTown(stop.city) !== manifestTown(address.city) &&
       (!postal || postal !== address.postalCode)) return false;
@@ -577,15 +592,20 @@ export function manifestChoicesForStop(stop: ManifestStop): ManifestCandidate[] 
     const words = manifestNameWords(stop.name);
     const name = words.join(" ");
     const lastWord = words[words.length - 1];
+    const addressOnly: ManifestCandidate[] = [];
     const choices = manifestLocationChoices(stop.candidates.filter(candidate => {
       if (!exactSavedAddressOnly && manifestAnnotatedSavedMatch(stop, candidate)) return true;
       if (!candidate.freightIqStop || !validManifestCoordinate(candidate) || !manifestSameDeliveryAddress(stop, candidate) ||
           manifestUnit(stop.street) !== manifestUnit(manifestCandidateAddress(candidate)?.displayStreet ?? ""))
         return false;
+      addressOnly.push(candidate);
       return exactSavedAddressOnly || manifestNamesCompatible(stop.name, candidate.name) ||
         (words.length >= 3 && lastWord.length >= 5 && manifestNameWords(candidate.name).join(" ").startsWith(name));
     }));
-    return choices.length ? choices : manifestLocationChoices(stop.candidates.filter(candidate =>
+    // If the name was uncertain and no name matched, still offer exact addresses for review.
+    if (choices.length) return choices;
+    if (addressOnly.length) return manifestLocationChoices(addressOnly);
+    return manifestLocationChoices(stop.candidates.filter(candidate =>
       !candidate.freightIqStop && validManifestCoordinate(candidate) && manifestSameDeliveryAddress(stop, candidate)
     ));
   }

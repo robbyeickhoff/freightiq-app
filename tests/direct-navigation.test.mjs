@@ -63,8 +63,8 @@ test('starting and ending a map trip never starts or ends Today’s Route', asyn
     assert.equal(choice, 'request|2');
     const endingNavigation = { current: false };
     let isEnding = false;
-    const stop = new Function('directDestination','endExecution','router','save','endingNavigation','setIsEnding', `return (${stopCallback});`)(
-      direct, async () => ended++, { back: () => backed++ }, save, endingNavigation, value => { isEnding = value; });
+    const stop = new Function('keptPickup','directDestination','endExecution','router','save','endingNavigation','setIsEnding', `return (${stopCallback});`)(
+      false, direct, async () => ended++, { back: () => backed++ }, save, endingNavigation, value => { isEnding = value; });
     stop(); await pending;
     assert.equal(endingNavigation.current, true);
     assert.equal(isEnding, true);
@@ -75,7 +75,7 @@ test('starting and ending a map trip never starts or ends Today’s Route', asyn
 
 // Exercise the screen's actual event handlers and redirect decision independently
 // so a route update can arrive between tapping End and the screen unmounting.
-function routeExit(endExecution) {
+function routeExit(endExecution, overrides = {}) {
   const start = guidance.indexOf('  const save =');
   const redirect = guidance.match(/\n  if \(([^\n]+)\) \{\n    return <Redirect /);
   assert.ok(start >= 0 && redirect?.index > start);
@@ -84,6 +84,7 @@ function routeExit(endExecution) {
   }).outputText;
   const result = { backs: 0, errors: 0, busy: false, ending: false };
   const bindings = {
+    keptPickup: false, clearOnStart: { current: null }, ...overrides,
     savingRef: { current: false }, endingNavigation: { current: false },
     setBusy: value => { result.busy = value; }, setIsEnding: value => { result.ending = value; },
     request: { id: 'trip' }, active: { id: 'stop' }, directDestination: null, endExecution,
@@ -94,7 +95,7 @@ function routeExit(endExecution) {
   const redirectWhen = new Function('isEnding', 'openedByStaleActivity', 'direct', 'active', 'isReady',
     `return ${redirect[1]};`);
   return {
-    result, endNavigation,
+    result, endNavigation, onState,
     closed: () => onState({ nativeEvent: { state: 'closed', requestId: 'trip', stopId: 'stop' } }),
     redirectWithoutStop: () => redirectWhen(result.ending, false, undefined, undefined, true),
   };
@@ -258,4 +259,84 @@ test('Home Base addresses saved without pins require one verified Mapbox locatio
   assert.equal((await resolveHomeBaseDirectNavigation({label},async()=>[other,match])).lat,match.lat);
   assert.equal(await resolveHomeBaseDirectNavigation({label},async()=>[other]),null);
   assert.equal(await resolveHomeBaseDirectNavigation({label},async()=>[match,{...match,lat:38.1}]),null);
+});
+
+test('only a confirmed pickup interrupts Home Base, even with nine kept deliveries', () => {
+  const selection = guidance.slice(guidance.indexOf('  const homeBase ='), guidance.indexOf('  const [directArrived')) +
+    guidance.slice(guidance.indexOf('  const stops ='), guidance.indexOf('  const activeStreetAddress ='));
+  const select = new Function('destination', 'visit', 'userId', 'route',
+    'const useMemo = fn => fn(), orderedNavigationStops = route => route.stops;' +
+    ts.transpileModule(selection, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText +
+    '; return { pickup, directDestination, canAddPickup, stops };');
+  const home = { id: 'direct:home-base' };
+  const visit = { id: 'pickup:1:A', stop: { id: 'A' }, userId: 'driver' };
+  const finished = { execution: { activeStopId: null }, stops: [{ status: 'completed' }] };
+  const driving = { execution: { activeStopId: visit.id }, stops: [{ id: visit.id, status: 'upcoming' }] };
+  for (const saved of [null, visit]) {
+    const state = select(home, saved, 'driver', finished);
+    assert.equal(state.directDestination, home);
+    assert.equal(state.canAddPickup, true);
+  }
+  const state = select(home, visit, 'driver', driving);
+  assert.equal(state.pickup, visit);
+  assert.equal(state.directDestination, null);
+  assert.equal(state.canAddPickup, false);
+  assert.equal(select(home, visit, 'other', driving).pickup, null);
+  const kept = { execution: { activeStopId: 'A' }, stops: [...'ABCDEFGHI'].map(id => ({id, status:'upcoming'})) };
+  assert.equal(select(home, null, 'driver', kept).canAddPickup, true);
+  const added = { ...kept, stops: [...kept.stops, ...driving.stops] };
+  const detour = select(home, visit, 'driver', added);
+  assert.deepEqual(detour.stops.map(stop => stop.id), [visit.id]);
+  assert.equal(detour.pickup, visit);
+  assert.equal(detour.canAddPickup, false);
+  assert.equal(detour.directDestination, null);
+  const completed = { ...kept, stops: [...kept.stops, {id:visit.id, status:'completed'}] };
+  assert.deepEqual(select(home, visit, 'driver', completed).stops.map(stop => stop.id), [home.id]);
+  assert.equal(select(home, visit, 'driver', completed).directDestination, home);
+  assert.equal(select(home, visit, 'driver', completed).canAddPickup, true);
+  assert.equal(select({ id: 'direct:other' }, null, 'driver', finished).canAddPickup, false);
+});
+
+test('only the Home Base preview from Route asks about unfinished stops', () => {
+  const start = guidance.indexOf('  const remaining =');
+  const end = guidance.indexOf('  const stops =', start);
+  const body = ts.transpileModule(guidance.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const ask = new Function('route', 'homeBase', 'returnTo', 'homeDecision', 'guidanceStarted', 'routeChoice', 'choices', 'failed',
+    body + ';return askAboutRoute;');
+  const route = { stops: [{ status: 'completed' }, { status: 'upcoming' }] };
+  const preview = [false, '', [{}], false];
+  assert.equal(ask(route, true, 'route', null, ...preview), true);
+  assert.equal(ask(route, true, 'route', route, ...preview), false);
+  assert.equal(ask(route, false, 'route', null, ...preview), false);
+  assert.equal(ask(route, true, 'map', null, ...preview), false);
+  for (const stops of [[], [route.stops[0]]]) {
+    assert.equal(ask({ stops }, true, 'route', null, ...preview), false);
+  }
+});
+
+test('Home Base clears once on confirmed guidance, never on keep, cancel, failed start or stale events', () => {
+  for (const choice of ['keep', 'clear', 'closed', 'error']) {
+    let clears = 0;
+    const noop = () => {};
+    const clearOnStart = { current: choice === 'keep' ? null : async () => { clears++; } };
+    const { onState } = routeExit(noop, {
+      clearOnStart, homeBase: true, routeChoice: 'trip|0', restrictionNotice: '',
+      setGuidanceStarted: noop, setMessage: noop, setChoices: noop, setFailed: noop,
+    });
+    const send = (state, requestId = 'trip') => onState({ nativeEvent: { state, stopId: 'stop', requestId } });
+    send('started', 'stale');
+    if (choice === 'closed' || choice === 'error') send(choice);
+    assert.equal(clears, 0);
+    send('started');
+    send('progress');
+    assert.equal(clears, choice === 'clear' ? 1 : 0);
+  }
+});
+
+test('ending a pickup during Keep Route leaves the original run active', async () => {
+  let ended = 0;
+  const screen = routeExit(async () => { ended++; }, { keptPickup: true });
+  await screen.endNavigation();
+  assert.equal(ended, 0);
+  assert.equal(screen.result.backs, 1);
 });

@@ -491,6 +491,7 @@ function RootNavigator() {
         <Stack.Screen name="setup-profile" options={{ headerShown: false }} />
         <Stack.Screen name="tractor-type" options={{ headerShown: false }} />
         <Stack.Screen name="report-stop-content" options={{ headerShown: false }} />
+        <Stack.Screen name="import-manifest" options={{ headerShown: false }} />
         <Stack.Screen name="auth" options={{ headerShown: false }} />
         <Stack.Screen name="create-account" options={{ headerShown: false }} />
         <Stack.Screen name="forgot-password" options={{ headerShown: false }} />

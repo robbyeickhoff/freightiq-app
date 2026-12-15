@@ -3,7 +3,7 @@ import test from "node:test";
 
 // prettier-ignore
 // @ts-expect-error Node's strip-types test runner requires the explicit TypeScript extension.
-import { endRouteExecution, navigateToRouteStop, startRouteExecution, arriveAtRouteStop, skipActiveRouteStop, addRouteStop, carryRouteForward, emptyTodayRoute, isRouteStale, moveUpcomingStop, parseTodayRoute, refreshRouteStopSnapshots, removeRouteStop, setRouteStopCompleted } from "../utils/todays-route.ts";
+import { startHomeBasePickup, endRouteExecution, navigateToRouteStop, startRouteExecution, arriveAtRouteStop, skipActiveRouteStop, addRouteStop, carryRouteForward, emptyTodayRoute, isRouteStale, moveUpcomingStop, parseTodayRoute, refreshRouteStopSnapshots, removeRouteStop, setRouteStopCompleted } from "../utils/todays-route.ts";
 
 const morning = new Date("2026-08-23T08:00:00.000Z");
 const later = new Date("2026-08-23T09:00:00.000Z");
@@ -248,4 +248,61 @@ test("address-only deliveries survive reload, reorder, complete and removal", ()
   assert.equal(route.stops.find((item) => item.id === address.id)?.status, "completed");
   route = removeRouteStop(route, address.id, later);
   assert.equal(route.stops.length, 1);
+});
+
+test("Home Base pickups keep completed deliveries and require explicit completion", () => {
+  const delivery = startRouteExecution(addRouteStop(emptyTodayRoute(morning), stop("A"), morning).route, morning);
+  const finished = setRouteStopCompleted(delivery, "A", true, morning);
+  for (const input of [stop("B"), stop("A"), { ...stop("address:39,-108"), freightIqStop: false }]) {
+    const { status, route } = startHomeBasePickup(finished, input, later);
+    assert.equal(status, "added");
+    assert.deepEqual(route.stops[0], finished.stops[0]);
+    const pickup = route.stops[1];
+    assert.notEqual(pickup.id, "A");
+    assert.equal(pickup.freightIqStop === false, input.id !== "B");
+    assert.equal(route.execution.activeStopId, pickup.id);
+    const arrived = arriveAtRouteStop(route, pickup.id, "mapbox", later);
+    assert.equal(arrived.execution.activeStopId, pickup.id);
+    assert.equal(arrived.stops[1].status, "upcoming");
+    const done = setRouteStopCompleted(arrived, pickup.id, true, later);
+    assert.equal(done.execution.activeStopId, null);
+    assert.equal(done.execution.status, "finished");
+    assert.deepEqual(done.stops.find(s => s.id === "A"), finished.stops[0]);
+    assert.equal(done.stops.find(s => s.id === pickup.id)?.completedAt, later.toISOString());
+    assert.deepEqual(parseTodayRoute(JSON.stringify(done)), done);
+  }
+});
+
+test("Home Base detours preserve the kept route, including active arrival and return visits", () => {
+  let draft = emptyTodayRoute(morning);
+  for (const id of "ABCDEFGHI") draft = addRouteStop(draft, stop(id), morning).route;
+  const active = arriveAtRouteStop(startRouteExecution(draft, morning), "A", "driver", morning);
+  for (const kept of [draft, active, setRouteStopCompleted(active, "A", true, morning)]) {
+    for (const input of [stop("J"), stop("A"), { ...stop("address:39,-108"), freightIqStop: false }]) {
+      const result = startHomeBasePickup(kept, input, later);
+      assert.equal(result.status, "added");
+      const { route, visitId } = result;
+      assert.ok(!kept.stops.some(item => item.id === visitId));
+      assert.deepEqual(route.execution, kept.execution);
+      assert.deepEqual(route.stops.slice(0, 9), kept.stops);
+      assert.deepEqual(parseTodayRoute(JSON.stringify(route)), route);
+      const done = setRouteStopCompleted(route, visitId, true, later);
+      assert.deepEqual(done.stops.filter(item => item.id !== visitId), kept.stops);
+      assert.deepEqual(done.execution, kept.execution);
+      assert.equal(done.stops.find(item => item.id === visitId)?.status, "completed");
+    }
+  }
+});
+
+test("Home Base pickup refuses stale and full routes", () => {
+  let route = addRouteStop(emptyTodayRoute(morning), stop("A"), morning).route;
+  assert.throws(() => startHomeBasePickup(route, stop("B"), tomorrow));
+  route = setRouteStopCompleted(route, "A", true, morning);
+  assert.throws(() => startHomeBasePickup(route, stop("B"), tomorrow));
+  for (let i = 1; i < 50; i++) {
+    const next = startHomeBasePickup(route, stop("A"), later).route;
+    route = setRouteStopCompleted(next, next.stops[i].id, true, later);
+  }
+  assert.equal(new Set(route.stops.map(s => s.id)).size, 50);
+  assert.deepEqual(startHomeBasePickup(route, stop("B"), later), { route, status: "full" });
 });

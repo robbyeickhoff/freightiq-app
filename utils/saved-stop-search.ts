@@ -1,3 +1,4 @@
+import { savedAddressSearch } from "./saved-stop-address";
 import { alternateNumberedStreet, cleanLocationSearchQuery, normalizeAddressText } from "./address-identity";
 import { readGuardedFreightIq } from "./freightiq-stop-reads";
 
@@ -15,25 +16,38 @@ export async function searchSavedStops<T extends { id: string; address?: string 
 ): Promise<T[]> {
   const query = cleanLocationSearchQuery(params.p_search_text);
   const primary = await readGuardedFreightIq<T[]>("search_stops", { ...params, p_search_text: query }, signal);
+  if (signal?.aborted) return primary;
+  const target = savedAddressSearch(query);
   const alternate = alternateNumberedStreet(query);
-  if (alternate === query || signal?.aborted) return primary;
-
+  if (!target && alternate === query) return primary;
   const key = normalizeAddressText(query);
   const exact = (row: T) => {
+    if (target) return target.matches(row.address);
     const address = normalizeAddressText(row.address ?? "");
-    return address === key || address.startsWith(`${key} `);
+    return address === key || address.startsWith(key + " ");
   };
-  if (primary.some(exact)) return primary;
+  const hits = primary.filter(exact);
+  if (hits.length) return target ? [...hits, ...primary.filter(row => !exact(row))] : primary;
 
-  try {
-    const matches = await readGuardedFreightIq<T[]>("search_stops", { ...params, p_search_text: alternate }, signal);
-    const rows = new Map<string, T>();
-    for (const row of [...matches.filter(exact), ...primary, ...matches]) {
-      if (!rows.has(row.id)) rows.set(row.id, row);
+  // Keep the original limits, search center and cancellation for optional retries.
+  let alternatives: T[] = [];
+  let verified: T[] = [];
+  for (const retry of [alternate, target?.street]) {
+    if (!retry || retry === query || signal?.aborted) continue;
+    try {
+      const matches = await readGuardedFreightIq<T[]>("search_stops", { ...params, p_search_text: retry }, signal);
+      if (signal?.aborted) return primary;
+      // Never mix in unrelated towns from a street-only query.
+      if (retry === alternate) alternatives = matches;
+      verified = matches.filter(exact);
+      if (verified.length) break;
+    } catch {
+      // Optional retries must not discard the original successful results.
     }
-    return [...rows.values()].slice(0, params.p_result_limit);
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    return primary;
   }
+  const rows = new Map<string, T>();
+  for (const row of [...verified, ...primary, ...alternatives]) {
+    if (!rows.has(row.id)) rows.set(row.id, row);
+  }
+  return [...rows.values()].slice(0, params.p_result_limit);
 }

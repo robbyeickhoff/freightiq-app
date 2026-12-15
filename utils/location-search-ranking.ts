@@ -1,3 +1,4 @@
+import { savedAddressSearch } from "./saved-stop-address";
 import { normalizeAddressText } from "./address-identity";
 import { withoutNameApostrophes } from "./search-name";
 
@@ -22,6 +23,7 @@ function targetsLocality(query: string, locality?: string): boolean {
 export function rankLocationSearchResults<T extends LocationSearchRank>(items: T[], query: string): T[] {
   // Match the saved-stop search's multi-word rule before distance can bury
   // a complete business-name match. Keep short and numeric queries nearby-first.
+  const address = savedAddressSearch(query);
   const normalizedQuery = words(query);
   const terms = normalizedQuery.split(" ");
   const useWordPrefixes = terms.length >= 2 && terms.length <= 6 &&
@@ -41,10 +43,12 @@ export function rankLocationSearchResults<T extends LocationSearchRank>(items: T
   };
   return items.map((item, index) => ({
     item, index,
+    exactSaved: item.source === "freightiq" && !!address?.matches(item.address),
     target: targetsLocality(query, item.locality),
     priority: namePriority(item),
   })).sort((a, b) => {
-    return Number(b.target) - Number(a.target) ||
+    return Number(b.exactSaved) - Number(a.exactSaved) ||
+      Number(b.target) - Number(a.target) ||
       b.priority - a.priority ||
       band(a.item) - band(b.item) ||
       Number(a.item.source !== "freightiq") - Number(b.item.source !== "freightiq") ||

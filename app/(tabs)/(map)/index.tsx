@@ -558,8 +558,9 @@ function resolveStopHasIntel(
   return null;
 }
 
-export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRouteStopAdded, onRouteAddDone, onOpenRouteAddIntel }: {
+export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBackRef, onRouteStopAdded, onRouteAddDone, onOpenRouteAddIntel }: {
   routeAddMode?: boolean;
+  addPickup?: ReturnType<typeof useTodayRoute>["addStop"];
   routeAddBackRef?: Ref<() => boolean>;
   onRouteStopAdded?: (stopId: string) => void;
   onRouteAddDone?: () => void;
@@ -568,7 +569,8 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
   const router = useRouter();
   const { colorScheme, colors } = useAppTheme();
   const { navigationPreference } = useNavigationPreference();
-  const { addStop, carryForward, route: todayRoute, startFresh, userId } = useTodayRoute();
+  const { addStop: addTodayStop, carryForward, route: todayRoute, startFresh, userId } = useTodayRoute();
+  const addStop = addPickup ?? addTodayStop;
   const { fontScale, height: windowHeight, width: windowWidth } = useWindowDimensions();
   const safeAreaInsets = useSafeAreaInsets();
   const reduceMotionEnabled = useReducedMotion();
@@ -3336,7 +3338,8 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
     : null;
   const showSelectedStopMarker =
     !showStopLayer && !!selectedStop && selectedStop.id !== "temp-search-result";
-  const selectedAddressAdded = selectedStop?.id === "temp-search-result" &&
+  const selectedStopAdded = !addPickup && todayRoute.stops.some((stop) => stop.id === selectedStop?.id);
+  const selectedAddressAdded = !addPickup && selectedStop?.id === "temp-search-result" &&
     todayRoute.date === localDateKey() && todayRoute.stops.some((stop) =>
       stop.id === `address:${selectedStop.lat},${selectedStop.lng}`);
   const PREVIEW_COLLAPSED_Y = 165;
@@ -3564,15 +3567,15 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
 
               <AppButton
                 accessibilityLabel={
-                  todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
+                  selectedStopAdded
                     ? "Open Today's Route"
                     : "Add this stop to Today's Route"
                 }
                 accessibilityState={{
-                  selected: todayRoute.stops.some((stop) => stop.id === selectedStop?.id),
+                  selected: selectedStopAdded,
                 }}
                 onPress={
-                  todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
+                  selectedStopAdded
                     ? () => routeAddMode ? onRouteAddDone?.() : router.push("/(tabs)/route")
                     : () => void addSelectedStopToRoute()
                 }
@@ -3588,9 +3591,9 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
                     ]}
                   >
                     <AppIcon
-                      active={todayRoute.stops.some((stop) => stop.id === selectedStop?.id)}
+                      active={selectedStopAdded}
                       name={
-                        todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
+                        selectedStopAdded
                           ? "complete"
                           : "route"
                       }
@@ -3599,7 +3602,7 @@ export default function HomeScreen({ routeAddMode = false, routeAddBackRef, onRo
                     />
                   </View>
                   <Text style={[styles.previewActionLabel, { color: colors.textPrimary }]}>
-                    {todayRoute.stops.some((stop) => stop.id === selectedStop?.id)
+                    {selectedStopAdded
                       ? "Added"
                       : "Add to Route"}
                   </Text>

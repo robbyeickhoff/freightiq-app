@@ -169,3 +169,49 @@ test('initial lookup offers the Montrose address while retaining photo review', 
   assert.equal(result.resolution, undefined);
   assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result), candidate => candidate.id), [address.id]);
 });
+
+test('Peaks Resort matches across postal towns even when the street and town run together', async () => {
+  const t = service();
+  const saved = { id: 'peaks', name: 'The Peaks Resort and Spa', city: 'Mountain Village',
+    state_code: 'CO', lat: 37.94, lng: -107.85,
+    address: '136 Country Club Dr. Mountain Village, Colorado 81435, United States' };
+  const stop = { ...t.stop, name: 'Peaks Resort', street: '136 Country Club Drive',
+    city: 'Telluride', state: 'CO', postalCode: '81435' };
+  const signal = new AbortController().signal;
+  for (const address of [saved.address, '136 Country Club Dr Mountain Village CO 81435',
+    '136 Country Club Drive, Mountain Village, CO 81435-1234']) {
+    t.setSaved([{ ...saved, address }]);
+    const match = await t.out.resolveManifestStop(stop, signal);
+    assert.equal(match.resolution?.id, 'peaks');
+    assert.equal(match.resolution.address, address);
+  }
+  t.setSaved([saved]);
+  for (const state of ['confident', 'needs_review']) {
+    const other = await t.out.resolveManifestStop({ ...stop, name: 'Different Business',
+      shipments: stop.shipments.map(row => ({ ...row, consigneeReviewState: state })) }, signal);
+    assert.equal(other.resolution, undefined);
+    assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(other), c => c.id), ['peaks']);
+  }
+  assert.equal(t.geocodes(), 0);
+  const suite = { ...saved, freightIqStop: true,
+    address: '136 Country Club Dr Suite 4 Mountain Village, CO 81435' };
+  assert.equal(t.intake.selectManifestMatch({ ...stop, street: '136 Country Club Dr Suite 5' }, [suite]), undefined);
+  for (const change of [{postalCode:'81401'}, {state:'UT'},
+    {street:'138 Country Club Dr'}, {street:'136 S Country Club Dr'}]) {
+    assert.equal(t.intake.selectManifestMatch({...stop,...change}, [{...saved,freightIqStop:true}]), undefined,JSON.stringify(change));
+  }
+});
+
+test('a saved Mountain Village address found by the fallback search needs confirmation without a manifest ZIP', async () => {
+  const t = service();
+  const saved = { id: 'peaks', name: 'The Peaks Resort and Spa', city: 'Mountain Village',
+    state_code: 'CO', lat: 37.94, lng: -107.85,
+    address: '136 Country Club Dr. Mountain Village, Colorado 81435, United States' };
+  t.setRows([saved]);
+  const stop = { ...t.stop, name: 'Peaks Resort', street: '136 Country Club Drive',
+    city: 'Telluride', state: 'CO', postalCode: '' };
+  const result = await t.out.resolveManifestStop(stop, new AbortController().signal);
+  assert.equal(result.resolution, undefined);
+  assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result), c => c.id), ['peaks']);
+  assert.equal(t.intake.manifestChoicesForStop({ ...result, city: 'Ouray' }).length, 0);
+});
