@@ -79,14 +79,27 @@ Verify new functionality personally before inviting additional testers.
 
 Validate Android behavior before expanding distribution.
 
-For the current FreightIQ setup, the proven Android candidate route is:
-
-1. Create the Android production AAB with EAS Build.
-2. Download the exact completed AAB from its EAS build record.
-3. In Google Play Console, open the existing Closed testing – Alpha track and create a release.
+1. From the repository root, use **`npm run build:android`** for approved owner-only production
+   builds (`production-owner-manifest-android`). For an explicitly approved standard navigation
+   candidate use `npm run build:android -- --standard` (`production-android-navigation`).
+   Use this command instead of launching Android directly with EAS.
+   - Add `--check` after the npm separator for a free local check, for example
+     `npm run build:android -- --check`. The command loads only the public Mapbox token from the
+     environment or ignored local `.env` and checks Android configuration before queuing.
+     The cloud builder uses its existing production setting. Never log or commit the key.
+   - If interrupted, check the existing EAS record first. Run
+     `npm run build:android -- --resume BUILD_ID` (include `--standard` for a standard candidate).
+     This resumes verification without creating another build.
+2. Wait for the command to verify the exact project's build ID, profile, finished archive and
+   embedded Mapbox key. Match the reported commit and version to the approved release. Use only
+   the verified AAB path it prints. Stop on any failure. This command never submits to Google Play.
+3. For owner builds, verify **Closed testing → Owner Field Test** has only the one-person owner
+   list selected. Never put an owner build on Alpha. Use Closed testing → Alpha only for a
+   separately approved Alpha candidate. Create the release on the approved track.
 4. Upload the new AAB manually; do not include the preceding bundle in the new release.
 5. Add accurate release notes, preview the release, and resolve any blocking validation errors.
-6. Use 100% only for the closed-test audience, save the release, and submit the change for review.
+6. Use 100% only within the approved track. Save, verify only the intended change in Publishing
+   overview, and submit it for review.
 7. Wait for Google Play processing, then install and validate the candidate from the closed-test
    track before considering any broader rollout.
 
