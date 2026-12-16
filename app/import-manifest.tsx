@@ -41,11 +41,14 @@ import {
   manifestDeliveryFields,
   canSaveManifestDelivery,
   manifestCandidateTownNote,
+  manifestStreetTypeDiffers,
+  savedReviewReason,
   manifestAddress,
   manifestUnit,
   selectManifestMatch,
   manifestPossibleSavedMatch,
   manifestSavedStopComparison,
+  manifestDisplayName,
   manifestNeedsReview,
   manifestCanLookUpLocation,
   manifestReviewMessage,
@@ -107,16 +110,16 @@ export default function ImportManifest() {
   const [editing, setEditing] = useState<ManifestStop | null>(null);
   const savedDelivery = editing ? draft?.stops.find(stop => stop.id === editing.id) : undefined;
   const canSaveDelivery = Boolean(!busy && editing && savedDelivery && canSaveManifestDelivery(savedDelivery, editing));
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [keyboardTop, setKeyboardTop] = useState<number | null>(null);
   const isEditing = editing !== null;
   useEffect(() => {
     if (!isEditing) {
-      setKeyboardVisible(false);
+      setKeyboardTop(null);
       return;
     }
-    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true));
-    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false));
-    setKeyboardVisible(Keyboard.isVisible());
+    const show = Keyboard.addListener("keyboardDidShow", event => setKeyboardTop(event.endCoordinates.screenY));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardTop(null));
+    setKeyboardTop(Keyboard.metrics()?.screenY ?? null);
     return () => {
       show.remove();
       hide.remove();
@@ -530,6 +533,7 @@ export default function ImportManifest() {
   const muted = { color: colors.textSecondary };
   const input = [
     styles.input,
+    Platform.OS === "android" && styles.androidEditInput,
     text,
     { backgroundColor: colors.surface, borderColor: colors.border },
   ];
@@ -735,17 +739,20 @@ export default function ImportManifest() {
               >
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={`${index + 1}. ${s.name || "Delivery"}, ${abbreviateAddress(s.street)}${s.excluded ? ", removed" : pendingMatchIds.has(s.id) ? ", looking for a match" : !s.resolution || manifestNeedsReview(s) ? ", needs attention" : ""}`}
+                  accessibilityLabel={`${index + 1}. ${manifestDisplayName(s) || "Delivery"}, ${abbreviateAddress(s.street)}${s.excluded ? ", removed" : pendingMatchIds.has(s.id) ? ", looking for a match" : !s.resolution || manifestNeedsReview(s) ? ", needs attention" : ""}`}
                   accessibilityState={{ expanded: expandedStop === s.id }}
                   onPress={() => setExpandedStop(expandedStop === s.id ? null : s.id)}
                   style={({ pressed }) => [styles.cardSummary, { opacity: pressed ? 0.65 : 1 }]}
                 >
                   <View style={styles.cardSummaryCopy}>
-                    <Text style={[styles.name, text]}>{index + 1}. {s.name || "Unreadable delivery"}</Text>
+                    <Text style={[styles.name, text]}>{index + 1}. {manifestDisplayName(s) || "Unreadable delivery"}</Text>
                     <Text style={muted}>{manifestStreetSummary(s.street) || "Street address missing"}</Text>
                     {s.shipments.length > 1 ? <Text style={[styles.summaryStatus, { color: colors.accentStrong }]}>{s.shipments.length} shipments combined · 1 stop</Text> : null}
                     <Text style={[styles.summaryStatus, { color: pendingMatchIds.has(s.id) ? colors.textSecondary : !s.excluded && (!s.resolution || manifestNeedsReview(s)) ? colors.accentStrong : s.resolution?.freightIqStop ? colors.success : colors.textSecondary }]}>
-                      {s.excluded ? "Removed" : pendingMatchIds.has(s.id) ? "Looking for a match…" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && manifestChoicesForStop(s).some(c => c.freightIqStop) ? "Needs attention · Possible saved stop match" : manifestNeedsReview(s) ? (manifestChoicesForStop(s).length ? "Address found · Confirm details" : "Review stop details") : !s.resolution ? "Needs attention · Choose location" : "Address located"}
+                      {s.excluded ? "Removed" : pendingMatchIds.has(s.id) ? "Looking for a match…" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && manifestChoicesForStop(s).some(c => c.freightIqStop) ? "Needs attention · Possible saved stop match"
+                        : !s.resolution && manifestChoicesForStop(s).some(c => manifestStreetTypeDiffers(s, c))
+                          ? "Needs attention · Street type differs"
+                          : manifestNeedsReview(s) ? (manifestChoicesForStop(s).length ? "Address found · Confirm details" : "Review stop details") : !s.resolution ? "Needs attention · Choose location" : "Address located"}
                     </Text>
                   </View>
                   <AppIcon name="chevronRight" color={colors.textSecondary} size={22}
@@ -757,7 +764,7 @@ export default function ImportManifest() {
                       <Text style={[muted, { fontWeight: "600" }]}>Saved stop: {s.resolution.name}</Text>
                     ) : null}
                     {!s.excluded && !pendingMatchIds.has(s.id) &&
-                      (s.resolution || !manifestChoicesForStop(s).some(c => c.freightIqStop)) &&
+                      (s.resolution || !manifestChoicesForStop(s).some(c => c.freightIqStop || manifestStreetTypeDiffers(s, c))) &&
                       manifestReviewMessage(s) ? <Text style={muted}>{manifestReviewMessage(s)}</Text> : null}
                     {!s.resolution && !s.excluded
                       ? manifestChoicesForStop(s).map((c) => (
@@ -769,14 +776,16 @@ export default function ImportManifest() {
                               if (c.freightIqStop) {
                                 setSavedMatch({ draftId: draft.id, userId: draft.userId, stopId: s.id, candidateId: c.id });
                               } else if (current.current?.id === draft.id && current.current.userId === draft.userId) {
-                                void updateStop({ ...s, reviewed: s.reviewed || manifestNeedsReview(s), resolution: c, issue: undefined, confirmedSavedStop: undefined });
+                                void updateStop({ ...s, reviewed: true, resolution: c, issue: undefined, confirmedSavedStop: undefined });
                               }
                             }}
                             style={[styles.matchAction, !busy && { borderColor: colors.accentStrong }]}
                           >
                             <View style={{ flex: 1, gap: 4 }}>
                               <Text style={[text, { fontWeight: "600" }]}>
-                                {manifestPossibleSavedMatch(s, c) ? "Possible saved stop match" : c.freightIqStop ? "Saved FreightIQ stop" : manifestNeedsReview(s) ? "Confirm details and use address" : "Address match"}
+                                {manifestStreetTypeDiffers(s, c)
+                                  ? (c.freightIqStop ? "Possible saved stop match" : "Confirm delivery address")
+                                  : savedReviewReason(s, c) || manifestPossibleSavedMatch(s, c) ? "Possible saved stop match" : c.freightIqStop ? "Saved FreightIQ stop" : manifestNeedsReview(s) ? "Confirm details and use address" : "Address match"}
                               </Text>
                               {c.freightIqStop ? <Text style={text}>{c.name}</Text> : null}
                               <Text style={muted}>{abbreviateAddress(c.address)}</Text>
@@ -818,7 +827,7 @@ export default function ImportManifest() {
                       ) : (
                         <AppButton size="icon" variant="secondary" disabled={!!busy}
                           style={[styles.stopActionOutline, !busy && { borderColor: colors.danger }]}
-                          accessibilityLabel={`Remove ${s.name || "delivery"} from manifest`}
+                          accessibilityLabel={`Remove ${manifestDisplayName(s) || "delivery"} from manifest`}
                           onPress={() => void updateStop({ ...s, excluded: true })}>
                           <AppIcon name="delete" size={21} color={busy ? colors.disabled : colors.danger} />
                         </AppButton>
@@ -874,17 +883,18 @@ export default function ImportManifest() {
                 </AppButton>
               ) : null}
             </View>
-            {busy && draft.stops.length ? <Text accessibilityLiveRegion="polite" style={muted}>{busy}</Text> : null}
             {draft.stops.length ? (
               <>
-                <Text style={muted}>
-                  {findingMatches ? "Finding saved stops and addresses…" : !selected.length
-                    ? "Include at least one stop to add it to your route."
-                    : unresolved.length
-                    ? `${unresolved.length} selected entries still need attention.`
-                    : pagesNeedAttention
-                      ? "Review the source photos before adding these stops."
-                      : busy ? "Finishing up…" : "Selected stops are ready."}
+                <Text accessibilityLiveRegion="polite" style={muted}>
+                  {busy || (findingMatches
+                    ? "Finding saved stops and addresses…"
+                    : !selected.length
+                      ? "Include at least one stop to add it to your route."
+                      : unresolved.length
+                        ? `${unresolved.length} selected entries still need attention.`
+                        : pagesNeedAttention
+                          ? "Review the source photos before adding these stops."
+                          : "Selected stops are ready.")}
                 </Text>
                 {pagesNeedAttention ? (
                   <AppButton
@@ -1092,7 +1102,7 @@ export default function ImportManifest() {
             {mapStop?.resolution ? (
               <>
                 <View style={{ padding: 16, gap: 6 }}>
-                  <Text style={[styles.name, text]}>{mapStop.name || "Residential delivery"}</Text>
+                  <Text style={[styles.name, text]}>{manifestDisplayName(mapStop) || "Residential delivery"}</Text>
                   <Text style={muted}>{abbreviateAddress(manifestAddress(mapStop))}</Text>
 
                 </View>
@@ -1114,7 +1124,7 @@ export default function ImportManifest() {
                 >
                   <Marker
                     coordinate={{ latitude: mapStop.resolution.lat, longitude: mapStop.resolution.lng }}
-                    title={mapStop.name || "Delivery location"}
+                    title={manifestDisplayName(mapStop) || "Delivery location"}
                     description={abbreviateAddress(manifestAddress(mapStop))}
                     anchor={STOP_MARKER_ANCHOR}
                   ><StopMapMarker /></Marker>
@@ -1178,20 +1188,38 @@ export default function ImportManifest() {
         </SafeAreaProvider>
       </Modal>
       <Modal visible={!!editing} onRequestClose={() => { Keyboard.dismiss(); setEditing(null); }} animationType="slide">
-        <SafeAreaProvider>
-          <SafeAreaView accessibilityViewIsModal style={[styles.screen, { backgroundColor: colors.background }]}>
-            <View style={[styles.photoHeader, { borderBottomColor: colors.border, flexWrap: "wrap" }]}>
+        <SafeAreaProvider style={{ backgroundColor: colors.background }}>
+          <SafeAreaView
+            accessibilityViewIsModal
+            edges={Platform.OS === "android" && keyboardTop !== null && keyboardTop > 0
+              ? ["top", "left", "right"] : undefined}
+            style={[
+              styles.screen,
+              { backgroundColor: colors.background },
+              // Cap the form at the keyboard edge without resizing an already smaller Android window.
+              Platform.OS === "android" && keyboardTop !== null && keyboardTop > 0 && { maxHeight: keyboardTop },
+            ]}
+          >
+            <View style={[styles.photoHeader, Platform.OS === "android" ? styles.androidEditHeader : styles.editHeader, { borderBottomColor: colors.border, flexWrap: "wrap" }]}>
               <Text accessibilityRole="header" style={[styles.title, text, { flex: 1, minWidth: 130 }]}>Edit delivery</Text>
-              {keyboardVisible ? (
+              {keyboardTop !== null ? (
                 <AppButton size="compact" variant="tertiary" onPress={() => Keyboard.dismiss()}>
                   Hide Keyboard
                 </AppButton>
               ) : null}
             </View>
-            <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+            <ScrollView
+              automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+              contentContainerStyle={[styles.editContent, Platform.OS === "android" && styles.androidEditContent]}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="none"
+            >
               {editing
                 ? manifestDeliveryFields.map((field) => (
-                    <View key={field}>
+                    <View
+                      key={field}
+                      style={field === "state" || field === "postalCode" ? styles.editShortField : styles.editFullRow}
+                    >
                       <Text style={muted}>
                         {
                           {
@@ -1216,7 +1244,7 @@ export default function ImportManifest() {
                     </View>
                   ))
                 : null}
-              <View style={styles.actions}>
+              <View style={[styles.actions, styles.editFullRow]}>
                 <AppButton size="compact" disabled={!canSaveDelivery}
                   style={styles.stopAction} textStyle={styles.stopActionLabel}
                   onPress={() => {
@@ -1251,6 +1279,17 @@ export default function ImportManifest() {
 }
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  editHeader: { minHeight: 69 },
+  // Keep field positions stable as the keyboard opens. Preserve the 44-point tap targets.
+  androidEditHeader: { minHeight: 51, paddingVertical: 3 },
+  androidEditContent: { paddingVertical: 6, rowGap: 5 },
+  androidEditInput: { paddingVertical: 5, marginTop: 2 },
+  editContent: {
+    flexDirection: "row", flexWrap: "wrap", alignItems: "flex-end",
+    paddingHorizontal: 18, paddingVertical: 12, gap: 10,
+  },
+  editFullRow: { width: "100%" },
+  editShortField: { flexBasis: 156, flexGrow: 1, flexShrink: 1 },
   photoHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -1291,5 +1330,5 @@ const styles = StyleSheet.create({
   stopAction: { paddingHorizontal: 10, borderWidth: 1 },
   matchAction: { paddingVertical: 12, justifyContent: "flex-start", borderWidth: 1 },
   stopActionLabel: { ...Typography.supporting, fontWeight: "700" },
-  input: { borderWidth: 1, borderRadius: 10, padding: 12, fontSize: 18, marginTop: 6 },
+  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 18, marginTop: 4, minHeight: 44 },
 });

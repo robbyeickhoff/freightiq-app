@@ -9,8 +9,9 @@ import { loadStopChanges, subscribeStopChanges } from "@/utils/stop-sync-queue";
 import { supportsYardView3D } from "@/utils/yard-view-availability";
 import { STOP_MARKER_ANCHOR, StopMapMarker, DeliveryZoneMapMarker } from "@/components/freightiq-map-markers";
 import { displayRouteEndpointAddress, displayStopName } from "@/utils/address-display";
+import { streetTypeSearch } from "@/utils/saved-stop-address";
 import { rankLocationSearchResults } from "@/utils/location-search-ranking";
-import { isLocalAddressPrefix, isStreetAddressQuery, searchNearbyAddressSuggestions, type AddressSuggestion } from "@/utils/address-search";
+import { isLocalAddressPrefix, isStreetAddressQuery, searchNearbyAddressSuggestions, suggestionAddress, type AddressSuggestion } from "@/utils/address-search";
 import { hasEmbeddedNavigation } from "@/utils/embedded-navigation";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { workingIntel } from "@/utils/stop-intel-storage";
@@ -2761,7 +2762,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
 
               const name = item?.name ?? item?.place_formatted ?? item?.full_address ?? "Unknown";
               const fullAddress =
-                item?.full_address ?? item?.place_formatted ?? item?.name ?? "Unknown";
+                suggestionAddress(item) || "Unknown";
 
               return {
                 id: mapboxId,
@@ -2994,6 +2995,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     searchScope,
     searching,
   ]);
+  const searchStreetType = streetTypeSearch(query);
   const rankedLocationResults = rankLocationSearchResults([
     ...freightIqResults.map(stop => ({
       source: "freightiq" as const, name: stop.name, address: stop.address,
@@ -4083,7 +4085,15 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
                     {displayRouteEndpointAddress(result.address ?? "No address saved")}
                   </Text>
                   {stop ? <Text style={[styles.resultAddr, { color: colors.accentStrong }]}>FreightIQ stop</Text> : null}
-                  {place?.fallbackQuery ? <Text style={[styles.resultAddr, { color: colors.textSecondary }]}>
+                  {searchStreetType?.compare(result.address) === "variation" ? (
+                    <Text style={[styles.resultAddr, { color: colors.accentStrong }]}>
+                      Street type differs. Check the address and pin.
+                    </Text>
+                  ) : stop && searchStreetType?.review(result.address) ? (
+                    <Text style={[styles.resultAddr, { color: colors.accentStrong }]}>
+                      Possible match. Check {searchStreetType.review(result.address)} and pin.
+                    </Text>
+                  ) : place?.fallbackQuery ? <Text style={[styles.resultAddr, { color: colors.textSecondary }]}>
                     Address variation — confirm the address and map pin
                   </Text> : null}
                 </Pressable>;

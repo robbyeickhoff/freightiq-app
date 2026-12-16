@@ -1,3 +1,4 @@
+import { normalizeStreet } from "./address-identity";
 import { supabase } from "./supabase";
 import { searchSavedStops } from "./saved-stop-search";
 import { readGuardedFreightIq, type FreightIqStopReadRow } from "./freightiq-stop-reads";
@@ -73,15 +74,28 @@ export async function resolveManifestStop(
     state: stop.state,
     postalCode: stop.postalCode,
   };
-  const lookup = await invoke({ action: "saved_stops", address }, signal);
-  const savedFirst: ManifestCandidate[] = (Array.isArray(lookup.candidates) ? lookup.candidates : [])
-    .filter((candidate: ManifestCandidate) =>
-      validManifestCoordinate(candidate) &&
-      typeof candidate.id === "string" &&
-      typeof candidate.name === "string" &&
-      typeof candidate.address === "string",
-    )
-    .map((candidate: ManifestCandidate): ManifestCandidate => ({ ...candidate, freightIqStop: true }));
+  // The directory is independent of map coverage. Retry an omitted direction
+  // once, but always review candidates against the original delivery details.
+  async function directory(street: string): Promise<ManifestCandidate[]> {
+    const lookup = await invoke({ action: "saved_stops", address: { ...address, street } }, signal);
+    return (Array.isArray(lookup.candidates) ? lookup.candidates : [])
+      .filter((candidate: ManifestCandidate) =>
+        validManifestCoordinate(candidate) &&
+        typeof candidate.id === "string" &&
+        typeof candidate.name === "string" &&
+        typeof candidate.address === "string",
+      )
+      .map((candidate: ManifestCandidate): ManifestCandidate => ({ ...candidate, freightIqStop: true }));
+  }
+  const savedFirst = await directory(address.street);
+  const normalized = normalizeStreet(address.street);
+  const withoutDirection = normalized.replace(/^(\d+[a-z]? )(?:[ns][ew]|[nsew]) (?=\S+ )/, "$1");
+  if (normalized !== withoutDirection && !signal.aborted &&
+      !manifestChoicesForStop({ ...stop, candidates: savedFirst }).length) {
+    const extra = await directory(withoutDirection);
+    const ids = new Set(savedFirst.map(c => c.id));
+    savedFirst.push(...extra.filter(c => !ids.has(c.id)));
+  }
   const savedContext = { ...stop, candidates: savedFirst, resolution: undefined };
   if (manifestChoicesForStop(savedContext).some(candidate => candidate.freightIqStop)) {
     const needsReview = manifestNeedsReview(stop);

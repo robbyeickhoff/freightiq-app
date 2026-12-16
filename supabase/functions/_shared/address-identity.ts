@@ -498,6 +498,23 @@ export function normalizeStreet(value: string): string {
   return normalized;
 }
 
+// Review evidence only. Never use this to merge stops or pick a destination.
+export function streetTypeParts(value: string) {
+  const [street, ...units] = normalizeStreet(value).split(" unit ");
+  const words = street.split(" ");
+  const type = words.pop() ?? "";
+  // Many postal terms (Club, Park, Mountain) are also ordinary name fragments.
+  if (words.length < 2 || !/^\d/.test(words[0]) ||
+      !/^(st|ave|dr|rd|way|blvd|ln|ct|cir|pl|pkwy|trl|ter)$/.test(type)) return;
+  return { base: words.join(" "), type, unit: units.join(" unit ") };
+}
+
+export function differsOnlyByStreetType(a: string, b: string): boolean {
+  const left = streetTypeParts(a), right = streetTypeParts(b);
+  return !!left && !!right && left.type !== right.type &&
+    left.base === right.base && left.unit === right.unit;
+}
+
 // One insertion/deletion/substitution or adjacent transposition, for words only.
 export function slightWordTypo(a: string, b: string): boolean {
   if (a === b) return true;
@@ -558,4 +575,49 @@ export function sameGeocodedStreet(a: string, b: string): boolean {
   let typos = 0;
   return left.words.every((word, index) => word === right.words[index] ||
     (index > 0 && slightWordTypo(word, right.words[index]) && ++typos <= 1));
+}
+
+// Shared discovery policy. This deliberately supplies a review reason, never
+// permission to link a stop, combine shipments or replace a destination.
+type Delivery = { street: string; city: string; region: string; postal: string };
+function reviewParts(street: string) {
+  const [line, ...units] = normalizeStreet(street).split(" unit ");
+  const parts = streetTypeParts(street);
+  const [house, ...words] = (parts?.base ?? line).split(" ");
+  const direction = /^(n|s|e|w|ne|nw|se|sw)$/;
+  const before = words.length > 1 && direction.test(words[0]) ? words.shift() : "";
+  const after = words.length > 1 && direction.test(words[words.length - 1]) ? words.pop() : "";
+  return { house, words, direction: before || after, type: parts?.type, unit: units.join(" unit ") };
+}
+
+export function savedAddressReview(input: Delivery, saved: Delivery, sameBusiness = false) {
+  if (input.region && input.region !== saved.region) return;
+  const town = (s: string) => normalizeAddressText(s).replace(/\bmtn\b/g, "mountain");
+  const cityDiff = !!input.city && town(input.city) !== town(saved.city);
+  const zipDiff = !!input.postal && !!saved.postal && input.postal !== saved.postal;
+  if (cityDiff && !(input.postal && input.postal === saved.postal)) return;
+  const a = reviewParts(input.street), b = reviewParts(saved.street);
+  if (!/^\d/.test(a.house) || a.house !== b.house || !a.words.length ||
+      (a.unit && b.unit && a.unit !== b.unit) ||
+      (a.direction && b.direction && a.direction !== b.direction)) return;
+  const changes: string[] = [];
+  if (a.words.join(" ") !== b.words.join(" ")) {
+    const typo = a.words.length === b.words.length &&
+      a.words.filter((word,i) => word !== b.words[i]).length === 1 &&
+      a.words.every((word,i) => slightWordTypo(word, b.words[i]));
+    const shorter = a.words.length < b.words.length ? a.words : b.words;
+    const longer = shorter === a.words ? b.words : a.words;
+    const extension = sameBusiness && a.words[0].length >= 4 &&
+      shorter.every((word,i) => word === longer[i]) &&
+      Math.abs(a.words.length - b.words.length) === 1 &&
+      ![...a.words,...b.words].some(word => /\d/.test(word));
+    if (!typo && !extension) return;
+    changes.push("street name");
+  }
+  if (a.type !== b.type) changes.push("street type");
+  if (a.direction !== b.direction) changes.push("direction");
+  if (a.unit !== b.unit) changes.push("unit");
+  if (cityDiff) changes.push("city");
+  if (zipDiff) changes.push("ZIP");
+  return changes.length ? changes.join(", ") : undefined;
 }

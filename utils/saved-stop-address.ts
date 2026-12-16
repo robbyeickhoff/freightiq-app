@@ -1,4 +1,4 @@
-import { ADDRESS_TERMS, normalizeAddressText, normalizeStreet } from "./address-identity";
+import { ADDRESS_TERMS, cleanLocationSearchQuery, differsOnlyByStreetType, normalizeAddressText, normalizeStreet, savedAddressReview, streetTypeParts } from "./address-identity";
 import { normalizeManifestRegion, regionSuffix } from "./manifest-identity";
 
 // Work backwards from the region. Splitting at the first possible street suffix
@@ -69,14 +69,22 @@ function streetPrefixSearch(text: string) {
 
 // Search summaries lack structured city fields. Rank only exact streets and units
 // with corroborating locality. A search result is never a delivery selection.
-export function savedAddressSearch(query: string) {
+function searchParts(query: string) {
   // Between keystrokes a comma, first state letter or partial ZIP may
   // follow a complete town. Keep those hints separate from the town.
   const text = query.trim().replace(/[,\s]+$/, "");
+  // A trailing suite number belongs to the street, not to a partial ZIP after a town.
+  if (!text.includes(",") && streetTypeParts(text)?.unit && /(?:\b(?:unit|apt|suite|ste)\s*|#)\S+$/i.test(text))
+    return { text, target: undefined, hint: undefined };
   const partial = text.match(/[,\s]+([a-z]|\d{1,4})$/i);
   const beforeHint = partial && parseAddress(text.slice(0, partial.index), undefined, true);
   const target = beforeHint || parseAddress(text, undefined, true);
   const hint = beforeHint ? partial?.[1].toLowerCase() : undefined;
+  return { text, target, hint };
+}
+
+export function savedAddressSearch(query: string) {
+  const { text, target, hint } = searchParts(query);
   if (!target) return streetPrefixSearch(text);
   const street = normalizeStreet(target.street);
   const matches = (address?: string | null) => {
@@ -96,4 +104,54 @@ export function savedAddressSearch(query: string) {
         matchesTown("telluride") && saved.city.toLowerCase() === "mountain village");
   };
   return { street: target.street, matches };
+}
+
+// Keep spelling review active while the driver is still typing a suffix.
+const streetTypeWords = Object.entries(ADDRESS_TERMS)
+  .filter(([, code]) => /^(st|ave|dr|rd|way|blvd|ln|ct|cir|pl|pkwy|trl|ter)$/.test(code))
+  .flat();
+function unfinishedStreet(text: string) {
+  if (!/^\d+[a-z]? (?:[a-z]+ )*[a-z]+$/i.test(text)) return;
+  const last = text.slice(text.lastIndexOf(" ") + 1).toLowerCase();
+  const base = streetTypeWords.some(word => word.startsWith(last) && word !== last)
+    ? text.slice(0, text.lastIndexOf(" ")) : text;
+  return /\b[a-z]{5,}\b/i.test(base) ? base : undefined;
+}
+
+export function streetTypeSearch(input: string) {
+  const { text: query, target: parsed, hint } = searchParts(cleanLocationSearchQuery(input));
+  const street = parsed?.street ?? query;
+  const parts = streetTypeParts(street);
+  const partial = !parts && !parsed ? unfinishedStreet(street) : undefined;
+  if (street.includes(",") || (!parts && !parsed && !partial)) return;
+  const base = street.replace(/\s+[^\s]+\.?$/, "");
+  const retry = !parts || parts.unit ? undefined : base;
+  const review = (value?: string | null) => {
+    const saved = value && splitStopAddress(value);
+    if (!saved || (hint && !(/^\d/.test(hint) ? saved.postal : saved.region).startsWith(hint))) return;
+    if (partial) {
+      const savedParts = streetTypeParts(saved.street);
+      if (!savedParts || savedParts.base.startsWith(normalizeStreet(partial))) return;
+      // Compare spelling only. No street type has been supplied to disagree with yet.
+      const reason = savedAddressReview({ street: partial + " " + savedParts.type, city: "", region: "", postal: "" }, saved);
+      return reason?.startsWith("street name") ? reason : undefined;
+    }
+    return savedAddressReview(parsed ?? { street, city: "", region: "", postal: "" }, saved);
+  };
+  const compare = (value?: string | null) => {
+    if (!value) return;
+    const saved = splitStopAddress(value) ?? parseAddress(value, undefined, true);
+    if (hint && (!saved || !(/^\d/.test(hint) ? saved.postal : saved.region).startsWith(hint))) return;
+    if (parsed && (!saved || (parsed.region && saved.region !== parsed.region) ||
+        (parsed.postal && saved.postal !== parsed.postal) ||
+        !saved.city.toLowerCase().startsWith(parsed.city.toLowerCase()) ||
+        ((hint || parsed.region || parsed.postal) && saved.city.toLowerCase() !== parsed.city.toLowerCase()))) return;
+    const other = saved?.street ?? value.split(",")[0];
+    if (normalizeStreet(other) === normalizeStreet(street)) return "exact";
+    if (differsOnlyByStreetType(street, other)) return "variation";
+  };
+  const savedRetry = parts && (parts.unit || /^\d+\S* (?:[nsew]|[ns][ew]) /.test(parts.base))
+    ? parts.base.replace(/^(\d+\S* )(?:[nsew]|[ns][ew]) /, "$1") : retry;
+  const houseRetry = (parts?.base ?? partial)?.toLowerCase().match(/^(\d+[a-z]?) (?=.*\b[a-z]{5,}\b)/)?.[1];
+  return { compare, review, partial, houseRetry, retry: savedRetry, providerRetry: retry && retry + query.slice(street.length) };
 }

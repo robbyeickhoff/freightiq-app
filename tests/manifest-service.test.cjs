@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),path=require('node:path');
 function service(geocodeResult, savedLookupError){let saved=[],rows=[],geocodes=0,fail=false;const reads=[],cache={};const point={id:'provider',name:'Delivery',address:'300 Denny Ct, Montrose, CO 81401',lat:38.48,lng:-107.87,freightIqStop:false};
  function load(file){if(cache[file])return cache[file];const exports={};const req=name=>{
-  if(file.endsWith('/manifest-service.ts')&&name==='./supabase')return {supabase:{functions:{invoke:async(_name,{body,signal})=>{if(signal.aborted)throw Error('aborted');if(body.action==='saved_stops')return savedLookupError ? {error:{context:new Response(JSON.stringify({error:savedLookupError}),{status:400})}} : {data:{candidates:saved}};if(body.action!=='geocode')throw Error('Unexpected photo/access request');geocodes++;return {data:geocodeResult ?? {candidates:[point],precise:true,autoCandidateId:point.id}}}}}};
+  if(file.endsWith('/manifest-service.ts')&&name==='./supabase')return {supabase:{functions:{invoke:async(_name,{body,signal})=>{if(signal.aborted)throw Error('aborted');if(body.action==='saved_stops')return savedLookupError ? {error:{context:new Response(JSON.stringify({error:savedLookupError}),{status:400})}} : {data:{candidates:typeof saved==="function"?saved(body.address):saved}};if(body.action!=='geocode')throw Error('Unexpected photo/access request');geocodes++;return {data:geocodeResult ?? {candidates:[point],precise:true,autoCandidateId:point.id}}}}}};
   if(name==='./freightiq-stop-reads')return {readGuardedFreightIq:async(op,args,signal)=>{reads.push({op,args,signal});if(fail||signal.aborted)throw Error('read failed');return typeof rows==='function'?rows(op,args):rows;}};
   if(file.endsWith('/manifest-service.ts')&&name==='./manifest-storage')return {manifestPhotoData:()=>{throw Error('Photo must not be read')}};
   return name.startsWith('.')?load(path.resolve(path.dirname(file),name)+'.ts'):require(name);
@@ -139,14 +139,15 @@ test('initial manifest review suggests Element 52 at the handwritten Davis addre
     const result = await t.out.resolveManifestStop(stop, signal);
     assert.equal(result.reviewed, false);
     assert.equal(result.resolution, undefined);
-    assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result), candidate => candidate.id), [saved.id]);
+    assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result), candidate => candidate.id), [saved.id,'unit','zip']);
     assert.equal(t.geocodes(), 0);
 
     if (addressReviewState === 'needs_review') {
       t.setSaved(otherStops);
       const withoutMatch = await t.out.resolveManifestStop(stop, signal);
-      assert.equal(t.intake.manifestChoicesForStop(withoutMatch).length, 0);
-      assert.equal(t.geocodes(), 1);
+      assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(withoutMatch), c => c.id), ['unit','zip']);
+      assert.equal(withoutMatch.resolution, undefined);
+      assert.equal(t.geocodes(), 0);
     }
   }
 });
@@ -182,8 +183,10 @@ test('Peaks Resort matches across postal towns even when the street and town run
     '136 Country Club Drive, Mountain Village, CO 81435-1234']) {
     t.setSaved([{ ...saved, address }]);
     const match = await t.out.resolveManifestStop(stop, signal);
-    assert.equal(match.resolution?.id, 'peaks');
-    assert.equal(match.resolution.address, address);
+    assert.equal(match.resolution, undefined);
+    const [choice] = t.intake.manifestChoicesForStop(match);
+    assert.equal(choice.id,'peaks');
+    assert.equal(choice.address, address);
   }
   t.setSaved([saved]);
   for (const state of ['confident', 'needs_review']) {
@@ -214,4 +217,103 @@ test('a saved Mountain Village address found by the fallback search needs confir
   assert.equal(result.resolution, undefined);
   assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result), c => c.id), ['peaks']);
   assert.equal(t.intake.manifestChoicesForStop({ ...result, city: 'Ouray' }).length, 0);
+});
+
+test('FHE Way vs Road is reviewable from the saved lookup and only links after confirmation', async () => {
+  const t = service();
+  const saved = { ...t.point, id: 'fhe', name: 'FHE USA', city: 'Fruita', state_code: 'CO',
+    address: '1597 Cipolla Rd, Fruita, Colorado 81521, United States', freightIqStop: true };
+  const input = { ...t.stop, name: 'FHE USA LLC', street: '1597 CIPOLLA WAY', city: 'FRUITA', postalCode: '81521' };
+  t.setSaved([saved]);
+  const result = await t.out.resolveManifestStop(input, new AbortController().signal);
+  assert.equal(result.resolution, undefined);
+  assert.equal(t.geocodes(), 0);
+  assert.equal(t.intake.manifestChoicesForStop(result)[0]?.id, saved.id);
+  assert.match(t.intake.manifestCandidateTownNote(result, saved), /Street type differs/);
+  assert.equal(t.intake.selectManifestMatch({ ...result, confirmedSavedStop: saved }, [saved])?.id, saved.id);
+  for (const change of [{street:'1597 E Cipolla Way'}, {street:'1597 Cipolla Way Unit 2'},
+    {city:'Grand Junction'}, {postalCode:'81505'}, {name:'Other tenant'}, {street:'1597 Cipola Way'}]) {
+    const candidate = await t.out.resolveManifestStop({...input,...change},new AbortController().signal);
+    assert.equal(candidate.resolution,undefined);
+    assert.equal(t.intake.manifestChoicesForStop(candidate)[0]?.id, saved.id);
+  }
+  assert.equal(t.geocodes(),0);
+  for (const change of [{street:'1598 Cipolla Way'}, {state:'UT'}, {city:'Delta',postalCode:'81416'}]) {
+    assert.equal(t.intake.manifestChoicesForStop({ ...result, ...change }).length, 0);
+  }
+  for (const type of ['Drive', 'Street', 'Lane']) {
+    const changed = { ...result, street: '1597 Cipolla ' + type };
+    assert.equal(t.intake.manifestChoicesForStop(changed).length, 1);
+    assert.equal(t.intake.selectManifestMatch(changed, [saved]), undefined);
+  }
+});
+
+test('Scarlet Street stays visible for confirmation without replacing the manifest street or merging buildings', async () => {
+  for (const [house, name] of [['726', 'CRUM ELECTRIC'], ['722', 'BISHOP LIFTING PRODUCTS']]) {
+    const street = house + ' SCARLET DR';
+    const point = { id: 'geocode:' + house, name, street, localityVerified: true,
+      address: house + ' Scarlet Street, Grand Junction, Colorado 81505, United States',
+      state_code: 'CO', lat: 39.1, lng: -108.6, freightIqStop: false };
+    const t = service({ candidates: [point], precise: false, autoCandidateId: null });
+    const result = await t.out.resolveManifestStop({ ...t.stop, name, street, city: 'GRAND JUNCTION',
+      postalCode: house === '726' ? '81505' : '81505-9429' }, new AbortController().signal);
+    assert.equal(result.resolution, undefined);
+    assert.equal(result.street, street);
+    const [choice] = t.intake.manifestChoicesForStop(result);
+    assert.equal(choice.address, point.address);
+    assert.equal(t.intake.manifestStreetTypeDiffers(result, choice), true);
+    assert.match(t.intake.manifestCandidateTownNote(result, choice), /Street type differs/);
+  }
+});
+
+test('Save and find location can suggest FHE by address without a business name or ZIP', async () => {
+  const t=service();
+  t.setSaved([{...t.point,id:'fhe',name:'FHE USA',city:'Fruita',state_code:'CO',
+    address:'1597 Cipolla Road, Fruita, CO 81521'}]);
+  const input={...t.stop,reviewed:true,name:'',street:'1597 Cipolla Way',city:'Fruita',postalCode:''};
+  const result=await t.out.resolveManifestStop(input,new AbortController().signal);
+  assert.equal(result.resolution,undefined);
+  assert.equal(t.intake.manifestChoicesForStop(result)[0]?.id,'fhe');
+  assert.equal(t.geocodes(),0);
+});
+
+test('directory can recover an omitted direction without map coverage and never links it silently', async () => {
+  const t = service({candidates:[]});
+  const queries = [];
+  t.setSaved(address => {
+    queries.push(address.street);
+    return address.street === '300 denny ct' ? [{...t.point,id:'saved',name:t.stop.name}] : [];
+  });
+  const signal = new AbortController().signal;
+  const result = await t.out.resolveManifestStop({...t.stop,street:'300 West Denny Ct'},signal);
+  assert.deepEqual(queries,['300 West Denny Ct','300 denny ct']);
+  assert.equal(t.geocodes(),0);
+  assert.equal(result.resolution,undefined);
+  const [choice] = t.intake.manifestChoicesForStop(result);
+  assert.equal(choice.id,'saved');
+  assert.match(t.intake.manifestCandidateTownNote(result, choice),/direction/);
+  assert.equal(t.intake.selectManifestMatch({...result,confirmedSavedStop:choice},[choice]).id,'saved');
+});
+
+test('a strong business name supports a street extension but never a different building', async () => {
+  const t = service({candidates:[]});
+  t.setSaved(['300 Denny Park Ct','301 Denny Park Ct'].map((street,i) =>
+    ({...t.point,id:String(i),name:t.stop.name,address:street+', Montrose, CO 81401'})));
+  const result = await t.out.resolveManifestStop(t.stop,new AbortController().signal);
+  assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result),c=>c.id),['0']);
+  assert.equal(result.resolution,undefined);
+  assert.equal(t.geocodes(),0);
+});
+
+test('manifest lookup offers a misspelled saved stop for confirmation even when public geocoding only supplies a center', async()=>{
+ const center={lat:39.16,lng:-108.73};
+ const saved={...center,id:'fhe',name:'FHE USA',address:'1597 Cipolla Rd, Fruita, CO 81521',city:'Fruita',state_code:'CO'};
+ for(const street of ['1597 Cipola Rd','1597 Cipola Way']){
+  const t=service({candidates:[],searchCenter:center});
+  t.setRows((op,args)=>op==='route_stops'||args.p_search_text==='1597'?[saved]:[]);
+  const row=await t.out.resolveManifestStop({...t.stop,name:'',street,city:'Fruita',state:'CO',postalCode:''},new AbortController().signal);
+  assert.ok(row.candidates.some(c=>c.id==='fhe'&&c.freightIqStop));
+  assert.equal(row.resolution,undefined);
+  assert.equal(row.issue,'Choose a delivery location.');
+ }
 });

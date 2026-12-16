@@ -297,7 +297,7 @@ test('only a confirmed pickup interrupts Home Base, even with nine kept deliveri
   assert.equal(select({ id: 'direct:other' }, null, 'driver', finished).canAddPickup, false);
 });
 
-test('only the Home Base preview from Route asks about unfinished stops', () => {
+test('Home Base from Route asks for any nonempty route, including fully completed routes', () => {
   const start = guidance.indexOf('  const remaining =');
   const end = guidance.indexOf('  const stops =', start);
   const body = ts.transpileModule(guidance.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -309,8 +309,15 @@ test('only the Home Base preview from Route asks about unfinished stops', () => 
   assert.equal(ask(route, true, 'route', route, ...preview), false);
   assert.equal(ask(route, false, 'route', null, ...preview), false);
   assert.equal(ask(route, true, 'map', null, ...preview), false);
-  for (const stops of [[], [route.stops[0]]]) {
-    assert.equal(ask({ stops }, true, 'route', null, ...preview), false);
+  assert.equal(ask({ stops: [] }, true, 'route', null, ...preview), false);
+  for (const count of [1, 8]) {
+    const completed = { stops: Array(count).fill(route.stops[0]) };
+    assert.equal(ask(completed, true, 'route', null, ...preview), true);
+    assert.equal(ask(completed, true, 'route', completed, ...preview), false);
+    assert.equal(ask(completed, true, 'map', null, ...preview), false);
+    assert.equal(ask(completed, true, 'route', null, false, '', [], false), false);
+    assert.equal(ask(completed, true, 'route', null, true, '', [{}], false), false);
+    assert.equal(ask(completed, true, 'route', null, false, '', [{}], true), false);
   }
 });
 

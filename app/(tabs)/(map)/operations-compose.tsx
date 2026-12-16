@@ -43,6 +43,7 @@ import {
   type OperationsDirectoryArea,
 } from "@/utils/operations-area-directory";
 import { supabase } from "@/utils/supabase";
+import { streetTypeSearch } from "@/utils/saved-stop-address";
 import { searchSavedStops } from "@/utils/saved-stop-search";
 import { refreshCurrentDrivingSnapshot } from "@/utils/operations-driving-alerts";
 
@@ -155,6 +156,7 @@ export default function OperationsComposeScreen() {
   const [stopName, setStopName] = useState<string | undefined>();
   const [stopAddress, setStopAddress] = useState<string | undefined>();
   const [stopSearch, setStopSearch] = useState("");
+  const stopQuery = streetTypeSearch(stopSearch);
   const [stopResults, setStopResults] = useState<StopResult[] | null>(null);
   const [searchingStops, setSearchingStops] = useState(false);
   const activeSearch = useRef<AbortController | null>(null);
@@ -879,28 +881,33 @@ export default function OperationsComposeScreen() {
                     Done Typing
                   </AppButton>
                 ) : null}
-                {stopResults?.map((stop) => (
-                  <AppButton
-                    accessibilityLabel={`Attach ${stop.name}${stop.address ? ` at ${operationsDisplayAddress(stop.address)}` : ""}`}
-                    key={stop.id}
-                    variant="secondary"
-                    size="compact"
-                    style={styles.stopResult}
-                    onPress={() => {
-                      updateStopSearch("");
-                      setStopId(stop.id);
-                      setStopName(stop.name);
-                      setStopAddress(stop.address ?? undefined);
-                      setLatitude(stop.lat);
-                      setLongitude(stop.lng);
-                    }}
-                  >
-                    <Text style={[styles.categoryLabel, { color: colors.textPrimary }]}>
-                      {displayStopName(stop.name)}
-                      {stop.address ? <Text style={{ color: colors.textSecondary, fontWeight: "400" }}>{`\n${operationsDisplayAddress(stop.address)}`}</Text> : null}
-                    </Text>
-                  </AppButton>
-                ))}
+                {stopResults?.map((stop) => {
+                  const difference = stopQuery?.review(stop.address);
+                  const warning = difference ? `Possible match. Check ${difference}.` : "";
+                  return (
+                    <AppButton
+                      accessibilityLabel={`Attach ${stop.name}${stop.address ? ` at ${operationsDisplayAddress(stop.address)}` : ""}${warning ? `. ${warning}` : ""}`}
+                      key={stop.id}
+                      variant="secondary"
+                      size="compact"
+                      style={styles.stopResult}
+                      onPress={() => {
+                        updateStopSearch("");
+                        setStopId(stop.id);
+                        setStopName(stop.name);
+                        setStopAddress(stop.address ?? undefined);
+                        setLatitude(stop.lat);
+                        setLongitude(stop.lng);
+                      }}
+                    >
+                      <Text style={[styles.categoryLabel, { color: colors.textPrimary }]}>
+                        {displayStopName(stop.name)}
+                        {stop.address ? <Text style={{ color: colors.textSecondary, fontWeight: "400" }}>{`\n${operationsDisplayAddress(stop.address)}`}</Text> : null}
+                        {warning ? <Text style={{ color: colors.accentStrong }}>{`\n${warning}`}</Text> : null}
+                      </Text>
+                    </AppButton>
+                  );
+                })}
                 {stopResults?.length === 0 ? (
                   <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>
                     No FreightIQ stops found. Try a different name or address, or set the location on

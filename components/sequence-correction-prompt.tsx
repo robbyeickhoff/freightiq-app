@@ -10,32 +10,30 @@ import { AppCard } from "@/components/ui/app-card";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { displayStopName } from "@/utils/address-display";
-import { routeCorrectionReasons, scopeCorrectionOrder, scopeRelativeCorrection, type RouteCorrectionReason } from "@/utils/route-correction-evidence";
+import { routeCorrectionReasons, type ReviewMove, type RouteCorrectionReason } from "@/utils/route-correction-evidence";
 import type { CorrectionReviewRecord } from "@/utils/route-correction-review";
 import { submitPilotCorrection } from "@/utils/route-learning-pilot";
-import { draftRouteFlowRule, type ConfirmedSequenceRule } from "@/utils/confirmed-sequence-rules";
+import { draftCorrectionRule, matchesCorrection, type ConfirmedSequenceRule } from "@/utils/confirmed-sequence-rules";
 import { saveConfirmedSequenceRule } from "@/utils/confirmed-sequence-rule-storage";
 import { learningCell } from "@/utils/route-learning-scope";
 import { requestSequenceRule, sequenceAIEnabled } from "@/utils/sequence-ai-client";
 import type { TodayRouteStop } from "@/utils/todays-route";
 
-export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMoves, userId, routeKey, canShare, onBackToSequence, onClose }: {
-  before: string[];
+export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canShare, onBackToSequence, onClose }: {
   stops: TodayRouteStop[];
-  movedIds: string[];
-  relativeMoves: Record<string, string>;
+  moves: Map<string, ReviewMove>;
   userId: string;
   routeKey: string;
   canShare: boolean;
-  onBackToSequence: (savedIds: string[]) => void;
+  onBackToSequence: (handledKeys: string[]) => void;
   onClose: () => void;
 }) {
   const { colors } = useAppTheme();
   const [selected, setSelected] = useState<string>();
   const [copyTargets, setCopyTargets] = useState<string[] | null>(null);
-  const [statusByStop, setStatusByStop] = useState<Record<string, string>>({});
-  const [savedRuleTextByStop, setSavedRuleTextByStop] = useState<Record<string, string>>({});
-  const [reasonsByStop, setReasonsByStop] = useState<Record<string, RouteCorrectionReason[]>>({});
+  const [statusByMove, setStatusByMove] = useState<Record<string, string>>({});
+  const [savedRuleTextByMove, setSavedRuleTextByMove] = useState<Record<string, string>>({});
+  const [reasonsByMove, setReasonsByMove] = useState<Record<string, RouteCorrectionReason[]>>({});
   const [recordedAt, setRecordedAt] = useState(() => new Date().toISOString());
   const [pendingAction, setPendingAction] = useState<"draft" | "save" | null>(null);
   const saving = Boolean(pendingAction);
@@ -50,15 +48,13 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
   const [reviewReasonsOnly, setReviewReasonsOnly] = useState(false);
   const [message, setMessage] = useState("");
   const after = stops.map(stop => stop.id);
-  const movedStops = stops.filter(stop => movedIds.includes(stop.id));
-  const hasPendingStops = movedStops.some(stop => !statusByStop[stop.id]);
-  const canCopy = movedStops.some(stop => stop.id !== selected && !statusByStop[stop.id]);
-  const relativeAnchor = selected ? relativeMoves[selected] : undefined;
-  const scopedOrder = selected ? relativeAnchor
-    ? scopeRelativeCorrection(before, after, selected, relativeAnchor)
-    : scopeCorrectionOrder(before, after, [selected]) : undefined;
-  const showReasonActions = Boolean(selected && !statusByStop[selected] && !draft && !reviewReasonsOnly && !copyTargets);
-  const reasonActionsDisabled = saving || !scopedOrder || !selected || !reasonsByStop[selected]?.length;
+  const reviews = [...moves.entries()].sort(([, a], [, b]) => after.indexOf(a.moved) - after.indexOf(b.moved));
+  const hasPendingStops = reviews.some(([key]) => !statusByMove[key]);
+  const canCopy = reviews.some(([key]) => key !== selected && !statusByMove[key]);
+  const move = selected ? moves.get(selected) : undefined;
+  const mismatch = "This move no longer matches your route. Go back to Sequence and check the order.";
+  const showReasonActions = Boolean(selected && !statusByMove[selected] && !draft && !reviewReasonsOnly && !copyTargets);
+  const reasonActionsDisabled = saving || !move || !selected || !reasonsByMove[selected]?.length;
   const text = { ...Typography.supporting, color: colors.textPrimary };
 
   function revealDraftInput() {
@@ -94,7 +90,7 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
 
   function copySelectedReasons() {
     if (!selected || !copyTargets?.length) return;
-    setReasonsByStop(current => {
+    setReasonsByMove(current => {
       const next = { ...current };
       for (const id of copyTargets) {
         next[id] = [...new Set([...(current[id] ?? []), ...(current[selected] ?? [])])];
@@ -106,8 +102,8 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
     setMessage(copyTargets.length === 1 ? "Reasons copied to 1 move." : `Reasons copied to ${copyTargets.length} moves.`);
   }
 
-  function finishStop(stopId: string, status: string) {
-    setStatusByStop(current => ({ ...current, [stopId]: status }));
+  function finishMove(key: string, status: string) {
+    setStatusByMove(current => ({ ...current, [key]: status }));
     setSelected(undefined);
     setDraft(undefined);
     setReviewReasonsOnly(false);
@@ -115,24 +111,26 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
   }
 
   async function draftRule() {
-    if (!selected || !scopedOrder || saving) return;
+    if (!selected || !move || saving) return;
+    if (!matchesCorrection(move, stops, move.moved)) return setMessage(mismatch);
     setPendingAction("draft");
     setMessage("");
     setReviewReasonsOnly(false);
     const mapIndex = (id: string) => after.indexOf(id);
     const evidence = {
-      before: before.map(mapIndex),
-      after: scopedOrder.map(mapIndex),
+      before: move.before.map(mapIndex),
+      after: move.after.map(mapIndex),
       routeAfter: after.map(mapIndex),
       ruleFormat: "route_flow",
       cells: stops.map(learningCell),
-      moved: mapIndex(selected),
-      reasons: reasonsByStop[selected] ?? [],
+      moved: mapIndex(move.moved),
+      reasons: reasonsByMove[selected] ?? [],
     };
     try {
       const result = await requestSequenceRule(evidence, new AbortController().signal);
-      const rule = draftRouteFlowRule(result?.proposal, evidence, randomUUID(), stops);
+      const rule = draftCorrectionRule(result?.proposal, evidence, randomUUID(), stops);
       if (rule) {
+        if (!matchesCorrection(move, stops, move.moved, rule)) return setMessage(mismatch);
         positionDraftPreview.current = true;
         // Internal stop identifiers in generated prose can look like route positions.
         const mentionsStopNumber = /\bstops?\s*(?:(?:no\.?|numbers?)\s*|#\s*)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b|\b\d+(?:st|nd|rd|th)\s+stop\b/i.test(rule.text);
@@ -151,6 +149,7 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
 
   async function confirmRule(updateId?: string) {
     if (!selected || !draft || saving || !draft.text.trim()) return;
+    if (!move || !matchesCorrection(move, stops, move.moved, draft)) return setMessage(mismatch);
     setPendingAction("save");
     setMessage("");
     try {
@@ -158,16 +157,16 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
       if (duplicate) {
         Alert.alert("You already saved this rule", "It applies to the same stop order and routing conditions.", [
           { text: "Keep Existing", style: "cancel", onPress: () => {
-            setSavedRuleTextByStop(current => ({ ...current, [selected]: duplicate.text }));
-            finishStop(selected, "Routing rule already saved");
+            setSavedRuleTextByMove(current => ({ ...current, [selected]: duplicate.text }));
+            finishMove(selected, "Routing rule already saved");
           } },
           { text: "Update Rule", onPress: () => void confirmRule(duplicate.id) },
         ]);
         return;
       }
       if (saved) {
-        setSavedRuleTextByStop(current => ({ ...current, [selected]: saved.text }));
-        finishStop(selected, "Routing rule saved");
+        setSavedRuleTextByMove(current => ({ ...current, [selected]: saved.text }));
+        finishMove(selected, "Routing rule saved");
       }
     } catch {
       setMessage("Couldn’t save the rule. Try again or keep the change for today.");
@@ -177,14 +176,15 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
   }
 
   async function sendForReview(candidate?: ConfirmedSequenceRule) {
-    if (!selected || !scopedOrder || saving || !canShare) return;
-    const [reason, ...additionalReasons] = reasonsByStop[selected] ?? [];
+    if (!selected || !move || saving || !canShare) return;
+    if (!matchesCorrection(move, stops, move.moved, candidate)) return setMessage(mismatch);
+    const [reason, ...additionalReasons] = reasonsByMove[selected] ?? [];
     if (!reason) return;
     setPendingAction("save");
     setMessage("");
     const record: CorrectionReviewRecord = {
-      suggestedIds: before,
-      chosenIds: scopedOrder,
+      suggestedIds: move.before,
+      chosenIds: move.after,
       reason,
       ...(additionalReasons.length ? { additionalReasons } : {}),
       routeKey,
@@ -202,7 +202,7 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
       } finally {
         clearTimeout(timeout);
       }
-      finishStop(selected, "Sent for Review");
+      finishMove(selected, "Sent for Review");
     } catch {
       setMessage("Couldn’t send this move for review. Your route order is saved. Try again or skip.");
     } finally {
@@ -212,7 +212,7 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
 
   function backToSequence() {
     if (saving) return;
-    onBackToSequence(Object.keys(statusByStop));
+    onBackToSequence(Object.keys(statusByMove).flatMap(key => moves.get(key)?.keys ?? []));
   }
 
   return (
@@ -238,32 +238,32 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
               scrollEventThrottle={16}
               keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
               contentContainerStyle={{ paddingHorizontal: Spacing.md, paddingBottom: Spacing.md, gap: Spacing.sm }}>
-              {movedStops.map(stop => {
-                const reasons = reasonsByStop[stop.id] ?? [];
-                const status = statusByStop[stop.id];
+              {reviews.map(([key, change]) => {
+                const stop = stops.find(item => item.id === change.moved)!;
+                const reasons = reasonsByMove[key] ?? [];
+                const status = statusByMove[key];
                 const canReopen = status === "Sent for Review" || status === "Routing rule saved"
                   || status === "Routing rule already saved";
-                const savedRuleText = savedRuleTextByStop[stop.id];
-                const expanded = !copyTargets && (!status || canReopen) && selected === stop.id;
-                const canReceiveCopy = Boolean(copyTargets && !status && selected !== stop.id);
-                const rowDetail = status ?? (copyTargets && selected === stop.id
+                const savedRuleText = savedRuleTextByMove[key];
+                const expanded = !copyTargets && (!status || canReopen) && selected === key;
+                const canReceiveCopy = Boolean(copyTargets && !status && selected !== key);
+                const rowDetail = status ?? (copyTargets && selected === key
                   ? "Copying from this stop" : reasons.length ? `${reasons.length} selected` : undefined);
                 const position = after.indexOf(stop.id);
-                const anchor = stops.find(item => item.id === relativeMoves[stop.id]);
-                const movement = anchor
-                  ? `Stop ${position + 1} · Moved ${position < after.indexOf(anchor.id) ? "before" : "after"} ${displayStopName(anchor.name)}`
-                  : `Stop ${before.indexOf(stop.id) + 1} → Stop ${position + 1}`;
+                const from = change.before.indexOf(stop.id), to = change.after.indexOf(stop.id);
+                const anchor = stops.find(item => item.id === change.before[to])!;
+                const movement = `Stop ${position + 1} · Moved ${to < from ? "before" : "after"} ${displayStopName(anchor.name)}`;
                 return (
-                  <AppCard key={stop.id} clipContent>
+                  <AppCard key={key} clipContent>
                     <SequenceChoiceRow large label={displayStopName(stop.name)}
                       detail={`${movement}${rowDetail ? ` · ${rowDetail}` : ""}`}
                       expanded={(status && !canReopen) || copyTargets ? undefined : expanded}
-                      checked={canReceiveCopy ? copyTargets?.includes(stop.id) : undefined}
+                      checked={canReceiveCopy ? copyTargets?.includes(key) : undefined}
                       disabled={saving}
-                      onPress={canReceiveCopy ? () => setCopyTargets(current => current?.includes(stop.id)
-                        ? current.filter(id => id !== stop.id) : [...(current ?? []), stop.id])
+                      onPress={canReceiveCopy ? () => setCopyTargets(current => current?.includes(key)
+                        ? current.filter(id => id !== key) : [...(current ?? []), key])
                         : (status && !canReopen) || copyTargets ? undefined : () => {
-                          setSelected(expanded ? undefined : stop.id);
+                          setSelected(expanded ? undefined : key);
                           setDraft(undefined);
                           setReviewReasonsOnly(false);
                           setMessage("");
@@ -282,9 +282,9 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
                               disabled={saving} onPress={() => {
                                 setReviewReasonsOnly(false);
                                 setMessage("");
-                                setReasonsByStop(current => {
-                                  const choices = current[stop.id] ?? [];
-                                  return { ...current, [stop.id]: choices.includes(item)
+                                setReasonsByMove(current => {
+                                  const choices = current[key] ?? [];
+                                  return { ...current, [key]: choices.includes(item)
                                     ? choices.filter(choice => choice !== item)
                                     : [...choices, item] };
                                 });
@@ -326,7 +326,7 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
                                     onPress={() => { setDraft(undefined); setMessage(""); }}>Edit Reasons</AppButton>
                                   <AppButton size="compact" variant="secondary"
                                     style={{ borderColor: saving ? colors.border : colors.accentStrong }}
-                                    disabled={saving} onPress={() => finishStop(stop.id, "Today Only")}>
+                                    disabled={saving} onPress={() => finishMove(key, "Today Only")}>
                                     Today Only
                                   </AppButton>
                                 </View>
@@ -335,10 +335,14 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
                               <View style={{ padding: Spacing.md, gap: Spacing.sm }}>
                                 <Text style={text}>Review your reasons</Text>
                                 <Text style={{ ...text, color: colors.textSecondary }}>
-                                  A rule draft is unavailable for this move. Sending your move and reasons can still help improve future routes for you and other drivers.
+                                  {sequenceAIEnabled ? "We couldn’t draft a rule this time. Your reasons are still selected." : "Review the reasons you selected before sending."}
                                 </Text>
                                 {reasons.map(reason => <Text key={reason} style={text}>{routeCorrectionReasons[reason]}</Text>)}
                                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: Spacing.sm }}>
+                                  {sequenceAIEnabled ? (
+                                    <AppButton size="compact" variant="secondary" disabled={saving}
+                                      onPress={() => void draftRule()}>Try Again</AppButton>
+                                  ) : null}
                                   <AppButton size="compact" variant="secondary" disabled={saving}
                                     onPress={() => void sendForReview()}>Send Reasons for Review</AppButton>
                                   <AppButton size="compact" variant="secondary" disabled={saving}
@@ -403,7 +407,7 @@ export function SequenceCorrectionPrompt({ before, stops, movedIds, relativeMove
                   ) : null}
                   <AppButton size="compact" variant="tertiary" textStyle={Typography.supporting}
                     disabled={saving} onPress={onClose}>
-                    {hasPendingStops ? Object.keys(statusByStop).length ? "Skip Remaining" : "Skip" : "Done"}
+                    {hasPendingStops ? Object.keys(statusByMove).length ? "Skip Remaining" : "Skip" : "Done"}
                   </AppButton>
                 </>
               )}

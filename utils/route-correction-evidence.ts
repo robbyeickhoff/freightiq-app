@@ -72,32 +72,68 @@ export function correctionPositionSummary(evidence: RouteCorrectionEvidence) {
   };
 }
 
-export function scopeCorrectionOrder(before: string[], after: string[], selected: string[]) {
-  if (!parseRouteCorrectionEvidence({ suggestedIds: before, chosenIds: after, reason: null })) return;
-  const picked = new Set(selected);
-  if (!picked.size || selected.some(id => !before.includes(id))) return;
-  const untouched = before.filter(id => !picked.has(id));
-  let next = 0;
-  const scoped = after.map(id => picked.has(id) ? id : untouched[next++]);
-  return sameDeliveryOrder(before, scoped) ? undefined : scoped;
+export type SequenceMove = { before: string[]; after: string[] };
+
+export type Crossing = SequenceMove & { moved: string; other: string };
+export type ReviewMove = SequenceMove & { moved: string; keys: string[] };
+
+// A drag is a series of adjacent crossings, just like repeated taps. Keep
+// the last driver action for each pair, even if the other stop moved it back.
+export function recordSequenceMove(moves: Map<string, Crossing>, moved: string, before: string[], after: string[]) {
+  const from = before.indexOf(moved), to = after.indexOf(moved);
+  if (from < 0 || to < 0 || from === to || !stopIds(before) || !stopIds(after) ||
+      !sameDeliveryOrder(before.filter(id => id !== moved), after.filter(id => id !== moved))) return;
+  const step = Math.sign(to - from);
+  let current = before;
+  for (let pos = from; pos !== to; pos += step) {
+    const other = current[pos + step];
+    const next = [...current];
+    next[pos] = other;
+    next[pos + step] = moved;
+    const key = JSON.stringify([moved, other].sort());
+    moves.delete(key); // keep chronological order on a re-crossing
+    moves.set(key, { moved, other, before: current, after: next });
+    current = next;
+  }
 }
 
-export function crossedStops(before: string[], after: string[], movedId: string, candidates = before) {
-  const from = before.indexOf(movedId);
-  const to = after.indexOf(movedId);
-  if (from < 0 || to < 0) return [];
-  return candidates.filter(id => {
-    const previous = before.indexOf(id);
-    const current = after.indexOf(id);
-    return id !== movedId && previous >= 0 && current >= 0 && (previous < from) !== (current < to);
-  });
+// Only the selected stop can move. Every stop in the proposed preference
+// must occur in that relative order in the final route, even after later edits.
+export function matchesFinalOrder(move: SequenceMove, final: string[], id: string) {
+  const { before, after } = move;
+  if (!stopIds(before) || !stopIds(after) || !stopIds(final) ||
+      before.length !== final.length || after.length !== final.length ||
+      before.some(key => !final.includes(key)) || !before.includes(id) || !after.includes(id) ||
+      !sameDeliveryOrder(before.filter(key => key !== id), after.filter(key => key !== id))) return false;
+  const from = before.indexOf(id), to = after.indexOf(id);
+  if (from === to) return false;
+  const preferred = after.slice(Math.min(from, to), Math.max(from, to) + 1);
+  return sameDeliveryOrder(preferred, final.filter(key => preferred.includes(key)));
 }
 
-export function scopeRelativeCorrection(before: string[], after: string[], movedId: string, crossedId: string) {
-  const scoped = before.filter(id => id !== movedId);
-  const anchor = scoped.indexOf(crossedId);
-  scoped.splice(anchor + Number(after.indexOf(movedId) > after.indexOf(crossedId)), 0, movedId);
-  return scoped;
+export function confirmedMoves(original: string[], final: string[], history: Map<string, Crossing>) {
+  const result = new Map<string, ReviewMove>();
+  if (!stopIds(original) || !stopIds(final) || original.length !== final.length ||
+      original.some(id => !final.includes(id))) return result;
+  let previous: ReviewMove | undefined;
+  for (const [key, crossing] of history) {
+    const { before, after, moved, other } = crossing;
+    // A swap that returned to Smart Sequence's order teaches nothing.
+    if ((original.indexOf(moved) < original.indexOf(other)) === (final.indexOf(moved) < final.indexOf(other)) ||
+        !matchesFinalOrder(crossing, final, moved)) continue;
+    // Keep a multi-stop draft only while all its relationships still hold.
+    // Otherwise keep each surviving piece with its own reasons and decision.
+    // The stored instruction accepts at most 23 stops including the mover.
+    if (previous?.moved === moved && previous.keys.length < 22 && sameDeliveryOrder(previous.after, before) &&
+        matchesFinalOrder({ before: previous.before, after }, final, moved)) {
+      previous.after = after;
+      previous.keys.push(key);
+    } else {
+      previous = { before, after, moved, keys: [key] };
+      result.set(key, previous);
+    }
+  }
+  return result;
 }
 
 export function correctionPairs(before: string[], after: string[]) {

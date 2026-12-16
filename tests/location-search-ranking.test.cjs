@@ -95,3 +95,32 @@ test('numbered street prefixes keep a matching saved stop above generic suggesti
     assert.equal(rank([place, saved], query)[0].id, 'place', query);
   }
 });
+
+test('exact address before street-type variations, then unrelated suggestions', () => {
+  const exact = {...row('exact','place',50000),address:'726 Scarlet Drive, Grand Junction, CO 81505'};
+  const variant = {...row('variant','freightiq',30000),address:'726 Scarlet St, Grand Junction, CO 81505'};
+  const unrelated = {...row('other','freightiq',10),address:'722 Scarlet Street, Grand Junction, CO 81505'};
+  const result = rank([unrelated,variant,exact], '726 Scarlet Dr, Grand Junction CO 81505');
+  assert.deepEqual(Array.from(result,x=>x.id),['exact','variant','other']);
+});
+
+test('exact address outranks an omitted direction, which outranks a nearby wrong building', () => {
+  const exact = {...row('exact','place',50000),address:'726 N Scarlet Dr, Grand Junction, CO 81505'};
+  const review = {...row('check','freightiq',30000),address:'726 Scarlet Dr, Grand Junction, CO 81505'};
+  const unrelated = {...row('other','freightiq',10),address:'722 N Scarlet Dr, Grand Junction, CO 81505'};
+  const result = rank([unrelated,review,exact], '726 N Scarlet Dr, Grand Junction CO 81505');
+  assert.deepEqual(Array.from(result,x=>x.id),['exact','check','other']);
+});
+
+test('nearby saved FHE outranks public spelling variations but an exact address stays first',()=>{
+  const fhe={...row('fhe','freightiq',4500,'FHE USA'),address:'1597 Cipolla Rd, Fruita, CO 81521'};
+  const local={...row('public','place',4000),address:fhe.address};
+  const ohio={...row('ohio','place',2200000),address:'1597 Cupola Way, Columbus, OH 43215'};
+  const alabama={...row('alabama','place',2300000),address:'1597 Chipola Rd, Slocomb, AL 36375'};
+  for(const query of ['1597 cipola rd','1597 cipola way']){
+    const results=[ohio,alabama,local,fhe];
+    assert.equal(rank(results,query)[0].id,'fhe');
+    const exact={...local,id:'exact',address:query+', Fruita, CO 81521'};
+    assert.equal(rank([...results,exact],query)[0].id,'exact');
+  }
+});

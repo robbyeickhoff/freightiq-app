@@ -1,4 +1,5 @@
 import { fitSequenceRuleText } from "../supabase/functions/_shared/sequence-rule-text";
+import { matchesFinalOrder, sameDeliveryOrder, type SequenceMove, routeCorrectionReasons, type RouteCorrectionReason } from "./route-correction-evidence";
 import { learningCell } from "./route-learning-scope";
 import type { TodayRouteStop } from "./todays-route";
 
@@ -105,6 +106,43 @@ export function draftRouteFlowRule(
       preferred: after.slice(start, end + 1).map(stop => keys[stop]),
     },
   });
+}
+
+// Rebuild the executable instruction from the captured move at each write.
+// Only the explanation can be edited by the driver.
+export function matchesCorrection(move: SequenceMove, stops: TodayRouteStop[], moved: string, rule?: ConfirmedSequenceRule) {
+  const final = stops.map(stop => stop.id);
+  if (!matchesFinalOrder(move, final, moved)) return false;
+  if (!rule) return true; // Reasons only
+  const index = (id: string) => final.indexOf(id);
+  const expected = draftRouteFlowRule({ explanation: rule.text }, {
+    before: move.before.map(index), after: move.after.map(index), cells: stops.map(learningCell),
+  }, rule.id, stops);
+  return !!expected && sequenceRuleInstruction(expected) === sequenceRuleInstruction(rule) &&
+    sameDeliveryOrder(expected.exampleOrder ?? [], rule.exampleOrder ?? []);
+}
+
+// Wording is optional. The actual preference always comes from the driver's
+// scoped move and must pass the same validation before the driver can save it.
+export function draftCorrectionRule(
+  proposal: unknown,
+  evidence: { cells: Cell[]; before: number[]; after: number[]; moved: number; reasons: RouteCorrectionReason[] },
+  id: string,
+  stops: TodayRouteStop[],
+) {
+  const { before, after, moved, reasons, cells } = evidence;
+  const validOrder = (order: number[]) => order.length === stops.length &&
+    new Set(order).size === stops.length && order.every(i => Number.isInteger(i) && i >= 0 && i < stops.length);
+  if (stops.length < 3 || stops.length > 25 || cells.length !== stops.length ||
+      !validOrder(before) || !validOrder(after) || before.indexOf(moved) === after.indexOf(moved) ||
+      !reasons.length) return;
+  const generated = draftRouteFlowRule(proposal, evidence, id, stops);
+  if (generated) return generated;
+  // Don't turn a missed appointment or today's pickup into a recurring rule.
+  if (!reasons.every(reason => ["road-flow", "right-turn", "next-stop-setup",
+    "vehicle-positioning", "trailer-access"].includes(reason))) return;
+  const explanation = reasons.map(reason => routeCorrectionReasons[reason]).join(" · ");
+  return draftRouteFlowRule({ explanation }, evidence, id, stops);
 }
 
 export function draftSequenceRule(

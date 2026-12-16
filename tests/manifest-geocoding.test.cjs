@@ -7,11 +7,11 @@ function area(lat=39,lng=-108){return feature({feature_type:'postcode',name:'800
 async function run(a,reply,extra={}){let requests=0,reservations=0;const urls=[];const result=await geocodeManifestAddress(a,{token:'test-only',signal:new AbortController().signal,reserve:async()=>{reservations++;return true},fetch:async url=>{requests++;urls.push(url);return Response.json({features:reply(url,requests)})},...extra});return {result,requests,reservations,urls}}
 test('omitted street suffix matches one verified address without weakening house number',async()=>{
  const c=feature();c.properties.match_code.street='unmatched';c.properties.match_code.confidence='high';
- const r=await run({...input,street:'120 N Example'},()=>[c]);assert.equal(r.result.precise,true);assert.equal(r.requests,1);assert.equal(r.urls[0].searchParams.get('country'),'US');assert.equal(r.urls[0].searchParams.get('permanent'),'true');
+ const r=await run({...input,street:'120 N Example'},()=>[c]);assert.equal(r.result.precise,false);assert.equal(r.result.candidates.length,1);assert.equal(r.result.autoCandidateId,null);assert.equal(r.requests,1);assert.equal(r.urls[0].searchParams.get('country'),'US');assert.equal(r.urls[0].searchParams.get('permanent'),'true');
 });
-test('mailing-town mismatch with matching ZIP is accepted at a parcel',async()=>{
+test('mailing-town mismatch with matching ZIP requires confirmation at a parcel',async()=>{
  const c=feature();c.properties.match_code.place='unmatched';c.properties.coordinates.accuracy='parcel';c.properties.context.place.name='Municipal Town';
- const r=await run(input,()=>[c]);assert.equal(r.result.precise,true);assert.equal(r.result.candidates[0].localityVerified,true);
+ const r=await run(input,()=>[c]);assert.equal(r.result.precise,false);assert.equal(r.result.candidates.length,1);assert.equal(r.result.autoCandidateId,null);assert.equal(r.result.candidates[0].localityVerified,true);
 });
 test('different mailing town and ZIP require a same-region postal area within 25 km',async()=>{
  const c=feature();Object.assign(c.properties.match_code,{place:'unmatched',postcode:'unmatched',confidence:'medium'});c.properties.context.place.name='Neighbor';c.properties.context.postcode.name='80001';
@@ -21,7 +21,7 @@ test('different mailing town and ZIP require a same-region postal area within 25
 test('missing direction and unknown unit retry stays bounded to supplied postal area',async()=>{
  const c=feature();c.properties.context.address.name='120 Example Street';
  const r=await run({...input,street:'120 S Example St Unit 2'},url=>url.searchParams.get('types')==='postcode'?[area()]:url.searchParams.has('q')?[c]:[]);
- assert.equal(r.result.precise,true);assert.equal(r.requests,3);assert.equal(r.reservations,3);assert.ok(r.urls[2].searchParams.get('bbox'));assert.ok(r.urls[2].searchParams.get('proximity'));assert.match(r.urls[2].searchParams.get('q'),/^120 example st,/);
+ assert.equal(r.result.precise,false);assert.equal(r.result.candidates.length,1);assert.equal(r.result.autoCandidateId,null);assert.equal(r.requests,3);assert.equal(r.reservations,3);assert.ok(r.urls[2].searchParams.get('bbox'));assert.ok(r.urls[2].searchParams.get('proximity'));assert.match(r.urls[2].searchParams.get('q'),/^120 example st,/);
 });
 test('wrong house, explicit opposite direction/type/unit, state and country never become candidates',async()=>{
  for(const change of [c=>c.context.address.name='121 N Example St',c=>c.context.address.name='120 S Example St',c=>c.context.address.name='120 N Example Rd',c=>{c.context.secondary_address={identifier:'3'}},c=>{c.context.region.region_code='UT';c.match_code.region='unmatched'},c=>c.context.country.country_code='UY']){
@@ -148,4 +148,43 @@ test('Pacific Avenue is offered for Pacific Street only at the same house and lo
   candidate.properties.context.address.name = '651 West Pacific Avenue';
   candidate.properties.match_code.postcode = 'unmatched';
   assert.equal((await runCorrection()).result.candidates.length, 0);
+});
+
+test('Scarlet Drive returns Scarlet Street for review only at the correct building', async () => {
+  for (const house of ['726', '722']) {
+    const stop = { street: house + ' SCARLET DR', city: 'GRAND JUNCTION', state: 'CO',
+      postalCode: house === '722' ? '81505-9429' : '81505' };
+    const street = house + ' Scarlet Street';
+    const f = feature({ name: street, full_address: street + ', Grand Junction, Colorado 81505, United States' });
+    const p = f.properties;
+    p.context.address.name = street;
+    p.context.place.name = 'Grand Junction';
+    p.context.postcode.name = '81505';
+    Object.assign(p.match_code, { confidence:'high', street:'unmatched' });
+    const lookup = () => run(stop, url => url.searchParams.get('types') === 'postcode' ? [] : [f]);
+    const {result} = await lookup();
+    assert.equal(result.candidates.length, 1);
+    assert.equal(result.candidates[0].address, p.full_address);
+    assert.equal(result.candidates[0].street, stop.street);
+    assert.equal(result.precise, false);
+    assert.equal(result.autoCandidateId, null);
+    for (const field of ['address_number', 'place', 'postcode']) {
+      p.match_code[field] = 'unmatched';
+      assert.equal((await lookup()).result.candidates.length, 0);
+      p.match_code[field] = 'matched';
+    }
+    p.context.address.name = (house === '726' ? '722' : '726') + ' Scarlet Street';
+    assert.equal((await lookup()).result.candidates.length, 0);
+  }
+});
+
+test('manifest recovers a street-type suggestion after an empty direct lookup', async () => {
+  const stop = {...input, street:'726 Scarlet Dr'};
+  const f = feature({name:'726 Scarlet Street',full_address:'726 Scarlet Street, Postal Town, CO 80000'});
+  f.properties.context.address.name = f.properties.name;
+  const {result,requests,reservations} = await run(stop, url =>
+    url.searchParams.get('address_line1') === '726 scarlet' ? [f] : []);
+  assert.equal(requests, reservations);
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.autoCandidateId, null);
 });

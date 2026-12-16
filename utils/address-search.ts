@@ -1,4 +1,5 @@
 // Keep provider variations visible as candidates; never invent a destination or coordinates.
+import { streetTypeSearch } from "./saved-stop-address";
 import { ADDRESS_TERMS } from "./address-terms";
 import { alternateNumberedStreet, cleanLocationSearchQuery, normalizeAddressText, sameStreetAddress } from "./address-identity";
 import { withoutNameApostrophes } from "./search-name";
@@ -51,6 +52,12 @@ export type AddressSuggestion = {
   fallbackQuery?: string;
   [key: string]: unknown;
 };
+export function suggestionAddress(item: AddressSuggestion) {
+  const street = item.address || item.name || "";
+  return item.full_address || (/^\d/.test(street) && item.place_formatted
+    ? [street, item.place_formatted].join(", ")
+    : item.place_formatted || item.name || item.address || "");
+}
 function matches(query: string, result: AddressSuggestion, partialVariation = false): boolean {
   const expected = addressParts(query) ?? (partialVariation ? {
     street: query.split(",", 1)[0], locality: query.includes(",") ? query.slice(query.indexOf(",")) : "", partial: true,
@@ -83,8 +90,11 @@ export async function searchAddressVariations(
     ? expandedQuery : query);
   // As more street letters arrive, discard provider fuzzy matches that no
   // longer match that address prefix before applying nearby-first ranking.
+  const types = streetTypeSearch(query);
+  const typeMatch = (item: AddressSuggestion) => types?.review(suggestionAddress(item)) ? "variation" : types?.compare(suggestionAddress(item));
   const primary = parts?.partial
-    ? primaryResults.filter(result => matches(query, result)) : primaryResults;
+    ? primaryResults.filter(result => matches(query, result)) : primaryResults.map(item =>
+      typeMatch(item) === "variation" ? { ...item, fallbackQuery: query } : item);
   if (!parts || (!parts.partial && primary.some(result => matches(query, result)))) return primary;
   const alternatives: AddressSuggestion[] = [];
   const seen = new Set(primary.map(result => result.mapbox_id));
@@ -102,6 +112,18 @@ export async function searchAddressVariations(
       if (signal?.aborted) break;
     }
     if (alternatives.length) break;
+  }
+  if (types?.providerRetry && !alternatives.length && !signal?.aborted &&
+      !primary.some(item => typeMatch(item))) {
+    try {
+      for (const result of await suggest(types.providerRetry)) {
+        if (!result.mapbox_id || seen.has(result.mapbox_id) || !typeMatch(result)) continue;
+        seen.add(result.mapbox_id);
+        alternatives.push({ ...result, fallbackQuery: types.providerRetry });
+      }
+    } catch {
+      // Keep the original results if the optional street lookup is unavailable.
+    }
   }
   return [...alternatives, ...primary];
 }

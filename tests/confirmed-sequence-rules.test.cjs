@@ -141,3 +141,190 @@ test('a draft clipped by an older server displays only its complete sentence', (
   assert.equal(fitSequenceRuleText((complete + ' ' + 'Another consideration '.repeat(20)).slice(0, 300)), complete);
   assert.equal(fitSequenceRuleText('A'.repeat(300)), '');
 });
+
+test('Nextran 7 to 5 keeps its own reasons and editable order without generated wording', async () => {
+  const { draftCorrectionRule } = load(path.resolve('utils/confirmed-sequence-rules.ts'));
+  const stops = ['A','B','C','D','Nextran Truck Centers','E','G','F'].map(name=>({id:name,name}));
+  const edited = stops.map(s=>s.id);
+  const original = ['A','B','C','D','E','F','Nextran Truck Centers','G'];
+  const index = id=>edited.indexOf(id);
+  const intermediate = [...edited.slice(0,6),'F','G'];
+  const history = new Map();
+  recordSequenceMove(history,edited[4],original,intermediate);
+  const [first] = confirmedMoves(original,edited,history).values();
+  const move = {before:first.before.map(index),after:first.after.map(index),
+    moved:4,cells:stops.map((_,i)=>[3900+i,-10800]),reasons:['road-flow','right-turn']};
+  const draft = (proposal, change={})=>draftCorrectionRule(proposal,{...move,...change},'nextran',stops);
+  for(const proposal of [undefined,null,{explanation:' '},{explanation:'a'.repeat(310)}]){
+    const rule = draft(proposal);
+    assert.equal(rule.text,'Better road flow · Right-turn advantage');
+    assert.deepEqual(Array.from(rule.exampleOrder),['Nextran Truck Centers','E','F']);
+  }
+  assert.equal(draft({explanation:'Use the preferred approach.'}).text,'Use the preferred approach.');
+  assert.equal(draft(null,{reasons:['vehicle-positioning']}).text,'Vehicle positioning');
+  assert.equal(draft(null,{reasons:['time-constraint','road-flow']}),undefined);
+  assert.equal(draft(null,{after:move.before}),undefined);
+  assert.equal(draft(null,{after:move.after.map(()=>0)}),undefined);
+  assert.equal((await readConfirmedSequenceRules('pixel-user')).length,0);
+  await saveConfirmedSequenceRule('pixel-user',{...draft(null),text:'Edited by the driver.'});
+  assert.equal((await readConfirmedSequenceRules('pixel-user'))[0].text,'Edited by the driver.');
+});
+
+const { confirmedMoves, recordSequenceMove, matchesFinalOrder } = load(path.resolve('utils/route-correction-evidence.ts'));
+const { matchesCorrection, draftCorrectionRule } = load(path.resolve('utils/confirmed-sequence-rules.ts'));
+
+test('Grand Junction: keep Nextran first and learn the final swap with FHE, never Nextran', () => {
+  const original = ['A','B','C','D','Co-op','FHE','Nextran','Katia'];
+  const middle = ['A','B','C','D','Nextran','Co-op','FHE','Katia'];
+  const final = ['A','B','C','D','Nextran','Co-op','Katia','FHE'];
+  const history = new Map();
+  recordSequenceMove(history, 'Nextran', original, middle);
+  recordSequenceMove(history, 'Katia', middle, final);
+  const stops = final.map((id,i)=>({id,name:id,lat:39+i/10,lng:-108}));
+  const cells = stops.map(s=>[Math.floor(s.lat*100),-10800]);
+  const index = id=>final.indexOf(id);
+  const draft = (id, move)=>draftCorrectionRule(null,{
+    cells, before:move.before.map(index), after:move.after.map(index),
+    moved:index(id), reasons:['road-flow','right-turn','next-stop-setup']
+  },id,stops);
+  const [first,second] = confirmedMoves(original,final,history).values();
+  assert.deepEqual([...draft('Nextran',first).exampleOrder], ['Nextran','Co-op','FHE']);
+  assert.ok(matchesCorrection(first,stops,'Nextran',draft('Nextran',first)));
+  assert.deepEqual([...second.before],middle);
+  assert.deepEqual([...second.after],final);
+  const rule = draft('Katia',second);
+  assert.deepEqual([...rule.exampleOrder],['Katia','FHE']);
+  assert.deepEqual([...rule.stopOrder.preferred],['stop:Katia','stop:FHE']);
+  assert.ok(matchesCorrection(second,stops,'Katia',{...rule,text:'Better return to base'}));
+  const startingStops = original.map(id=>stops.find(stop=>stop.id===id));
+  const replay = (order, preference)=>applyConfirmedSequenceRule(order,[preference],undefined,undefined,()=>true).order;
+  const stepOne = replay(startingStops,draft('Nextran',first));
+  assert.deepEqual(Array.from(stepOne,s=>s.id),middle);
+  assert.deepEqual(Array.from(replay(stepOne,rule),s=>s.id),final);
+  const bad = {before:original,after:[...original.slice(0,6),'Katia','Nextran']};
+  assert.equal(matchesCorrection(bad,stops,'Katia'),false); // reasons-only path
+  assert.equal(matchesCorrection(second,stops,'Katia',draft('Katia',bad)),false);
+  assert.equal(matchesCorrection(second,stops,'Katia',{...rule,exampleOrder:['Katia','Nextran']}),false);
+  assert.equal(matchesCorrection(second,stops,'Katia',{...rule,stopOrder:{...rule.stopOrder,
+    preferred:['stop:Katia','stop:Nextran']}}),false);
+  assert.equal(matchesCorrection(second,[...stops].reverse(),'Katia',rule),false);
+});
+
+test('repeat taps, reversals, partial undo and return to the original slot',()=>{
+  const original = [...'ABCDE'], moves = new Map();
+  recordSequenceMove(moves,'D',original,[...'ABDCE']);
+  recordSequenceMove(moves,'D',[...'ABDCE'],[...'ADBCE']);
+  const resolve = order=>[...confirmedMoves(original,[...order],moves).values()][0];
+  assert.deepEqual([...resolve('ADBCE').after], [...'ADBCE']);
+  assert.deepEqual([...resolve('ABDCE').after], [...'ABDCE']);
+  assert.equal(resolve('ABCDE'),undefined);
+  // E later moved ahead of D. D is back in slot four but still before C.
+  assert.deepEqual([...resolve('ABEDC').after], [...'ABDCE']);
+  recordSequenceMove(moves,'D',[...'ADBCE'],original);
+  assert.equal(resolve('ABCDE'),undefined);
+});
+
+test('D returns to fourth but keeps D before B after C and E move ahead', async () => {
+  const original = [...'ABCDE'], final = [...'ACEDB'], history = new Map();
+  recordSequenceMove(history,'D',original,[...'ADBCE']);
+  recordSequenceMove(history,'C',[...'ADBCE'],[...'ACDBE']);
+  recordSequenceMove(history,'E',[...'ACDBE'],final);
+  const reviews = confirmedMoves(original,final,history);
+  const move = [...reviews.values()].find(m=>m.moved==='D');
+  assert.ok(move);
+  const stops = final.map((id,i)=>({id,name:id,lat:39+i/10,lng:-108}));
+  const index = id=>final.indexOf(id);
+  const rule = draftCorrectionRule(null,{
+    cells:stops.map(s=>[Math.floor(s.lat*100),-10800]), moved:index('D'),
+    before:move.before.map(index),after:move.after.map(index), reasons:['right-turn']
+  },'fourth',stops);
+  assert.deepEqual([...rule.exampleOrder],['D','B']);
+  assert.ok(matchesCorrection(move,stops,'D',rule));
+  await saveConfirmedSequenceRule('same-slot',rule);
+  const [saved] = await readConfirmedSequenceRules('same-slot');
+  assert.ok(matchesCorrection(move,stops,'D',saved));
+  assert.equal(matchesCorrection(move,stops,'D',{...saved,exampleOrder:['D','C']}),false);
+});
+
+test('split incompatible crossings and retain the unreviewed part on Back to Sequence',()=>{
+  const original = [...'ABCDE'], final = [...'ADCBE'], history = new Map();
+  recordSequenceMove(history,'D',original,[...'ADBCE']);
+  recordSequenceMove(history,'C',[...'ADBCE'],final);
+  const pieces = [...confirmedMoves(original,final,history).values()].filter(m=>m.moved==='D');
+  assert.equal(pieces.length,2);
+  pieces[0].keys.forEach(key=>history.delete(key));
+  const pending = [...confirmedMoves(original,final,history).values()].filter(m=>m.moved==='D');
+  assert.deepEqual(pending,[pieces[1]]);
+});
+
+test('only the driver who last crossed a pair gets credit, with no passive or undone moves',()=>{
+  const original = [...'ABC'], final = [...'ACB'], history = new Map();
+  recordSequenceMove(history,'C',original,final);
+  recordSequenceMove(history,'B',final,original);
+  assert.equal(confirmedMoves(original,original,history).size,0);
+  recordSequenceMove(history,'B',original,final);
+  assert.deepEqual(Array.from(confirmedMoves(original,final,history).values(),m=>m.moved),['B']);
+  assert.equal(confirmedMoves(original,[...'ACC'],history).size,0);
+});
+
+// Independent oracle: compare each pair across the actual gesture snapshots.
+// Check for missing, duplicate and misattributed lessons, not just valid drafts.
+for(const [size,depth] of [[5,2],[5,3],[4,4]]) {
+  test('all '+depth+'-move sequences with '+size+' stops preserve every lasting crossing',()=>{
+    const original = [...'ABCDE'].slice(0,size);
+    let cases = 0;
+    function walk(order,steps,history){
+      if(steps.length<depth){
+        for(let from=0;from<size;from++) for(let to=0;to<size;to++){
+          if(from===to) continue;
+          const next = [...order];
+          next.splice(to,0,...next.splice(from,1));
+          const log = new Map(history);
+          recordSequenceMove(log,order[from],order,next);
+          walk(next,[...steps,{from:order,to:next,id:order[from]}],log);
+        }
+        return;
+      }
+      cases++;
+      const expected=[], actual=[];
+      for(const a of original) for(const b of original){
+        if(a>=b || order.indexOf(a)<order.indexOf(b)) continue;
+        const precedes = list=>list.indexOf(a)<list.indexOf(b);
+        const last = steps.findLast(step=>precedes(step.from)!==precedes(step.to));
+        expected.push(last.id+':'+b+a);
+      }
+      for(const move of confirmedMoves(original,order,history).values()){
+        assert.ok(matchesFinalOrder(move,order,move.moved));
+        for(const a of move.before) for(const b of move.before){
+          if(move.before.indexOf(a)<move.before.indexOf(b) && move.after.indexOf(a)>move.after.indexOf(b))
+            actual.push(move.moved+':'+b+a);
+        }
+      }
+      assert.deepEqual(actual.sort(),expected.sort(),JSON.stringify(steps));
+    }
+    walk(original,[],new Map());
+    assert.equal(cases,(size*(size-1))**depth);
+  });
+}
+
+test('all 24 crossings on a 25-stop drag can be drafted, saved and read back',async()=>{
+  const original = Array.from({length:25},(_,i)=>String(i));
+  const final = ['24',...original.slice(0,-1)], history = new Map();
+  recordSequenceMove(history,'24',original,final);
+  const stops = final.map((id,i)=>({id,name:'Same name',lat:39+i/100,lng:-108}));
+  const index = id=>final.indexOf(id);
+  const reviews = [...confirmedMoves(original,final,history).values()];
+  assert.equal(new Set(reviews.flatMap(move=>[...move.keys])).size,24);
+  for(const [i,move] of reviews.entries()){
+    const rule = draftCorrectionRule(null,{
+      cells:stops.map(s=>[Math.floor(s.lat*100),-10800]), moved:0,
+      before:move.before.map(index), after:move.after.map(index), reasons:['road-flow']
+    },'long-'+i,stops);
+    assert.ok(rule);
+    assert.ok(matchesCorrection(move,stops,'24',rule));
+    await saveConfirmedSequenceRule('long-drag',rule);
+  }
+  const saved = await readConfirmedSequenceRules('long-drag');
+  assert.equal(saved.length,reviews.length);
+  for(const move of reviews) assert.ok(saved.some(rule=>matchesCorrection(move,stops,'24',rule)));
+});

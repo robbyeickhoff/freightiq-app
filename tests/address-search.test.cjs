@@ -123,7 +123,8 @@ test('address search cleans extra commas and office text, then retries an equiva
 test('moderate street misspelling keeps a plausible nearby provider match', async () => {
   const match = {mapbox_id:'lane', full_address:'101 Campbell Lane, Ridgway, CO 81432'};
   const result = await searchAddressVariations('101 Campbel Ln, Ridgway CO 81432', async () => [match]);
-  assert.equal(result[0], match);
+  assert.equal(result[0].mapbox_id, match.mapbox_id);
+  assert.ok(result[0].fallbackQuery);
 });
 test('place names use the same provider query with or without apostrophes', async () => {
   const calls = [];
@@ -134,4 +135,30 @@ test('place names use the same provider query with or without apostrophes', asyn
     });
   }
   assert.deepEqual(calls, ['Ruths Toffee', 'Ruths Toffee', 'Ruths Toffee', '584 O’Neil Rd']);
+});
+
+test('Map and Add Stop recover only the correct Scarlet building when provider needs a street-only retry', async () => {
+  for (const house of ['722','726']) {
+    const q = house + ' Scarlet Dr, Grand Junction, CO 81505';
+    const found = await c.exports.searchNearbyAddressSuggestions(q, async value =>
+      value !== house + ' Scarlet, Grand Junction, CO 81505' ? [] :
+      ['722 Scarlet Street','726 Scarlet Street', house + ' E Scarlet Street',house + ' Scarlet Street Unit 3']
+        .map(street => ({mapbox_id:street,full_address:street + ', Grand Junction, Colorado 81505'}))
+        .concat([{mapbox_id:'wrong',full_address:house+' Scarlet Street, Delta, CO 81416'}]), async()=>null);
+    assert.deepEqual(Array.from(found, item => item.mapbox_id),
+      [house+' Scarlet Street',house+' E Scarlet Street',house+' Scarlet Street Unit 3']);
+    assert.ok(found.every(item => item.fallbackQuery));
+  }
+});
+test('a street-type difference returned directly remains a labeled choice', async () => {
+  const item = {mapbox_id:'fhe', full_address:'1597 Cipolla Road, Fruita, CO 81521'};
+  const results = await searchAddressVariations('1597 Cipolla Way, Fruita CO 81521',async()=>[item]);
+  assert.equal(results.length,1);
+  assert.ok(results[0].fallbackQuery);
+  assert.equal(results[0].full_address,item.full_address);
+});
+
+test('split provider fields keep the street visible for review', () => {
+  assert.equal(c.exports.suggestionAddress({name:'726 Scarlet Street', place_formatted:'Grand Junction, CO 81505'}),
+    '726 Scarlet Street, Grand Junction, CO 81505');
 });

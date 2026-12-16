@@ -106,7 +106,7 @@ export default function ActiveNavigationScreen() {
   const [homeDecision, setHomeDecision] = useState<typeof route | null>(null);
   const clearOnStart = useRef<(() => Promise<void>) | null>(null);
   const remaining = homeBase ? route.stops.filter(stop => stop.status === "upcoming").length : 0;
-  const askAboutRoute = returnTo === "route" && homeBase && remaining > 0 && homeDecision !== route &&
+  const askAboutRoute = returnTo === "route" && homeBase && route.stops.length > 0 && homeDecision !== route &&
     !guidanceStarted && !routeChoice && choices.length > 0 && !failed;
   const stops = useMemo(() => directStop ? [directStop] : orderedNavigationStops(route), [route, directStop]);
   const activeStreetAddress = active?.address.split(/[,\n]/, 1)[0].trim() ?? "";
@@ -269,7 +269,9 @@ export default function ActiveNavigationScreen() {
             <ScrollView bounces={false} style={[styles.reportCard, { backgroundColor: colors.surface }]} contentContainerStyle={styles.reportOptions}>
               <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>Head back to Home Base?</Text>
               <Text style={[styles.homeCopy, { color: colors.textSecondary }]}>
-                You have {remaining} unfinished {remaining === 1 ? "stop" : "stops"}. Keep your route to resume later, or clear all stops, including completed ones, when navigation starts.
+                {remaining > 0
+                  ? `You have ${remaining} unfinished ${remaining === 1 ? "stop" : "stops"}. Keep your route to resume later, or clear all stops, including completed ones, when navigation starts.`
+                  : `You’ve completed ${route.stops.length === 1 ? "your only stop" : `all ${route.stops.length} stops`}. Keep today’s route or clear it when navigation starts?`}
               </Text>
               <AppButton onPress={() => {
                 clearOnStart.current = null;

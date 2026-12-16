@@ -1,4 +1,4 @@
-import { cleanLocationSearchQuery, sameGeocodedStreet, sameStreetAddress } from "./address-identity";
+import { cleanLocationSearchQuery, differsOnlyByStreetType, savedAddressReview, sameGeocodedStreet, sameStreetAddress } from "./address-identity";
 import { splitStopAddress } from "./saved-stop-address";
 import { abbreviateAddress } from "./address-display";
 import {
@@ -151,6 +151,10 @@ export function groupManifestPages(pages: ManifestPageResult[]): ManifestStop[] 
     }
   return stops;
 }
+export function manifestDisplayName(stop: ManifestStop): string {
+  return stop.name.trim() || (stop.resolution?.freightIqStop ? stop.resolution.name.trim() : "");
+}
+
 export function manifestNeedsReview(stop: ManifestStop): boolean {
   if (!stop.street.trim() || !stop.city.trim() || !stop.state.trim()) return true;
   return (
@@ -291,7 +295,7 @@ export function selectManifestMatch(
     c.name === stop.confirmedSavedStop.name && c.address === stop.confirmedSavedStop.address);
   if (confirmed) return confirmed;
   // Address-only matches and multiple businesses require a visible driver choice.
-  if (eligible.length === 1 && !manifestAnnotatedSavedMatch(stop, eligible[0]) && !manifestPossibleSavedMatch(stop, eligible[0]) && manifestNamesCompatible(stop.name, eligible[0].name)) return eligible[0];
+  if (normalizeSavedMatchName(stop.name) && eligible.length === 1 && !manifestAnnotatedSavedMatch(stop, eligible[0]) && !manifestPossibleSavedMatch(stop, eligible[0]) && manifestNamesCompatible(stop.name, eligible[0].name)) return eligible[0];
 }
 export function manifestUnit(street: string): string {
   return normalizeManifestStreet(street).split(" unit ").slice(1).join(" unit ");
@@ -318,11 +322,38 @@ function manifestIncompleteBusinessMatch(stop: ManifestStop, candidate: Manifest
   return 6371000 * 2 * Math.asin(Math.sqrt(Math.min(1, h))) <= 500;
 }
 
-// Only confirmed saved identity can join differently formatted manifest entries.
+// A confirmed public address identifies a building, not the business. Only
+// discard recognizable manifest annotations after a substantial shared name.
+function confirmedConsignee(name: string) {
+  const full = normalizeSavedMatchName(name);
+  const base = normalizeSavedMatchName(name
+    .replace(/\s+(?:%|c\/o\b)\s*.+$/i, "")
+    .replace(/\s+(?:company|co\.?)\s*(?:-\s*[a-z])?$/i, ""));
+  return manifestNameWords(base).length >= 3 ? base : full;
+}
+
+function confirmedAddressKey(stop: ManifestStop) {
+  const point = stop.resolution;
+  if (!stop.reviewed || !point || point.freightIqStop || !validManifestCoordinate(point)) return;
+  const name = confirmedConsignee(stop.name);
+  const parsed = manifestCandidateAddress(point);
+  const street = normalizeManifestStreet(point.street || parsed?.displayStreet || "");
+  const city = manifestTown(point.city || parsed?.city || stop.city);
+  const region = normalizeManifestRegion(point.state_code || parsed?.region || stop.state);
+  const postal = manifestPostalCode(point.postal_code || parsed?.postalCode || stop.postalCode);
+  if (!name || !/^\d/.test(street) || !city || !region) return;
+  // Geocoders can omit suites. Retain the driver's unit and reject conflicts.
+  const unit = manifestUnit(stop.street), mappedUnit = manifestUnit(street);
+  if (unit && mappedUnit && unit !== mappedUnit) return;
+  return JSON.stringify([name, street.split(" unit ")[0], unit || mappedUnit, city, region, postal]);
+}
+
+
 // Keep manual splits/exclusions, explicit conflicting units, order and shipment evidence.
 export function coalesceManifestStops(stops: ManifestStop[]): ManifestStop[] {
   const result: ManifestStop[] = [];
   const groups = new Map<string, number[]>();
+  const confirmedAddresses = new Map<string, number>();
   const units = new Map<string, Set<string>>();
   for (const stop of stops) {
     if (stop.excluded || !stop.resolution?.freightIqStop) continue;
@@ -334,14 +365,16 @@ export function coalesceManifestStops(stops: ManifestStop[]): ManifestStop[] {
   }
   for (const stop of stops) {
     const savedId = stop.resolution?.freightIqStop ? stop.resolution.id : undefined;
-    const eligible = savedId && !stop.excluded && !stop.keepSeparate && !manifestNeedsReview(stop);
-    const priorIndex = eligible ? (groups.get(savedId) ?? []).find(index => {
+    const eligible = !stop.excluded && !stop.keepSeparate && !manifestNeedsReview(stop);
+    const addressKey = eligible && !savedId ? confirmedAddressKey(stop) : undefined;
+    const priorIndex = addressKey ? confirmedAddresses.get(addressKey) : eligible && savedId ? (groups.get(savedId) ?? []).find(index => {
       const prior = result[index];
       if ((units.get(savedId)?.size ?? 0) > 1 && (!manifestUnit(prior.street) || !manifestUnit(stop.street))) return false;
       return manifestSameDeliveryAddress(prior, { ...stop.resolution!, address: manifestAddress(stop) }, true);
     }) : undefined;
     if (priorIndex === undefined) {
-      if (eligible) groups.set(savedId, [...(groups.get(savedId) ?? []), result.length]);
+      if (addressKey) confirmedAddresses.set(addressKey, result.length);
+      if (eligible && savedId) groups.set(savedId, [...(groups.get(savedId) ?? []), result.length]);
       result.push(stop);
       continue;
     }
@@ -495,10 +528,19 @@ export function manifestPossibleSavedMatch(stop: ManifestStop, candidate: Manife
     Math.cos(point.lat * radians) * Math.sin(dx / 2) ** 2;
   return 6371000 * 2 * Math.asin(Math.sqrt(Math.min(1, h))) <= 5000;
 }
+export function manifestStreetTypeDiffers(stop: ManifestStop, candidate: ManifestCandidate): boolean {
+  const street = manifestCandidateAddress(candidate)?.displayStreet;
+  return !!street && differsOnlyByStreetType(manifestLookupStreet(stop.street), street);
+}
+
 export function manifestCandidateTownNote(
   stop: ManifestStop,
   candidate: ManifestCandidate,
 ): string | undefined {
+  if (manifestStreetTypeDiffers(stop, candidate))
+    return "Street type differs from the manifest. Confirm the delivery location.";
+  const differences = savedReviewReason(stop, candidate);
+  if (differences) return `Possible match. Check ${differences} before choosing this stop.`;
   if (candidate.localityReviewRequired) {
     const location = [candidate.city, candidate.postal_code].filter(Boolean).join(" ");
     return location
@@ -520,8 +562,22 @@ export function manifestLookupStreet(street: string): string {
   return cleanLocationSearchQuery(street);
 }
 
+export function savedReviewReason(stop: ManifestStop, candidate: ManifestCandidate) {
+  if (!candidate.freightIqStop || !validManifestCoordinate(candidate)) return;
+  const address = manifestCandidateAddress(candidate);
+  if (!address || !stop.city.trim() || !stop.state.trim()) return;
+  return savedAddressReview({
+    street: manifestLookupStreet(stop.street), city: stop.city,
+    region: normalizeManifestRegion(stop.state), postal: manifestPostalCode(stop.postalCode),
+  }, {
+    street: address.displayStreet, city: address.city,
+    region: address.region, postal: address.postalCode,
+  }, !!stop.name.trim() && manifestNamesCompatible(stop.name, candidate.name));
+}
+
 function manifestAnnotatedSavedMatch(stop: ManifestStop, candidate: ManifestCandidate): boolean {
   if (!candidate.freightIqStop || !validManifestCoordinate(candidate)) return false;
+  if (savedReviewReason(stop, candidate)) return true;
   const handwritten = stop.shipments.some(shipment => shipment.addressReviewState === "handwritten_correction");
   const street = manifestLookupStreet(stop.street);
   const hasAnnotation = street !== stop.street.trim();
@@ -588,13 +644,14 @@ export function manifestSavedStopQueries(stop: ManifestStop): string[] {
 export function manifestChoicesForStop(stop: ManifestStop): ManifestCandidate[] {
   if (manifestNeedsReview(stop)) {
     if (!manifestCanLookUpLocation(stop)) return [];
+    // Only readable street lines qualify. A driver must still confirm any uncertain photo.
     const exactSavedAddressOnly = !manifestHasConfidentAddress(stop);
     const words = manifestNameWords(stop.name);
     const name = words.join(" ");
     const lastWord = words[words.length - 1];
     const addressOnly: ManifestCandidate[] = [];
     const choices = manifestLocationChoices(stop.candidates.filter(candidate => {
-      if (!exactSavedAddressOnly && manifestAnnotatedSavedMatch(stop, candidate)) return true;
+      if (savedReviewReason(stop, candidate) || (!exactSavedAddressOnly && manifestAnnotatedSavedMatch(stop, candidate))) return true;
       if (!candidate.freightIqStop || !validManifestCoordinate(candidate) || !manifestSameDeliveryAddress(stop, candidate) ||
           manifestUnit(stop.street) !== manifestUnit(manifestCandidateAddress(candidate)?.displayStreet ?? ""))
         return false;
@@ -602,9 +659,8 @@ export function manifestChoicesForStop(stop: ManifestStop): ManifestCandidate[] 
       return exactSavedAddressOnly || manifestNamesCompatible(stop.name, candidate.name) ||
         (words.length >= 3 && lastWord.length >= 5 && manifestNameWords(candidate.name).join(" ").startsWith(name));
     }));
-    // If the name was uncertain and no name matched, still offer exact addresses for review.
-    if (choices.length) return choices;
-    if (addressOnly.length) return manifestLocationChoices(addressOnly);
+    // Keep other tenants at the same address visible behind the stronger choices.
+    if (choices.length || addressOnly.length) return manifestLocationChoices([...choices, ...addressOnly]);
     return manifestLocationChoices(stop.candidates.filter(candidate =>
       !candidate.freightIqStop && validManifestCoordinate(candidate) && manifestSameDeliveryAddress(stop, candidate)
     ));

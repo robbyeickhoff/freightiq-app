@@ -28,7 +28,7 @@ import MapView, { Marker, type MapViewProps, type Region } from "react-native-ma
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { useRouteLearningPilotAccess } from "@/utils/use-route-learning-pilot-access";
-import { crossedStops, sameDeliveryOrder } from "@/utils/route-correction-evidence";
+import { confirmedMoves, recordSequenceMove, sameDeliveryOrder, type Crossing, type ReviewMove } from "@/utils/route-correction-evidence";
 import { SequenceCorrectionPrompt } from "@/components/sequence-correction-prompt";
 import { TodayRouteSuggestion } from "@/components/today-route-suggestion";
 import { MAX_SUGGESTION_STOPS } from "@/utils/today-route-suggestion";
@@ -275,9 +275,9 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
   const [trackRouteMarkerChanges, setTrackRouteMarkerChanges] = useState(Platform.OS === "android");
   const [showRouteList, setShowRouteList] = useState(true);
   const [sequencing, setSequencing] = useState(false);
-  const sequenceStart = useRef<{ userId: string | null; routeKey: string; ids: string[]; moves: Map<string, Set<string>> } | null>(null);
+  const sequenceStart = useRef<{ userId: string | null; routeKey: string; ids: string[]; moves: Map<string, Crossing> } | null>(null);
   const [correctionPrompt, setCorrectionPrompt] = useState<{
-    userId: string; routeKey: string; before: string[]; stops: TodayRouteStop[]; movedIds: string[]; relativeMoves: Record<string, string>;
+    userId: string; routeKey: string; stops: TodayRouteStop[]; moves: Map<string, ReviewMove>;
   } | null>(null);
   const [positionStopId, setPositionStopId] = useState<string | null>(null);
   const [sequenceSaving, setSequenceSaving] = useState(false);
@@ -799,16 +799,9 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
     if (canSuggestOrder && userId && start?.userId === userId && start.routeKey === routeKey &&
         ids.length >= 3 && ids.length <= MAX_SUGGESTION_STOPS && ids.length === start.ids.length &&
         ids.every(id => start.ids.includes(id)) && !sameDeliveryOrder(start.ids, ids)) {
-      const relativeMoves: Record<string, string> = {};
-      const movedIds = [...start.moves].flatMap(([id, crossed]) => {
-        if (ids.indexOf(id) !== start.ids.indexOf(id)) return [id];
-        const [anchor] = crossedStops(start.ids, ids, id, [...crossed].reverse());
-        if (!anchor) return [];
-        relativeMoves[id] = anchor;
-        return [id];
-      });
-      if (movedIds.length) {
-        setCorrectionPrompt({ userId, routeKey, before: start.ids, stops: upcoming, movedIds, relativeMoves });
+      const moves = confirmedMoves(start.ids, ids, start.moves);
+      if (moves.size) {
+        setCorrectionPrompt({ userId, routeKey, stops: upcoming, moves });
         return;
       }
     }
@@ -829,13 +822,8 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
           sequenceStart.current.moves.clear();
         }
       } else if (movedId && sequenceStart.current) {
-        const moves = sequenceStart.current.moves;
-        const crossed = moves.get(movedId) ?? new Set<string>();
-        for (const id of crossedStops(upcoming.map(stop => stop.id), ordered.map(stop => stop.id), movedId)) {
-          crossed.delete(id);
-          crossed.add(id);
-        }
-        moves.set(movedId, crossed);
+        recordSequenceMove(sequenceStart.current.moves, movedId,
+          upcoming.map(stop => stop.id), ordered.map(stop => stop.id));
       }
       return true;
     } catch {
@@ -1673,8 +1661,8 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         correctionPrompt.routeKey === `${route.date}:${route.createdAt}` &&
         sameDeliveryOrder(correctionPrompt.stops.map(stop => stop.id), upcoming.map(stop => stop.id)) ? (
           <SequenceCorrectionPrompt {...correctionPrompt} canShare={canUseLearningPilot}
-            onBackToSequence={savedIds => {
-              savedIds.forEach(id => sequenceStart.current?.moves.delete(id));
+            onBackToSequence={handledKeys => {
+              handledKeys.forEach(key => sequenceStart.current?.moves.delete(key));
               setCorrectionPrompt(null);
               setSequencing(true);
             }}

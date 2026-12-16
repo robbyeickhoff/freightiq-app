@@ -195,6 +195,7 @@ test("only an explicit, current Read Manifest submits the original decrypted pag
       return { data: { sourcePhotoId: body.photo.id }, error: null };
     } } } },
     "./saved-stop-search": {},
+    "./address-identity": {},
     "./freightiq-stop-reads": {},
     "./manifest-storage": t.out,
     "./manifest-intake": { validateManifestPage: value => value },

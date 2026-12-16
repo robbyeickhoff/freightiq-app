@@ -67,24 +67,27 @@ test('mailing-town differences retain exact street/state/ZIP matches without adm
  const stop={...m.groupManifestPages([page('a',[shipment()])])[0],street:'365 Whispering Pines Dr',city:'Ouray',postalCode:'81427'};
  const c={id:'border',name:'Acme',address:'365 Whispering Pines Drive, Ridgway, Colorado 81427, United States',lat:38,lng:-108,freightIqStop:true};
  assert.equal(m.manifestChoicesForStop({...stop,candidates:[c]}).length,1);
- assert.equal(m.selectManifestMatch(stop,[c]).id,'border');
+ assert.equal(m.selectManifestMatch(stop,[c]),undefined);
  assert.match(m.manifestReviewMessage({...stop,candidates:[{...c,freightIqStop:false}]}),/Listed under Ridgway/);
- for(const address of ['365 Whispering Pines Dr, Ridgway, CO 81432','365 Whispering Pines Rd, Ridgway, CO 81427','366 Whispering Pines Dr, Ridgway, CO 81427','365 Whispering Pines Dr, Ridgway, UT 81427']) {
+ for(const address of ['365 Whispering Pines Dr, Ridgway, CO 81432','366 Whispering Pines Dr, Ridgway, CO 81427','365 Whispering Pines Dr, Ridgway, UT 81427']) {
    assert.equal(m.manifestChoicesForStop({...stop,candidates:[{...c,address}]}).length,0,address);
  }
  assert.equal(m.manifestChoicesForStop({...stop,postalCode:'',candidates:[c]}).length,0);
  const mountain={...stop,street:'120 Mountain Village Blvd',city:'Telluride',postalCode:'81435'};
  const village={...c,address:'120 Mountain Village Boulevard, Mountain Village, Colorado 81435, United States'};
- assert.equal(m.selectManifestMatch(mountain,[village]).id,'border');
+ assert.equal(m.selectManifestMatch(mountain,[village]),undefined);
  assert.equal(m.manifestChoicesForStop({...mountain,city:'Mtn Village',candidates:[village]}).length,1);
  const elsewhere={...stop,city:'Postal Town',street:'10 Oak St',postalCode:'12345'};
  assert.equal(m.manifestChoicesForStop({...elsewhere,candidates:[{...c,address:'10 Oak Street, Border Town, CO 12345'}]}).length,1);
  assert.equal(m.selectManifestMatch(stop,[c,{...c,id:'other'}]),undefined);
 });
 test('shortened business names and OCR spelling match only at the same delivery address',()=>{
- const stop={...m.groupManifestPages([page('a',[shipment()])])[0],name:'FAIRMONT HERITAGE FRANZ KLAMME',street:'567 MOUNTAIN VILLAGE BLVD',city:'TELLURIDE',postalCode:'81435-9555'};
+ const stop={...m.groupManifestPages([page('a',[shipment()])])[0],name:'FAIRMONT HERITAGE FRANZ KLAMME',street:'567 MOUNTAIN VILLAGE BLVD',city:'MOUNTAIN VILLAGE',postalCode:'81435-9555'};
  const c={id:'franz',name:'Fairmont Heritage Place - Franz Klammer Lodge',address:'567 Mountain Village Blvd, Mountain Village, Colorado 81435, United States',lat:38,lng:-108,freightIqStop:true};
  assert.equal(m.selectManifestMatch(stop,[c]).id,'franz');
+ const postalTown = {...stop,city:'TELLURIDE'};
+ assert.equal(m.selectManifestMatch(postalTown,[c]),undefined);
+ assert.equal(m.manifestChoicesForStop({...postalTown,candidates:[c]})[0].id,'franz');
  assert.equal(m.manifestNamesCompatible('Ouray County Sheriffs Officer','Ouray County Sheriff’s Office'),true);
  assert.equal(m.manifestNamesCompatible('Christy Sports','Christy Sports - Placerville'),true);
  assert.equal(m.manifestNamesCompatible('Rachel Ross','Sav A Tree (Aspen Tree Services)'),false);
@@ -178,19 +181,20 @@ test('saved-stop discovery searches street prefixes independently of suffix/unit
 test('missing units do not block saved matches; explicit conflicts and tenant ambiguity do',()=>{
  const stop={...m.groupManifestPages([page('a',[shipment()])])[0],name:'Acme',street:'120 Main St'};
  const saved={id:'unit2',name:'Acme',address:'120 Main Street Suite 2, Ouray, CO 81427',lat:38,lng:-108,freightIqStop:true};
- assert.equal(m.selectManifestMatch(stop,[saved]).id,'unit2');
+ assert.equal(m.selectManifestMatch(stop,[saved]),undefined);
+ assert.equal(m.manifestChoicesForStop({...stop,candidates:[saved]})[0].id,'unit2');
  assert.equal(m.selectManifestMatch({...stop,street:'120 Main St Unit 3'},[saved]),undefined);
  const other={...saved,id:'unit3',name:'Other Business',address:'120 Main St Unit 3, Ouray, CO 81427'};
  assert.equal(m.selectManifestMatch({...stop,name:'Unknown Recipient'},[saved,other]),undefined);
  assert.equal(m.selectManifestMatch(stop,[saved,other]),undefined);
  assert.equal(m.selectManifestMatch({...stop,confirmedSavedStop:saved},[saved,other]).id,'unit2');
- assert.equal(m.selectManifestMatch({...stop,street:'120 Main St Apt 2'},[{...saved,address:'120 Main St, Ouray, CO 81427'}]).id,'unit2');
+ assert.equal(m.selectManifestMatch({...stop,street:'120 Main St Apt 2'},[{...saved,address:'120 Main St, Ouray, CO 81427'}]),undefined);
 });
 test('one street typo is tolerated with matching business identity and ambiguity remains reviewable',()=>{
  const stop={...m.groupManifestPages([page('a',[shipment()])])[0],street:'101 Campbel Lane',city:'Ridgway',postalCode:'81432'};
  const saved={id:'saved',name:'Acme',address:'101 Campbell Ln, Ridgway, CO 81432',lat:38,lng:-108,freightIqStop:true};
- assert.equal(m.selectManifestMatch(stop,[saved]).id,'saved');
- assert.equal(m.selectManifestMatch({...stop,street:'101 Campblel Ln'},[saved]).id,'saved');
+ assert.equal(m.selectManifestMatch(stop,[saved]),undefined);
+ assert.equal(m.selectManifestMatch({...stop,street:'101 Campblel Ln'},[saved]),undefined);
  assert.equal(m.selectManifestMatch({...stop,street:'101 Cmpbll Ln'},[saved]),undefined);
  assert.equal(m.selectManifestMatch({...stop,street:'102 Campbell Ln'},[saved]),undefined);
  assert.equal(m.selectManifestMatch({...stop,street:'101 Campbell Rd'},[saved]),undefined);
@@ -324,7 +328,7 @@ test('a confidently read address can surface a truncated-name match for confirma
    {...saved,id:'private',freightIqStop:false}];
  assert.equal(m.manifestNeedsReview(stop),true);
  assert.equal(m.manifestCanLookUpLocation(stop),true);
- assert.deepEqual(Array.from(m.manifestChoicesForStop({...stop,candidates}),c=>c.id),['saved']);
+ assert.deepEqual(Array.from(m.manifestChoicesForStop({...stop,candidates}),c=>c.id),['saved','unit','other']);
  assert.equal(m.selectManifestMatch(stop,candidates),undefined);
  const confirmed={...stop,reviewed:true,confirmedSavedStop:saved};
  assert.equal(m.selectManifestMatch(confirmed,candidates).id,'saved');
@@ -437,4 +441,58 @@ test('edit lookup stays disabled for unchanged located deliveries and enables fo
   assert.equal(m.canSaveManifestDelivery(base,base), true);
   const needsReview = { ...pending, reviewed:false, shipments:[shipment({addressReviewState:'handwritten_correction'})] };
   assert.equal(m.canSaveManifestDelivery(needsReview,needsReview), true);
+});
+
+test('Inland Truck Parts combines only after both public addresses are confirmed, in either order',()=>{
+ const rows=[
+  ['All Terrain Motorsports','637 24 1/2 RD'],['CoorsTek Medical','2451 Riverside Pkwy'],
+  ['Power Equipment Co','2329 River Rd'],['Power Equipment Co','2329 River Rd'],
+  ['Accurate Insulation','2173 River Rd'],['INLAND TRUCK PARTS COMPANY - G','2192 H Rd'],
+  ['INLAND TRUCK PARTS % DRIVETRAI','2192 H RD']
+ ].map(([consigneeName,streetAddress],i)=>shipment({sourceRecordIndex:i+1,proNumber:String(10000+i),
+  consigneeName,streetAddress,city:'Grand Junction',postalCode:'81505',addressReviewState:i>=5?'needs_review':'confident'}));
+ const initial=m.groupManifestPages([page('second-route',rows)]);
+ assert.equal(initial.length,6);
+ const confirm=(s,i)=>({...s,reviewed:true,resolution:{id:'address-'+i,freightIqStop:false,
+   name:'2192 H Road',address:'2192 H Road, Grand Junction, CO 81505',lat:39.1,lng:-108.6,
+   street:i===4?'2192 H Rd':'2192 H Road',city:'Grand Junction',state_code:'CO',postal_code:'81505'}});
+ for(const first of [4,5]){
+  const once=m.coalesceManifestStops(initial.map((s,i)=>i===first?confirm(s,i):s));
+  assert.equal(once.length,6);
+  const merged=m.coalesceManifestStops(once.map((s,i)=>i===9-first?confirm(s,i):s));
+  assert.equal(merged.length,5);
+  assert.equal(merged[2].shipments.length,2);
+  assert.equal(merged[4].id,initial[4].id);
+  assert.equal(merged[4].resolution.id,'address-4');
+  assert.deepEqual(Array.from(merged[4].shipments,s=>s.proNumber),['10005','10006']);
+  assert.equal(m.manifestNeedsReview(merged[4]),false);
+  assert.equal(m.refreshManifestSavedMatches(merged)[4].shipments.length,2);
+  const split=m.splitManifestStop(merged[4]).map(confirm);
+  assert.equal(m.coalesceManifestStops(split).length,2);
+ }
+ const left=confirm(initial[4],4),right=confirm(initial[5],5);
+ for(const change of [{excluded:true},{reviewed:false},{keepSeparate:true},{name:'Inland Truck Service'},
+    {name:'Inland Truck Parts West'},{street:'2192 H Rd Suite B'},{name:''}]){
+  assert.equal(m.coalesceManifestStops([left,{...right,...change}]).length,2);
+ }
+ for(const point of [{freightIqStop:true},{street:'2193 H Rd'},{street:'2192 H Rd #2'},
+    {city:'Fruita'},{state_code:'UT'},{postal_code:'81501'}]){
+  assert.equal(m.coalesceManifestStops([left,{...right,resolution:{...right.resolution,...point}}]).length,2);
+ }
+ const suite=(s,unit)=>({...s,street:s.street+' Suite '+unit});
+ assert.equal(m.coalesceManifestStops([suite(left,'A'),suite(right,'B')]).length,2);
+ assert.equal(m.coalesceManifestStops([suite(left,'A'),suite(right,'A')]).length,1);
+});
+
+test('a blank manifest title uses only a resolved FreightIQ name and preserves the shipment',()=>{
+ const saved={name:'FHE USA',freightIqStop:true};
+ const row={name:'',candidates:[saved],shipments:[shipment({consigneeName:'FHE USA LLC'})]};
+ assert.equal(m.manifestDisplayName(row),'');
+ assert.equal(m.manifestDisplayName({...row,resolution:{...saved,freightIqStop:false}}),'');
+ const accepted={...row,resolution:saved};
+ assert.equal(m.manifestDisplayName(accepted),'FHE USA');
+ assert.equal(m.manifestDisplayName({...accepted,name:'  '}),'FHE USA');
+ assert.equal(m.manifestDisplayName({...accepted,name:'FHE USA LLC'}),'FHE USA LLC');
+ assert.equal(accepted.name,'');
+ assert.equal(accepted.shipments[0].consigneeName,'FHE USA LLC');
 });
