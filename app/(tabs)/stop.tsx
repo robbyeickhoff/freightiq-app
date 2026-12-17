@@ -3,7 +3,7 @@ import { stopReportTargets } from "@/utils/stop-report-targets";
 import { StatusBar } from "expo-status-bar";
 import { MapIcon } from "../../components/MapIcon";
 import { rememberRecentStop } from "@/utils/recent-stops";
-import { loadStopChanges } from "@/utils/stop-sync-queue";
+import { hasTemporaryReportId, loadStopChanges } from "@/utils/stop-sync-queue";
 import { PendingStopStatus, reopenSyncReview } from "@/components/stop-sync-status";
 import { saveStopChange } from "@/utils/stop-sync";
 import { STOP_MARKER_ANCHOR, StopMapMarker, DeliveryZoneMapMarker } from "@/components/freightiq-map-markers";
@@ -1414,7 +1414,6 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
         throw owned.reason;
       }
       const mine = owned.value;
-      ownReportBaseline.current = {report: mine};
       if (mine && mine.user_id !== ownerUserId) throw new Error("Report owner changed.");
       const editor = reportEditorSnapshotRef.current;
       if (
@@ -1423,10 +1422,17 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
         editor.currentReportSnapshot !== editor.savedReportSnapshot
       ) {
         // Refreshing shared reports must not replace an in-progress Intel edit.
-        if ((mine?.id ?? null) !== myReportId) throw new Error("Report changed during editing.");
+        if ((mine?.id ?? null) !== myReportId) {
+          // A newly synced report can acquire its permanent ID while the driver
+          // is typing. Keep the original snapshot and let the receipt verify it.
+          if (!mine || !hasTemporaryReportId(ownReportBaseline.current?.report, myReportId))
+            throw new Error("Report changed during editing.");
+        }
         setOwnReportLoaded(true);
         return;
       }
+      // A background refresh must not change what an in-progress edit is based on.
+      ownReportBaseline.current = {report: mine};
       // A failed shared read must not clear the driver's own report ID or fields.
       // Only freshly loaded shared data may supply inherited defaults.
       const sharedCoreIntel = getSharedCoreIntel(hydrated);
@@ -3694,14 +3700,17 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                 style={intelStyles.additionalIntelScreen}
                 behavior={Platform.OS === "ios" ? "padding" : "height"}
               >
+                <DestinationBackButton
+                  label="Back to Intel"
+                  style={{ marginHorizontal: Spacing.md }}
+                  onPress={() => setAdditionalIntelOpen(false)}
+                />
                 <ScrollView
                   ref={additionalIntelScrollRef}
                   contentContainerStyle={styles.additionalIntelContainer}
                   keyboardShouldPersistTaps="handled"
                   keyboardDismissMode="on-drag"
                 >
-                  <DestinationBackButton label="Back to Intel" onPress={() => setAdditionalIntelOpen(false)} />
-
                   <View style={styles.additionalIntelHeader}>
                     <Text style={intelStyles.additionalIntelTitle}>Additional Driver Intel</Text>
                     <Text style={intelStyles.additionalIntelStopName}>{displayStopName(title)}</Text>

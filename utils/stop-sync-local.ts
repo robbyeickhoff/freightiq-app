@@ -1,6 +1,6 @@
 import { withIntelStorage } from "./stop-intel-storage";
 import { supabase } from "./supabase";
-import { loadStopChanges } from "./stop-sync-queue";
+import { loadStopChanges, pendingReportSnapshot } from "./stop-sync-queue";
 
 // Account-scoped last confirmed values allow editing a previously opened stop offline.
 // Pending changes remain in the durable queue until the server acknowledges them.
@@ -31,14 +31,7 @@ export async function localStopRead<T>(
   for (const item of changes) {
     if (kind === "permission" || (kind === "editor" && !base && item.kind !== "create")) continue;
     if (kind === "report") {
-      if (item.kind === "report")
-        base = {
-          ...base,
-          ...item.payload,
-          id: base?.id ?? item.id,
-          stop_id: stopId,
-          user_id: user,
-        };
+      if (item.kind === "report") base = pendingReportSnapshot(base, item);
     } else {
       if (item.kind === "create")
         base = {

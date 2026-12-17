@@ -141,6 +141,8 @@ test('route-flow drafting sends the complete edited order without pair choices',
  const t = setup({sequenceAIModel:'test',fetch:async(_url,{body})=>{
   const request = JSON.parse(body);
   assert.match(request.instructions, /Explain the driver’s selected reason in plain language/);
+  assert.match(request.instructions, /One reason is sufficient/);
+  assert.match(request.instructions, /Vehicle positioning always concerns the moved delivery itself/);
   assert.deepEqual(JSON.parse(request.input),{
    suggestedOrder:input.before,editedOrder:input.routeAfter,editedOrderScope:'all_driver_edits',
    selectedMoveOrder:input.after,movedStop:4,reasons:rightTurnDefinition

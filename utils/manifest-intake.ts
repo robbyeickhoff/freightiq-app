@@ -155,16 +155,17 @@ export function manifestDisplayName(stop: ManifestStop): string {
   return stop.name.trim() || (stop.resolution?.freightIqStop ? stop.resolution.name.trim() : "");
 }
 
+export function manifestNameNeedsReview(stop: ManifestStop): boolean {
+  return !stop.reviewed && stop.shipments.some(s =>
+    s.consigneeName !== null && s.consigneeReviewState !== "confident");
+}
+
 export function manifestNeedsReview(stop: ManifestStop): boolean {
   if (!stop.street.trim() || !stop.city.trim() || !stop.state.trim()) return true;
-  return (
-    !stop.reviewed &&
-    stop.shipments.some(
-      (s) =>
-        s.addressReviewState !== "confident" ||
-        (s.consigneeName !== null && s.consigneeReviewState !== "confident"),
-    )
-  );
+  if (!stop.reviewed && stop.shipments.some(s => s.addressReviewState !== "confident")) return true;
+  // A verified private location can stand alone. The name is still unverified
+  // for shared identity and automatic shipment grouping.
+  return manifestNameNeedsReview(stop) && (!stop.resolution || stop.resolution.freightIqStop);
 }
 export const manifestDeliveryFields = ["name", "street", "city", "state", "postalCode"] as const;
 
@@ -191,6 +192,8 @@ export function manifestCanLookUpLocation(stop: ManifestStop): boolean {
 
 export function manifestReviewMessage(stop: ManifestStop): string | undefined {
   if (stop.excluded) return;
+  if (stop.resolution && !stop.resolution.freightIqStop && manifestNameNeedsReview(stop))
+    return "The address is located. Check the business name if needed.";
   if (!stop.resolution && (stop.candidates.some(c => manifestAnnotatedSavedMatch(stop, c)) ||
       (manifestNeedsReview(stop) && manifestChoicesForStop(stop).some(c => c.freightIqStop))))
     return "Possible saved stop match. Confirm location.";
@@ -214,6 +217,7 @@ export function manifestReviewMessage(stop: ManifestStop): string | undefined {
   if (choices.length === 1 && manifestCandidateTownNote(stop, choices[0]))
     return manifestCandidateTownNote(stop, choices[0]);
   if (choices.length) return "Check the suggested delivery location.";
+  if (stop.issue) return stop.issue;
   return "No matching delivery address found. Check the street and ZIP code.";
 }
 function manifestNameWords(value: string): string[] {
@@ -286,7 +290,7 @@ export function selectManifestMatch(
   stop: ManifestStop,
   candidates: ManifestCandidate[],
 ): ManifestCandidate | undefined {
-  if (manifestNeedsReview(stop)) return;
+  if (manifestNeedsReview(stop) || manifestNameNeedsReview(stop)) return;
   const eligible = [...new Map(candidates.filter(c => c.freightIqStop &&
     (manifestAnnotatedSavedMatch(stop, c) || manifestSameDeliveryAddress(stop, c, true) || manifestPossibleSavedMatch(stop, c) ||
       (manifestNamesCompatible(stop.name, c.name) && manifestIncompleteBusinessMatch(stop, c))))
@@ -334,7 +338,7 @@ function confirmedConsignee(name: string) {
 
 function confirmedAddressKey(stop: ManifestStop) {
   const point = stop.resolution;
-  if (!stop.reviewed || !point || point.freightIqStop || !validManifestCoordinate(point)) return;
+  if (manifestNameNeedsReview(stop) || !point || point.freightIqStop || !validManifestCoordinate(point)) return;
   const name = confirmedConsignee(stop.name);
   const parsed = manifestCandidateAddress(point);
   const street = normalizeManifestStreet(point.street || parsed?.displayStreet || "");
@@ -367,11 +371,22 @@ export function coalesceManifestStops(stops: ManifestStop[]): ManifestStop[] {
     const savedId = stop.resolution?.freightIqStop ? stop.resolution.id : undefined;
     const eligible = !stop.excluded && !stop.keepSeparate && !manifestNeedsReview(stop);
     const addressKey = eligible && !savedId ? confirmedAddressKey(stop) : undefined;
-    const priorIndex = addressKey ? confirmedAddresses.get(addressKey) : eligible && savedId ? (groups.get(savedId) ?? []).find(index => {
+    let priorIndex = addressKey ? confirmedAddresses.get(addressKey) : eligible && savedId ? (groups.get(savedId) ?? []).find(index => {
       const prior = result[index];
       if ((units.get(savedId)?.size ?? 0) > 1 && (!manifestUnit(prior.street) || !manifestUnit(stop.street))) return false;
       return manifestSameDeliveryAddress(prior, { ...stop.resolution!, address: manifestAddress(stop) }, true);
     }) : undefined;
+    if (addressKey && priorIndex !== undefined) {
+      const prior = result[priorIndex];
+      const left = prior.resolution!, right = stop.resolution!;
+      // A common address can cover distinct delivery points or recipients.
+      const recipients = new Set([...prior.shipments, ...stop.shipments]
+        .map(row => row.consigneeName?.split(/\s+(?:%|c\/o\b)\s*/i)[1]?.trim().toLowerCase())
+        .filter(Boolean));
+      const meters = Math.hypot(left.lat - right.lat,
+        (left.lng - right.lng) * Math.cos(left.lat * Math.PI / 180)) * 111320;
+      if (meters > 20 || recipients.size > 1) priorIndex = undefined;
+    }
     if (priorIndex === undefined) {
       if (addressKey) confirmedAddresses.set(addressKey, result.length);
       if (eligible && savedId) groups.set(savedId, [...(groups.get(savedId) ?? []), result.length]);
@@ -386,8 +401,14 @@ export function coalesceManifestStops(stops: ManifestStop[]): ManifestStop[] {
       seen.add(key);
       return true;
     });
+    // Keep the first route row and its ID, but prefer an explicitly confirmed
+    // private pin to an automatic one, regardless of shipment order.
+    const selected = addressKey && stop.reviewed && !prior.reviewed ? stop : prior;
     result[priorIndex] = {
       ...prior,
+      resolution: selected.resolution,
+      candidates: selected.candidates,
+      reviewed: prior.reviewed || stop.reviewed,
       shipments,
       street: !manifestUnit(prior.street) && manifestUnit(stop.street) ? stop.street : prior.street,
     };

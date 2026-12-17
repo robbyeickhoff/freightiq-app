@@ -98,7 +98,7 @@ export async function resolveManifestStop(
   }
   const savedContext = { ...stop, candidates: savedFirst, resolution: undefined };
   if (manifestChoicesForStop(savedContext).some(candidate => candidate.freightIqStop)) {
-    const needsReview = manifestNeedsReview(stop);
+    const needsReview = manifestNeedsReview(savedContext);
     const resolution = needsReview ? undefined : selectManifestMatch(savedContext, savedFirst);
     return {
       ...savedContext,
@@ -183,9 +183,15 @@ export async function resolveManifestStop(
   }
   const saved = [...found.values()];
   const candidates = [...saved, ...addresses];
-  const context = { ...stop, candidates };
-  if (manifestNeedsReview(stop)) return { ...context, resolution: undefined, issue: undefined };
+  const context = { ...stop, candidates, resolution: undefined };
   const choices = manifestChoicesForStop(context);
+  if (manifestNeedsReview(context)) {
+    const point = choices.length === 1 && !choices[0].freightIqStop && value.precise === true &&
+      choices[0].id === value.autoCandidateId ? choices[0] : undefined;
+    const resolved = { ...context, resolution: point, issue: undefined };
+    if (point && !manifestNeedsReview(resolved)) return resolved;
+    return { ...context, resolution: undefined, issue: undefined };
+  }
   const exact = selectManifestMatch(context, saved);
   if (exact) return { ...stop, resolution: exact, candidates, issue: undefined };
   // Only precise, component-consistent geocoding can be automatically accepted.

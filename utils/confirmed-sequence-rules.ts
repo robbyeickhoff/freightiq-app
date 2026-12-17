@@ -122,6 +122,49 @@ export function matchesCorrection(move: SequenceMove, stops: TodayRouteStop[], m
     sameDeliveryOrder(expected.exampleOrder ?? [], rule.exampleOrder ?? []);
 }
 
+// Keep the reason tied to the selected move, even without generated prose.
+// Compact phrases keep large selections within the stored 300-character limit.
+const moveBenefits: Record<RouteCorrectionReason, [string, string]> = {
+  "road-flow": ["keep the drive between deliveries flowing smoothly", "improve road flow"],
+  "next-stop-setup": ["make it easier to leave the previous stop or approach the next one", "ease access between stops"],
+  "right-turn": ["make it easier to enter or leave the stop with a right turn", "favor right turns"],
+  "trailer-access": ["reach the freight more easily given how the trailer is loaded", "reach loaded freight"],
+  "time-constraint": ["meet the timing requirements for this route", "meet timing needs"],
+  pickup: ["fit a planned pickup into the route more efficiently", "fit in a pickup"],
+  "pickup-space": ["free up trailer space before a pickup", "make room for pickups"],
+  "customer-specific": ["accommodate the customer’s delivery needs", "meet customer needs"],
+  "vehicle-positioning": ["position the truck for easier backing or maneuvering at this delivery", "ease backing or maneuvering here"],
+  other: ["account for a reason outside the listed choices", "cover an unlisted need"],
+};
+
+export function correctionExplanation(reasons: readonly RouteCorrectionReason[]) {
+  const unique = [...new Set(reasons)];
+  const sentence = (compact: boolean) => {
+    const parts = unique.map(reason => moveBenefits[reason][compact ? 1 : 0]);
+    const last = parts.pop();
+    const lead = parts.length ? parts.join(", ") + (parts.length > 1 ? ", and " : " and ") : "";
+    return last ? `Use this order to ${lead}${last}.` : "";
+  };
+  const full = sentence(false);
+  return full.length < 300 ? full : sentence(true);
+}
+
+// If generated prose leaves out a selected reason, use the complete local wording.
+const reasonTerms: Record<RouteCorrectionReason, RegExp> = {
+  "road-flow": /flow|backtrack|driv|detour|travel/i,
+  "next-stop-setup": /previous|next|approach|exit|leav/i,
+  "right-turn": /right[- ]turn|turn right/i,
+  "trailer-access": /freight|load|pallet/i,
+  "time-constraint": /tim|deadline|appointment|hours/i,
+  pickup: /pick[- ]?up/i,
+  "pickup-space": /room|space|capacity/i,
+  "customer-specific": /customer|recipient|consignee/i,
+  "vehicle-positioning": /backing|maneuver/i,
+  other: /unlisted|unspecified/i,
+};
+
+const mentionsStopNumber = /\bstops?\s*(?:(?:no\.?|numbers?)\s*|#\s*)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b|\b\d+(?:st|nd|rd|th)\s+stop\b/i;
+
 // Wording is optional. The actual preference always comes from the driver's
 // scoped move and must pass the same validation before the driver can save it.
 export function draftCorrectionRule(
@@ -135,13 +178,22 @@ export function draftCorrectionRule(
     new Set(order).size === stops.length && order.every(i => Number.isInteger(i) && i >= 0 && i < stops.length);
   if (stops.length < 3 || stops.length > 25 || cells.length !== stops.length ||
       !validOrder(before) || !validOrder(after) || before.indexOf(moved) === after.indexOf(moved) ||
-      !reasons.length) return;
+      !reasons.length || reasons.some(reason => !Object.hasOwn(routeCorrectionReasons, reason))) return;
   const generated = draftRouteFlowRule(proposal, evidence, id, stops);
-  if (generated) return generated;
+  if (generated) {
+    // A single reason has an exact explanation. Positioning never implies a
+    // maneuver at a neighboring stop, even in a multi-reason draft.
+    const text = generated.text;
+    const useGenerated = reasons.length > 1 && !reasons.includes("vehicle-positioning") &&
+      reasons.every(reason => reasonTerms[reason].test(text)) &&
+      !mentionsStopNumber.test(text) && /[.!?]$/.test(text) && !text.includes(" · ") &&
+      (reasons.includes("next-stop-setup") || !/\b(previous|next) (stop|delivery)\b/i.test(text));
+    return useGenerated ? generated : { ...generated, text: correctionExplanation(reasons) };
+  }
   // Don't turn a missed appointment or today's pickup into a recurring rule.
   if (!reasons.every(reason => ["road-flow", "right-turn", "next-stop-setup",
     "vehicle-positioning", "trailer-access"].includes(reason))) return;
-  const explanation = reasons.map(reason => routeCorrectionReasons[reason]).join(" · ");
+  const explanation = correctionExplanation(reasons);
   return draftRouteFlowRule({ explanation }, evidence, id, stops);
 }
 

@@ -545,10 +545,21 @@ export function sameStreetAddress(a: string, b: string, allowTypo = false): bool
   });
 }
 
-// Provider datasets can omit a direction or supply an omitted street suffix. This
-// is candidate identity only; never swap opposite directions or explicit road types.
+// Strip only one trailing type, preserving the whole shorter name (Elk Ridge).
+// Do not reinterpret a different explicit type, direction or suite as missing.
+export function omittedStreetType(a: string, b: string): boolean {
+  function matches(longer: string, shorter: string) {
+    const parts = streetTypeParts(longer);
+    if (!parts || streetTypeParts(shorter)) return false;
+    const [base, ...unit] = normalizeStreet(shorter).split(" unit ");
+    return parts.base === base && parts.unit === unit.join(" unit ");
+  }
+  return matches(a, b) || matches(b, a);
+}
+
+// Candidate identity only. Precision and locality are checked separately.
 export function sameGeocodedStreet(a: string, b: string): boolean {
-  if (sameStreetAddress(a, b, true)) return true;
+  if (sameStreetAddress(a, b, true) || omittedStreetType(a, b)) return true;
   const split = (value: string) => {
     // A numbered road can be labeled 39.00 RD or 3900 ROAD by different maps.
     const street = value.replace(

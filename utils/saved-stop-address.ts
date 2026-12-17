@@ -153,5 +153,11 @@ export function streetTypeSearch(input: string) {
   const savedRetry = parts && (parts.unit || /^\d+\S* (?:[nsew]|[ns][ew]) /.test(parts.base))
     ? parts.base.replace(/^(\d+\S* )(?:[nsew]|[ns][ew]) /, "$1") : retry;
   const houseRetry = (parts?.base ?? partial)?.toLowerCase().match(/^(\d+[a-z]?) (?=.*\b[a-z]{5,}\b)/)?.[1];
-  return { compare, review, partial, houseRetry, retry: savedRetry, providerRetry: retry && retry + query.slice(street.length) };
+  // Last resort only, after a more specific street search found nothing.
+  const unfinishedTypeMatch = (value?: string | null) => {
+    if (!partial || partial === street || !value) return false;
+    const saved = splitStopAddress(value);
+    return !!saved && streetTypeParts(saved.street)?.base === normalizeStreet(partial);
+  };
+  return { compare, review, partial, unfinishedTypeMatch, houseRetry, retry: savedRetry, providerRetry: retry && retry + query.slice(street.length) };
 }

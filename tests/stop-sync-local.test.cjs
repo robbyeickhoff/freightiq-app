@@ -3,6 +3,10 @@ const test = require("node:test"),
   fs = require("node:fs"),
   ts = require("typescript"),
   vm = require("node:vm");
+const { compile } = require("./helpers/manifest-storage.cjs");
+const { pendingReportSnapshot } = compile("utils/stop-sync-queue.ts")({
+  "@react-native-async-storage/async-storage": {}, "expo-crypto": {}, "./stop-sync-storage": {},
+});
 function harness() {
   const values = new Map();
   let user = "owner",
@@ -28,7 +32,7 @@ function harness() {
                 },
               }
             : n === "./stop-sync-queue"
-              ? { loadStopChanges: async (u) => changes.filter((x) => x.userId === u) }
+              ? { pendingReportSnapshot, loadStopChanges: async (u) => changes.filter((x) => x.userId === u) }
               : require(n),
       JSON,
       Error,

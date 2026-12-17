@@ -50,6 +50,7 @@ import {
   manifestSavedStopComparison,
   manifestDisplayName,
   manifestNeedsReview,
+  manifestNameNeedsReview,
   manifestCanLookUpLocation,
   manifestReviewMessage,
   mergeSelectedManifestStops,
@@ -752,7 +753,10 @@ export default function ImportManifest() {
                       {s.excluded ? "Removed" : pendingMatchIds.has(s.id) ? "Looking for a match…" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && manifestChoicesForStop(s).some(c => c.freightIqStop) ? "Needs attention · Possible saved stop match"
                         : !s.resolution && manifestChoicesForStop(s).some(c => manifestStreetTypeDiffers(s, c))
                           ? "Needs attention · Street type differs"
-                          : manifestNeedsReview(s) ? (manifestChoicesForStop(s).length ? "Address found · Confirm details" : "Review stop details") : !s.resolution ? "Needs attention · Choose location" : "Address located"}
+                          : manifestNeedsReview(s) ? (manifestChoicesForStop(s).length ? "Address found · Confirm details" : "Review stop details")
+                          : !s.resolution ? (manifestChoicesForStop(s).length ? "Needs attention · Choose location"
+                            : s.issue?.includes("lookup failed") ? "Location lookup failed · Retry" : "No matching address found")
+                          : manifestNameNeedsReview(s) ? "Address located · Check business name" : "Address located"}
                     </Text>
                   </View>
                   <AppIcon name="chevronRight" color={colors.textSecondary} size={22}

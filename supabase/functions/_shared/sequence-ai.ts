@@ -32,11 +32,11 @@ const correctionReasonDefinitions = {
   pickup: "The driver changed the stop order to make a planned pickup later in the route more efficient.",
   "pickup-space": "The driver moved one or more deliveries earlier to free up enough trailer space for a pickup later in the route.",
   "customer-specific": "The driver changed the stop order to accommodate a particular customer’s needs or preferences.",
-  "vehicle-positioning": "Driver changed the stop order to better position the tractor-trailer for a maneuver such as backing, turning around, or lining up with a dock.",
+  "vehicle-positioning": "This order puts the truck in a better position for backing or maneuvering at the moved delivery itself. It does not establish a benefit at another stop.",
   other: "The driver changed the stop order for a reason outside the listed options. The reason is unspecified.",
 } as const;
 type CorrectionReason = keyof typeof correctionReasonDefinitions;
-const draftReasonInstruction = "Explain the driver’s selected reason in plain language. Keep the wording general when the stop order and selected reasons don’t establish a specific benefit.";
+const draftReasonInstruction = "Explain the driver’s selected reason in plain language. One reason is sufficient. Cover every selected reason without repeating labels. Vehicle positioning always concerns the moved delivery itself, even with other reasons selected. Only describe setup for a previous or next stop when next-stop-setup is selected. Never guess approach direction, backing side, dock, driveway or specific maneuver. Keep the wording general when the stop order and selected reasons don’t establish a specific benefit.";
 
 export function parseCorrectionAIInput(value: unknown) {
   if (!object(value) || !Array.isArray(value.cells)) return;

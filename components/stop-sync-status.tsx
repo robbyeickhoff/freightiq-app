@@ -1,3 +1,5 @@
+import { AppButton } from "@/components/ui/app-button";
+import { AppIcon } from "@/components/ui/app-icon";
 import { useEffect, useRef, useState } from "react";
 import { Alert, AppState, DeviceEventEmitter, Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useRouter } from "expo-router";
@@ -31,6 +33,7 @@ export function StopSyncStatus() {
   const [retry, setRetry] = useState(0);
   const [notice, setNotice] = useState("");
   const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const reviewScroll = useRef<ScrollView>(null);
   const reviewScrollY = useRef(0);
   useEffect(() => {
@@ -144,6 +147,12 @@ export function StopSyncStatus() {
     items.filter((item) => item.state === "review")
       .flatMap((item) => stopChangeChain(items, item).slice(1)),
   );
+  const groups = new Map<string, StopChange[]>();
+  for (const item of items) {
+    const group = groups.get(item.stopId);
+    if (group) group.push(item);
+    else groups.set(item.stopId, [item]);
+  }
   const queueKey = JSON.stringify(items.map(({ id, state }) => [id, state]));
   if (!open && items.length && !review && hiddenQueue === queueKey) return null;
   return (
@@ -155,7 +164,11 @@ export function StopSyncStatus() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="View saved changes and sync status"
-          onPress={() => { reviewScrollY.current = 0; setOpen(true); }}
+          onPress={() => {
+            reviewScrollY.current = 0;
+            setExpanded(new Set());
+            setOpen(true);
+          }}
           style={{
             backgroundColor: colors.surface,
             borderColor: colors.border,
@@ -164,10 +177,7 @@ export function StopSyncStatus() {
             padding: 12,
           }}
         >
-          <Text
-            accessibilityLiveRegion="polite"
-            style={{ color: colors.textPrimary, fontWeight: "600" }}
-          >
+          <Text accessibilityLiveRegion="polite" style={{ color: colors.textPrimary, fontWeight: "600" }}>
             {items.length
               ? `${items.length} ${items.length === 1 ? "change" : "changes"} · ${review ? "Needs review" : "Waiting to sync"}`
               : notice}
@@ -199,144 +209,268 @@ export function StopSyncStatus() {
             </Text>
           ) : null}
           {items.length && !review ? (
-            <Pressable accessibilityRole="button" style={{ paddingVertical: 12 }} onPress={() => {
-              setHiddenQueue(queueKey);
-              setOpen(false);
-            }}>
+            <Pressable
+              accessibilityRole="button"
+              style={{ paddingVertical: 12 }}
+              onPress={() => {
+                setHiddenQueue(queueKey);
+                setOpen(false);
+              }}
+            >
               <Text style={{ color: colors.accent, fontWeight: "600" }}>Hide banner</Text>
             </Pressable>
           ) : null}
           <ScrollView
             ref={reviewScroll}
-            onScroll={(event) => { reviewScrollY.current = event.nativeEvent.contentOffset.y; }}
+            onScroll={(event) => {
+              reviewScrollY.current = event.nativeEvent.contentOffset.y;
+            }}
             scrollEventThrottle={16}
           >
-            {items.filter((item) => !linkedToReview.has(item.id)).map((item) => {
-              const differences = item.conflict ? changedFields(item, item.conflict) : [];
-              const discardIds = item.state === "review" ? stopChangeChain(items, item) : [];
-              const linkedDifferences = items
-                .filter((queued) => queued.id !== item.id && discardIds.includes(queued.id))
-                .flatMap((queued) => changedFields(queued, queued.expected).map((field) => ({
-                  ...field,
-                  key: `${queued.id}:${field.label}`,
-                })));
-              const applyLabel = differences.length ? "Apply My Change" : "Try Saving Again";
-              const isLinked = Boolean(item.afterId && items.some((earlier) => earlier.id === item.afterId));
+            {Array.from(groups, ([stopId, group]) => {
+              const first = group[0];
+              const isOpen = expanded.has(stopId);
+              const status = group.some((edit) => edit.state === "review")
+                ? "Needs review"
+                : "Waiting to sync";
               return (
                 <View
-                  key={item.id}
-                  style={{ paddingVertical: 16, borderBottomWidth: 1, borderColor: colors.border }}
+                  key={stopId}
+                  style={{
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                    borderRadius: 16,
+                    borderWidth: 1,
+                    padding: 12,
+                    marginTop: 12,
+                  }}
                 >
-                  <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: "600" }}>{item.name}</Text>
-                  <Text style={{ color: colors.textSecondary, marginTop: 4 }}>
-                    {discardIds.length
-                      ? `${discardIds.length} saved ${discardIds.length === 1 ? "edit" : "edits"}`
-                      : isLinked ? "Waiting for an earlier edit" : "Waiting to sync"}
-                  </Text>
-                  {linkedDifferences.map(({ key, label, before, after }) => (
-                    <View key={key} style={{ marginTop: 12 }}>
-                      <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>{label}</Text>
-                      <Text style={{ color: colors.textSecondary }}>Before this edit: {before}</Text>
-                      <Text style={{ color: colors.accentStrong }}>Queued next: {after}</Text>
-                    </View>
-                  ))}
-                  {item.conflict ? (
-                    <View style={{ marginVertical: 12 }}>
-                      {differences.map(({ label, before, after }) => (
-                        <View key={label} style={{ marginBottom: 8 }}>
-                          <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>{label}</Text>
-                          <Text style={{ color: colors.textSecondary }}>Last checked: {before}</Text>
-                          <Text style={{ color: colors.accentStrong }}>Your edit: {after}</Text>
-                        </View>
-                      ))}
-                      <Pressable
-                        style={{ paddingVertical: 12 }}
-                        onPress={() =>
+                  <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, flexWrap: "wrap" }}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: isOpen }}
+                      style={{
+                        flexGrow: 1,
+                        flexBasis: 160,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        minHeight: 44,
+                      }}
+                      onPress={() =>
+                        setExpanded((current) => {
+                          const next = new Set(current);
+                          if (next.has(stopId)) next.delete(stopId);
+                          else next.add(stopId);
+                          return next;
+                        })
+                      }
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: "600" }}>
+                          {first.name}
+                        </Text>
+                        <Text style={{ color: colors.textSecondary, marginTop: 4 }}>
+                          {group.length} saved {group.length === 1 ? "edit" : "edits"} · {status}
+                        </Text>
+                      </View>
+                      <View style={{ transform: [{ rotate: isOpen ? "90deg" : "0deg" }] }}>
+                        <AppIcon name="chevronRight" size={22} color={colors.textSecondary} />
+                      </View>
+                    </Pressable>
+                    <AppButton
+                      size="compact"
+                      variant="tertiary"
+                      accessibilityLabel={`View Stop Intel for ${first.name}`}
+                      style={{ paddingHorizontal: 2 }}
+                      onPress={() => {
+                        setOpen(false);
+                        router.push({
+                          pathname: "/(tabs)/stop",
+                          params: {
+                            id: first.stopId,
+                            fromSyncReview: "1",
+                            name: first.name,
+                            lat: String(first.payload.lat ?? 0),
+                            lng: String(first.payload.lng ?? 0),
+                          },
+                        });
+                      }}
+                    >
+                      Stop Intel
+                    </AppButton>
+                  </View>
+                  {isOpen &&
+                    group
+                      .filter((item) => !linkedToReview.has(item.id))
+                      .map((item) => {
+                        const reviewing = item.state === "review";
+                        const discardIds = reviewing ? stopChangeChain(group, item) : [];
+                        const differences = changedFields(item, item.conflict ?? item.expected);
+                        const isLinked = group.some((earlier) => earlier.id === item.afterId);
+                        const canKeep = !!item.conflict && differences.some((field) => field.hasServerValue);
+                        const applyLabel =
+                          item.conflict && differences.length
+                            ? discardIds.length > 1
+                              ? "Apply My Changes"
+                              : "Apply My Change"
+                            : "Retry Sync";
+                        const confirmDiscard = () =>
                           Alert.alert(
-                            differences.length ? "Apply your change?" : "Try saving again?",
-                            "This sends your saved edit to FreightIQ.",
+                            !canKeep
+                              ? "Discard these saved edits from this phone?"
+                              : discardIds.length === 1
+                                ? "Keep the server version and discard this edit from this phone?"
+                                : `Keep the server version and discard ${discardIds.length} edits from this phone?`,
+                            canKeep
+                              ? undefined
+                              : "You cannot undo this. No changes will be sent to FreightIQ.",
                             [
                               { text: "Cancel", style: "cancel" },
                               {
-                                text: applyLabel,
+                                text: canKeep ? "Keep Server Version" : "Discard saved edits",
+                                style: "destructive",
                                 onPress: () => {
-                                  void updateStopChange(user, item.id, {
-                                    expected: item.conflict!,
-                                    afterId: null,
-                                    conflict: undefined,
-                                    state: "waiting",
-                                    message: undefined,
-                                  })
-                                    .then(() => setRetry((n) => n + 1))
-                                    .catch(() =>
-                                      setNotice("Could not update saved change. Please try again."),
-                                    );
+                                  void (async () => {
+                                    if ((await supabase.auth.getSession()).data.session?.user.id !== user)
+                                      return;
+                                    await discardStopChangeChain(user, discardIds);
+                                    if (discardIds.length === items.length) setOpen(false);
+                                  })().catch(() =>
+                                    Alert.alert(
+                                      "Could not discard edits",
+                                      "Reopen the review and try again.",
+                                    ),
+                                  );
                                 },
                               },
                             ],
-                          )
-                        }
-                      >
-                        <Text style={{ color: colors.accent }}>{applyLabel}</Text>
-                      </Pressable>
-                    </View>
-                  ) : !isLinked || item.state === "review" ? (
-                    <Pressable
-                      style={{ paddingVertical: 12 }}
-                      onPress={() => {
-                        void updateStopChange(user, item.id, { state: "waiting", message: undefined })
-                          .then(() => setRetry((n) => n + 1))
-                          .catch(() => setNotice("Could not retry. Your change is still saved."));
-                      }}
-                    >
-                      <Text style={{ color: colors.accent }}>Retry</Text>
-                    </Pressable>
-                  ) : null}
-                  {item.state === "review" ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      style={{ paddingVertical: 12 }}
-                      onPress={() => Alert.alert(
-                        discardIds.length === 1
-                          ? "Keep the server version and discard this edit from this phone?"
-                          : `Keep the server version and discard ${discardIds.length} edits from this phone?`,
-                        undefined,
-                        [
-                          { text: "Cancel", style: "cancel" },
-                          {
-                            text: "Keep Server Version",
-                            onPress: () => {
-                              void (async () => {
-                                if ((await supabase.auth.getSession()).data.session?.user.id !== user) return;
-                                await discardStopChangeChain(user, discardIds);
-                                if (discardIds.length === items.length) setOpen(false);
-                              })().catch(() => Alert.alert("Could not discard edits", "Reopen the review and try again."));
-                            },
-                          },
-                        ],
-                      )}
-                    >
-                      <Text style={{ color: colors.accent }}>Keep Server Version</Text>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    onPress={() => {
-                      setOpen(false);
-                      router.push({
-                        pathname: "/(tabs)/stop",
-                        params: {
-                          id: item.stopId,
-                          fromSyncReview: "1",
-                          name: item.name,
-                          lat: String(item.payload.lat ?? 0),
-                          lng: String(item.payload.lng ?? 0),
-                        },
-                      });
-                    }}
-                    style={{ paddingVertical: 12 }}
-                  >
-                    <Text style={{ color: colors.accent }}>View Stop Intel</Text>
-                  </Pressable>
+                          );
+                        const linked = group.filter(
+                          (edit) => edit.id !== item.id && discardIds.includes(edit.id),
+                        );
+                        return (
+                          <View
+                            key={item.id}
+                            style={{ marginTop: 12, borderTopWidth: 1, borderColor: colors.border }}
+                          >
+                            {differences.map(({ label, before, after }) => (
+                              <View key={label} style={{ marginTop: 12 }}>
+                                <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>{label}</Text>
+                                <Text style={{ color: colors.textSecondary }}>
+                                  {item.conflict ? "Last checked" : "Before this edit"}: {before}
+                                </Text>
+                                <Text style={{ color: colors.accentStrong }}>Your edit: {after}</Text>
+                              </View>
+                            ))}
+                            {linked.flatMap((edit) =>
+                              changedFields(edit, edit.expected).map(({ label, before, after }) => (
+                                <View key={edit.id + label} style={{ marginTop: 12 }}>
+                                  <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>
+                                    {label}
+                                  </Text>
+                                  <Text style={{ color: colors.textSecondary }}>
+                                    Before this edit: {before}
+                                  </Text>
+                                  <Text style={{ color: colors.accentStrong }}>Queued next: {after}</Text>
+                                </View>
+                              )),
+                            )}
+                            {reviewing && !canKeep && (
+                              <Text style={{ color: colors.textSecondary, marginTop: 12 }}>
+                                {item.conflict
+                                  ? "No competing value was found for these changes."
+                                  : "No server comparison available."}
+                              </Text>
+                            )}
+                            {(!isLinked || reviewing) && (
+                              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
+                                {reviewing && (
+                                  <AppButton
+                                    size="compact"
+                                    variant="secondary"
+                                    disabled={!canKeep}
+                                    style={{
+                                      flexGrow: 1,
+                                      borderColor: canKeep ? colors.accentStrong : colors.border,
+                                    }}
+                                    onPress={confirmDiscard}
+                                  >
+                                    Keep Server Version
+                                  </AppButton>
+                                )}
+                                {item.conflict ? (
+                                  <AppButton
+                                    size="compact"
+                                    style={{ flexGrow: 1 }}
+                                    onPress={() =>
+                                      Alert.alert(
+                                        discardIds.length > 1
+                                          ? "Apply your changes?"
+                                          : differences.length
+                                            ? "Apply your change?"
+                                            : "Retry sync?",
+                                        discardIds.length > 1
+                                          ? "This sends your edit, then retries the queued edits for this stop."
+                                          : "This sends your saved edit to FreightIQ.",
+                                        [
+                                          { text: "Cancel", style: "cancel" },
+                                          {
+                                            text: applyLabel,
+                                            onPress: () => {
+                                              void updateStopChange(user, item.id, {
+                                                expected: item.conflict!,
+                                                afterId: null,
+                                                conflict: undefined,
+                                                state: "waiting",
+                                                message: undefined,
+                                              })
+                                                .then(() => setRetry((n) => n + 1))
+                                                .catch(() =>
+                                                  setNotice(
+                                                    "Could not update saved change. Please try again.",
+                                                  ),
+                                                );
+                                            },
+                                          },
+                                        ],
+                                      )
+                                    }
+                                  >
+                                    {applyLabel}
+                                  </AppButton>
+                                ) : (
+                                  <AppButton
+                                    size="compact"
+                                    style={{ flexGrow: 1 }}
+                                    onPress={() => {
+                                      void updateStopChange(user, item.id, {
+                                        state: "waiting",
+                                        message: undefined,
+                                      })
+                                        .then(() => setRetry((n) => n + 1))
+                                        .catch(() =>
+                                          setNotice("Could not retry. Your change is still saved."),
+                                        );
+                                    }}
+                                  >
+                                    Retry Sync
+                                  </AppButton>
+                                )}
+                              </View>
+                            )}
+                            {reviewing && !item.conflict && (
+                              <AppButton
+                                size="compact"
+                                variant="tertiary"
+                                onPress={confirmDiscard}
+                                textStyle={{ color: colors.danger }}
+                              >
+                                Discard saved edits
+                              </AppButton>
+                            )}
+                          </View>
+                        );
+                      })}
                 </View>
               );
             })}
@@ -365,19 +499,43 @@ function changedFields(item: StopChange, server: Record<string, any>) {
     for (const [key, label] of Object.entries(labels)) add(label, report[key], saved[key]);
     const before = readStructuredContact(report);
     const after = readStructuredContact(saved);
-    add("Contacts", composeLegacyContact({ ...before, checkInNotes: "" }), composeLegacyContact({ ...after, checkInNotes: "" }));
+    add(
+      "Contacts",
+      composeLegacyContact({ ...before, checkInNotes: "" }),
+      composeLegacyContact({ ...after, checkInNotes: "" }),
+    );
     add("Check-in notes", before.checkInNotes, after.checkInNotes);
   } else if (item.kind === "zone") {
     add("Delivery Zone latitude", server.entrance_lat, saved.lat);
     add("Delivery Zone longitude", server.entrance_lng, saved.lng);
   } else {
-    const labels = { name: "Business", address: "Address", lat: "Latitude", lng: "Longitude", entrance_lat: "Delivery Zone latitude", entrance_lng: "Delivery Zone longitude" };
+    const labels = {
+      name: "Business",
+      address: "Address",
+      lat: "Latitude",
+      lng: "Longitude",
+      entrance_lat: "Delivery Zone latitude",
+      entrance_lng: "Delivery Zone longitude",
+    };
     for (const [key, label] of Object.entries(labels)) {
       if (saved[key] != null || (item.kind === "move" && key in saved)) add(label, server[key], saved[key]);
     }
   }
-  const display = (value: unknown) => value == null || value === "" ? "None" : typeof value === "boolean" ? (value ? "Yes" : "No") : String(value);
-  return fields.map(([label, before, after]) => ({ label, before: display(before), after: display(after) }))
+  const display = (value: unknown) =>
+    value == null || value === ""
+      ? "None"
+      : typeof value === "boolean"
+        ? value
+          ? "Yes"
+          : "No"
+        : String(value);
+  return fields
+    .map(([label, before, after]) => ({
+      label,
+      before: display(before),
+      after: display(after),
+      hasServerValue: before != null && String(before).trim() !== "",
+    }))
     .filter(({ before, after }) => before !== after);
 }
 

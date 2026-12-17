@@ -57,6 +57,7 @@ function harness() {
       id: "stop", name: "Live stop", lat: 39, lng: -108, entrance_lat: 39.1, entrance_lng: -108.1,
     }),
     ownReportBaseline: {current: null},
+    hasTemporaryReportId: () => false,
     inheritedCoreIntelRef: { current: {} },
     reportEditorInitializedRef: { current: false },
     reportEditorSnapshotRef: {
@@ -161,9 +162,29 @@ test("mismatched account response cannot initialize the editor", async () => {
 test("a shared refresh preserves an in-progress own-report edit", async () => {
   const h = harness();
   h.sandbox.reportEditorInitializedRef.current = true;
+  const original = {report: {...h.own, notes: "Original"}};
+  h.sandbox.ownReportBaseline.current = original;
   await h.load();
+  assert.equal(h.sandbox.ownReportBaseline.current, original);
   assert.equal(h.state.notes, "Unsaved entry");
   assert.equal(h.state.ownReportLoaded, true);
+});
+
+test("only a temporary ID may change during editing, without replacing the saved baseline", async () => {
+  for (const temporary of [true, false]) {
+    const h = harness();
+    const original = { report: { ...h.own, id: "initial" } };
+    h.sandbox.reportEditorInitializedRef.current = true;
+    h.sandbox.myReportId = "initial";
+    h.sandbox.ownReportBaseline.current = original;
+    h.sandbox.hasTemporaryReportId = (report: unknown, id: string) =>
+      temporary && report === original.report && id === "initial";
+    await h.load();
+    assert.equal(h.state.ownReportLoaded, temporary);
+    assert.equal(h.sandbox.ownReportBaseline.current, original);
+    assert.equal(h.state.notes, "Unsaved entry");
+    assert.equal(h.alerts.length, temporary ? 0 : 1);
+  }
 });
 
 test("shared reports still load vote counts without a contributor score request", async () => {

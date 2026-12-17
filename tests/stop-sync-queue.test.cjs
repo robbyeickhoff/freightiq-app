@@ -416,3 +416,54 @@ test("web keeps its existing JSON queue without accessing mobile key storage", a
   assert.deepEqual(await h.reload().loadStopChanges("owner"), [created]);
   assert.equal(h.keys.size, 0);
 });
+
+const localRead = compile("utils/stop-sync-local.ts");
+function readWhilePending(h, base) {
+  const { localStopRead } = localRead({
+    "./stop-sync-queue": h.q,
+    "./stop-intel-storage": { withIntelStorage: (_id, run) => run(h.storage) },
+    "./supabase": { supabase: { auth: { getSession: async () => ({data:{session:{user:{id:"owner"}}}}) } } },
+  });
+  return localStopRead("report", "stop", async () => base);
+}
+const reportEdit = (report, notes) => input({ kind: "report", expected: { report }, payload: { notes } });
+
+for (const platform of ["ios", "android"]) {
+  for (const timing of ["still queued", "already synced", "zone queued after sync"]) {
+    test(platform + " preserves the opened report receipt when first edit is " + timing, async () => {
+      const h = harness(platform);
+      const first = await h.q.queueStopChange(reportEdit(null, "First"));
+      const opened = await readWhilePending(h, null);
+      assert.equal(opened.notes, "First");
+      assert.equal(h.q.hasTemporaryReportId(opened, opened.id), true);
+      const deps = { currentUser: async () => "owner", apply: async () => {}, synced: () => {} };
+      if (timing !== "still queued") await h.q.drainStopChanges("owner", deps);
+      const zone = timing === "zone queued after sync" && await h.q.queueStopChange(input({kind:"zone"}));
+      const second = await h.q.queueStopChange(reportEdit(opened, "Second"));
+      assert.equal(second.afterId, zone ? zone.id : first.id);
+      const sent = [];
+      await h.reload().drainStopChanges("owner", { ...deps, apply: async item => sent.push(item) });
+      assert.equal(sent.at(-1).afterId, first.id);
+      assert.equal(sent.at(-1).payload.notes, "Second");
+      assert.equal((await h.q.loadStopChanges("owner")).length, 0);
+    });
+  }
+}
+
+test("existing report retains its server ID and links only the exact same-stop editor snapshot", async () => {
+  const h = harness();
+  const base = {id:"real", stop_id:"stop", user_id:"owner", notes:"original"};
+  const first = await h.q.queueStopChange(reportEdit(base, "updated"));
+  const opened = await readWhilePending(h, base);
+  assert.equal(opened.id, "real");
+  assert.equal(h.q.hasTemporaryReportId(opened, opened.id), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(opened)), {...base, notes:"updated"});
+  await h.q.updateStopChange("owner", first.id, null);
+  for (const patch of [{stopId:"other"}, {userId:"another"}, {expected:{report:{...opened}}}, {kind:"zone"}]) {
+    const change = await h.q.queueStopChange({...reportEdit(opened, "another"), ...patch});
+    assert.equal(change.afterId, null);
+    await h.q.updateStopChange(change.userId, change.id, null);
+  }
+  const second = await h.q.queueStopChange(reportEdit(opened, "second"));
+  assert.equal(second.afterId, first.id);
+});

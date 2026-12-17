@@ -188,3 +188,34 @@ test('manifest recovers a street-type suggestion after an empty direct lookup', 
   assert.equal(result.candidates.length, 1);
   assert.equal(result.autoCandidateId, null);
 });
+
+test('omitted type preserves Ridge as part of the street and requires strong evidence',async()=>{
+ const a={...input,street:'120 Elk Ridge Rd'};
+ const point=feature({name:'120 Elk Ridge'});
+ point.properties.context.address.name=point.properties.name;
+ assert.equal((await run(a,()=>[point])).result.precise,true);
+ for(const edit of [p=>p.match_code.confidence='medium',p=>p.context.postcode.name='80001',
+   p=>p.coordinates.accuracy='interpolated',p=>p.context.place.name='Other Town',
+   p=>p.match_code.street='unmatched',p=>p.context.address.name='120 Elk Ridge Unit 2']){
+   const c=structuredClone(point);edit(c.properties);
+   assert.equal((await run(a,()=>[c])).result.autoCandidateId,null);
+ }
+});
+
+test('generic highway can resolve a single US route but competing systems require a choice',async()=>{
+ const a={...input,street:'120 Highway 550'};
+ function route(label,id){
+   const c=feature({mapbox_id:id,name:'120 '+label+' 550'});
+   c.properties.context.address.name=c.properties.name;
+   return c;
+ }
+ const us=route('US Route','us'),state=route('Colorado Highway','state');
+ assert.equal((await run(a,()=>[us])).result.precise,true);
+ for (const pair of [[us,state],[state,us]]) {
+   const r=await run(a,()=>pair);
+   assert.equal(r.result.candidates.length,2);
+   assert.equal(r.result.autoCandidateId,null);
+ }
+ const r=await run({...a,street:'120 CO 550'},()=>[us]);
+ assert.equal(r.result.candidates.length,0);
+});

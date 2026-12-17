@@ -157,11 +157,14 @@ test('Nextran 7 to 5 keeps its own reasons and editable order without generated 
   const draft = (proposal, change={})=>draftCorrectionRule(proposal,{...move,...change},'nextran',stops);
   for(const proposal of [undefined,null,{explanation:' '},{explanation:'a'.repeat(310)}]){
     const rule = draft(proposal);
-    assert.equal(rule.text,'Better road flow · Right-turn advantage');
+    assert.match(rule.text,/flowing smoothly.*right turn\.$/);
     assert.deepEqual(Array.from(rule.exampleOrder),['Nextran Truck Centers','E','F']);
   }
-  assert.equal(draft({explanation:'Use the preferred approach.'}).text,'Use the preferred approach.');
-  assert.equal(draft(null,{reasons:['vehicle-positioning']}).text,'Vehicle positioning');
+  assert.equal(draft({explanation:'Use the preferred approach.'}).text,draft(null).text);
+  const good = 'Take the right turn to keep the route flowing smoothly.';
+  assert.equal(draft({explanation:good}).text,good);
+  assert.equal(draft({explanation:'At stop 5, take the right turn for better flow.'}).text,draft(null).text);
+  assert.match(draft(null,{reasons:['vehicle-positioning']}).text,/backing or maneuvering at this delivery/);
   assert.equal(draft(null,{reasons:['time-constraint','road-flow']}),undefined);
   assert.equal(draft(null,{after:move.before}),undefined);
   assert.equal(draft(null,{after:move.after.map(()=>0)}),undefined);
@@ -171,7 +174,7 @@ test('Nextran 7 to 5 keeps its own reasons and editable order without generated 
 });
 
 const { confirmedMoves, recordSequenceMove, matchesFinalOrder } = load(path.resolve('utils/route-correction-evidence.ts'));
-const { matchesCorrection, draftCorrectionRule } = load(path.resolve('utils/confirmed-sequence-rules.ts'));
+const { matchesCorrection, draftCorrectionRule, correctionExplanation } = load(path.resolve('utils/confirmed-sequence-rules.ts'));
 
 test('Grand Junction: keep Nextran first and learn the final swap with FHE, never Nextran', () => {
   const original = ['A','B','C','D','Co-op','FHE','Nextran','Katia'];
@@ -327,4 +330,40 @@ test('all 24 crossings on a 25-stop drag can be drafted, saved and read back',as
   const saved = await readConfirmedSequenceRules('long-drag');
   assert.equal(saved.length,reviews.length);
   for(const move of reviews) assert.ok(saved.some(rule=>matchesCorrection(move,stops,'24',rule)));
+});
+
+test('every reason gets a complete explanation alone and in any combination', () => {
+  const { routeCorrectionReasons } = load(path.resolve('utils/route-correction-evidence.ts'));
+  const codes = Object.keys(routeCorrectionReasons);
+  const stops = ['A','Residential','Warehouse'].map(name=>({id:name,name}));
+  const move = {before:[0,2,1],after:[0,1,2],moved:1,cells:[[3800,-10800],[3801,-10800],[3802,-10800]]};
+  for (let mask=1; mask < 2**codes.length; mask++) {
+    const reasons = codes.filter((_,i)=>mask & (1<<i));
+    const text = correctionExplanation(reasons);
+    assert.ok(text.length < 300 && text.endsWith('.'), text);
+    assert.ok(!text.includes('undefined'));
+    if (reasons.length === 1) {
+      const rule = draftCorrectionRule({explanation:routeCorrectionReasons[reasons[0]]},{...move,reasons},'test',stops);
+      assert.equal(rule.text,text);
+      assert.notEqual(text,routeCorrectionReasons[reasons[0]]);
+      assert.deepEqual(Array.from(rule.exampleOrder),['Residential','Warehouse']);
+    }
+  }
+});
+
+test('Residential 9 to 8 is about positioning here unless setup is explicitly selected', () => {
+  const stops = ['A','B','C','Bill','Deliveries','F','G','Residential','Warehouse','Park','K'].map(name=>({id:name,name}));
+  const move = {before:[0,1,2,3,4,5,6,8,7,9,10],after:stops.map((_,i)=>i),moved:7,
+    cells:stops.map((_,i)=>[3800+i,-10800])};
+  for (const extra of [[],['right-turn'],['right-turn','road-flow']]) {
+    const reasons = ['vehicle-positioning',...extra];
+    for (const proposal of [null,{explanation:'Approach eastbound for driver-side backing and easier access to the next stop.'}]) {
+      const rule = draftCorrectionRule(proposal,{...move,reasons},'res',stops);
+      assert.deepEqual(Array.from(rule.exampleOrder),['Residential','Warehouse']);
+      assert.match(rule.text,/backing or maneuvering at this delivery/);
+      assert.doesNotMatch(rule.text,/eastbound|driver-side|previous|next|warehouse/i);
+      if (extra.length) assert.match(rule.text,/right turn/);
+    }
+  }
+  assert.match(correctionExplanation(['vehicle-positioning','next-stop-setup']),/this delivery.*previous stop/);
 });

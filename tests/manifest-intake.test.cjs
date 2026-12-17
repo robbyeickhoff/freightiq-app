@@ -496,3 +496,24 @@ test('a blank manifest title uses only a resolved FreightIQ name and preserves t
  assert.equal(accepted.name,'');
  assert.equal(accepted.shipments[0].consigneeName,'FHE USA LLC');
 });
+
+test('private grouping keeps ambiguous names, distinct care-of recipients and separate pins apart',()=>{
+ function row(i,suffix){
+   const name='Sample Mountain Equipment'+suffix;
+   const s=m.groupManifestPages([page(String(i),[shipment({consigneeName:name})])])[0];
+   return {...s,resolution:{id:'addr'+i,name,address:'120 North Main Street, Ouray, CO 81427',lat:38,lng:-108,freightIqStop:false}};
+ }
+ const a=row(1,''),b=row(2,' C/O North'),c=row(3,' C/O South');
+ assert.equal(m.coalesceManifestStops([a,b]).length,1);
+ assert.equal(m.coalesceManifestStops([a,b,c]).length,2);
+ const confirmed={...b,reviewed:true};
+ for(const rows of [[a,confirmed],[confirmed,a]]){
+   const [merged]=m.coalesceManifestStops(rows);
+   assert.equal(merged.id,rows[0].id);
+   assert.equal(merged.resolution.id,confirmed.resolution.id);
+   assert.equal(merged.shipments.length,2);
+ }
+ assert.equal(m.coalesceManifestStops([a,{...b,resolution:{...b.resolution,lat:38.01}}]).length,2);
+ b.shipments[0].consigneeReviewState='needs_review';
+ assert.equal(m.coalesceManifestStops([a,b]).length,2);
+});

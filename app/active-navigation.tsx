@@ -530,11 +530,11 @@ function RoutePreview({ choices, previewStops, starting, backLabel, onCancel, on
           );
         })}
         <View style={styles.previewActions}>
+          <DestinationBackButton label={backLabel} onPress={onCancel}
+            style={{ borderColor: colors.accentStrong, backgroundColor: colors.surface }} />
           <AppButton size="compact" disabled={starting} onPress={() => onStart(selected)}>
             {starting ? "Starting Navigation…" : "Start Navigation"}
           </AppButton>
-          <DestinationBackButton label={backLabel} onPress={onCancel}
-            style={{ borderColor: colors.accentStrong, backgroundColor: colors.surface }} />
         </View>
       </View>
       <Modal transparent visible={stepsOpen} animationType="slide" onRequestClose={() => setStepsOpen(false)}>

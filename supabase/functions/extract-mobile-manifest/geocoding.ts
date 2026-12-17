@@ -1,4 +1,4 @@
-import { alternateNumberedStreet, cleanLocationSearchQuery, differsOnlyByStreetType, normalizeStreet, sameGeocodedStreet, sameStreetAddress, savedAddressReview, streetTypeParts } from "../_shared/address-identity.ts";
+import { alternateNumberedStreet, cleanLocationSearchQuery, differsOnlyByStreetType, normalizeStreet, omittedStreetType, sameGeocodedStreet, sameStreetAddress, savedAddressReview, streetTypeParts } from "../_shared/address-identity.ts";
 
 type Address = { street: string; city: string; state: string; postalCode: string };
 type Dependencies = { fetch: typeof fetch; token: string; signal: AbortSignal; reserve: () => Promise<boolean> };
@@ -42,7 +42,10 @@ function numberedHighway(street: string, region: string) {
     stateCode + " hwy", stateCode + " rte", stateName + " hwy", stateName + " rte"].includes(label)) {
     family = name + " Highway";
   } else return;
-  return { house, family, number, direction, unit: unit.join(" unit "),
+  // The expanded state name is a retry hint only. An unqualified highway
+  // number does not tell us which system owns it.
+  const generic = label === "hwy" || label === "rte";
+  return { house, family, generic, number, direction, unit: unit.join(" unit "),
     expanded: [house, family, number, direction, ...unit.flatMap(value => ["unit", value])].filter(Boolean).join(" ") };
 }
 
@@ -87,7 +90,8 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
     const street = unit ? `${base} unit ${unit}` : base;
     const mappedHighway = highway ? numberedHighway(street, a.state) : undefined;
     const sameHighway = highway && mappedHighway && highway.house === mappedHighway.house &&
-      highway.family === mappedHighway.family && highway.number === mappedHighway.number &&
+      (highway.generic || mappedHighway.generic || highway.family === mappedHighway.family) &&
+      highway.number === mappedHighway.number &&
       (!highway.direction || !mappedHighway.direction || highway.direction === mappedHighway.direction) &&
       (!highway.unit || !mappedHighway.unit || highway.unit === mappedHighway.unit);
     if (correction) {
@@ -105,7 +109,12 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
     if (p.match_code?.address_number !== "matched") return;
     // Keep the verified input alias for existing app builds' street check.
     // The display address still uses the provider's full address.
-    return { p, point, street: sameHighway || correction ? a.street : street, identityStreet: mappedHighway?.expanded ?? street };
+    const highwayAlias = !!(highway && mappedHighway && (highway.generic !== mappedHighway.generic));
+    const suffixAlias = !highway && omittedStreetType(a.street, street);
+    const qualifiersAgree = !highway || (mappedHighway?.direction === highway.direction && mappedHighway?.unit === highway.unit);
+    return { p, point, highwayAlias, suffixAlias, qualifiersAgree,
+      street: sameHighway || correction ? a.street : street,
+      identityStreet: mappedHighway && !mappedHighway.generic ? mappedHighway.expanded : street };
   }
   function local(f: Feature) {
     const c = core(f);
@@ -181,10 +190,23 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
       ...(localityReviewRequired ? { localityReviewRequired: true } : {}),
       ...point, freightIqStop: false, localityVerified: true });
     const locality = { city: a.city, region: a.state, postal };
+    // Require actual agreeing locality fields for newly accepted labels.
+    const resultZip = text(p.context?.postcode?.name).split("-")[0];
+    const region = p.context?.region;
+    const verifiedAlias = (c.highwayAlias || c.suffixAlias) && c.qualifiersAgree &&
+      (!highway || highway.generic) &&
+      ["high", "exact"].includes(p.match_code?.confidence) &&
+      p.match_code?.street === "matched" && p.match_code?.place === "matched" &&
+      text(p.context?.place?.name).toLowerCase() === a.city.trim().toLowerCase() &&
+      (text(region?.region_code).toLowerCase() === a.state.trim().toLowerCase() ||
+        text(region?.name).toLowerCase() === a.state.trim().toLowerCase()) &&
+      (!postal || (p.match_code?.postcode === "matched" && lookupPostal === resultZip));
     const streetChange = !highway && savedAddressReview({ ...locality, street: a.street }, { ...locality, street });
     const streetTypo = sameStreetAddress(a.street, street, true) && !sameStreetAddress(a.street, street);
-    if (!correction && !localityReviewRequired && !streetChange && !streetTypo && ["rooftop", "parcel", "point"].includes(p.coordinates?.accuracy) &&
+    const compatible = c.highwayAlias || c.suffixAlias ? verifiedAlias : !streetChange && !streetTypo;
+    if (!correction && !localityReviewRequired && compatible && c.qualifiersAgree && ["rooftop", "parcel", "point"].includes(p.coordinates?.accuracy) &&
       ["exact", "high", "medium"].includes(p.match_code?.confidence)) preciseIds.push(id);
   }
+  if (candidates.length !== 1) preciseIds.length = 0;
   return { candidates, ...(!candidates.length && postalCenter ? { searchCenter: postalCenter } : {}), precise: preciseIds.length === 1, autoCandidateId: preciseIds.length === 1 ? preciseIds[0] : null };
 }

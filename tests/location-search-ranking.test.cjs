@@ -124,3 +124,17 @@ test('nearby saved FHE outranks public spelling variations but an exact address 
     assert.equal(rank([...results,exact],query)[0].id,'exact');
   }
 });
+
+test('split names respect exact spelling, unrelated endings, chain proximity and numeric boundaries',()=>{
+ const target=row('joined','freightiq',300000,'Summit Outdoor Firepits');
+ const exact=row('exact','freightiq',310000,'Summit Outdoor Fire Pits');
+ const other=row('other','freightiq',50,'Summit Outdoor Supply');
+ assert.equal(rank([other,target],'Summit Outdoor Fire P')[0].id,'joined');
+ assert.equal(rank([other,target,exact],'Summit Outdoor Fire Pits')[0].id,'exact');
+ assert.equal(rank([other,target],'Summit Outdoor Fire Pump')[0].id,'other');
+ for(const query of ['Walmart','Home Depot']){
+   const chain=[row('far','freightiq',300000,query),row('near','freightiq',3000,query)];
+   assert.equal(rank(chain,query)[0].id,'near');
+ }
+ assert.equal(c.exports.locationTextMatch('Shop 121','', 'Shop 12 1'),0);
+});

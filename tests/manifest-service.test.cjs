@@ -317,3 +317,21 @@ test('manifest lookup offers a misspelled saved stop for confirmation even when 
   assert.equal(row.issue,'Choose a delivery location.');
  }
 });
+
+test('an uncertain name permits a precise private address but never authorizes a shared identity',async()=>{
+ const t=service(), signal=new AbortController().signal;
+ const stop={...t.stop,shipments:[{...t.stop.shipments[0],consigneeName:t.stop.name,consigneeReviewState:'needs_review'}]};
+ const located=await t.out.resolveManifestStop(stop,signal);
+ assert.equal(located.resolution.id,t.point.id);
+ assert.equal(t.intake.manifestNameNeedsReview(located),true);
+ assert.equal(t.intake.manifestNeedsReview(located),false);
+ const saved={...t.point,id:'shared',name:t.stop.name,freightIqStop:true};
+ t.setSaved([saved]);
+ const refreshed=await t.out.resolveManifestStop(located,signal);
+ assert.equal(refreshed.resolution,undefined);
+ assert.equal(t.intake.manifestNeedsReview(refreshed),true);
+ assert.equal(t.intake.selectManifestMatch(located,[saved]),undefined);
+ t.setSaved([]);
+ const uncertain={...stop,shipments:[{...stop.shipments[0],addressReviewState:'needs_review'}]};
+ assert.equal((await t.out.resolveManifestStop(uncertain,signal)).resolution,undefined);
+});

@@ -63,6 +63,8 @@ export async function searchSavedStops<T extends { id: string; address?: string 
         if (signal?.aborted) return primary;
         verified = candidates.filter(row => types.compare(row.address) === "exact");
         variations.push(...candidates.filter(variation));
+        if (!primary.length && !verified.length && !variations.length && !alternatives.length)
+          variations.push(...candidates.filter(row => types.unfinishedTypeMatch(row.address)));
       } catch {
         // Preserve earlier results and avoid further requests on failure.
         break;

@@ -86,7 +86,14 @@ test(
         (await db.query("select count(*)::int as n from public.mfi_reports")).rows[0].n,
         1,
       );
-      await apply(ids(), "report", { notes: "Second" }, { report: null }, report);
+      // Editing started against a phone snapshot. Only its exact receipt
+      // reconciles the temporary ID once the earlier save has completed.
+      const local = { report: { ...posted.state.report, id: report, updated_at: "2026-12-16T15:30:00Z" } };
+      await assert.rejects(apply(ids(), "report", { notes: "Second" }, local), e => e.code === "PT409");
+      await assert.rejects(apply(ids(), "report", { notes: "Second" }, local, ids()), e => e.code === "PT409");
+      await apply(ids(), "report", { notes: "Second" }, local, report);
+      // An intervening update must still win over a stale receipt.
+      await assert.rejects(apply(ids(), "report", { notes: "Stale" }, local, report), e => e.code === "PT409");
       assert.equal(
         (await db.query("select notes from public.mfi_reports")).rows[0].notes,
         "Second",

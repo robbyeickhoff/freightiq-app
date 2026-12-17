@@ -10,14 +10,20 @@ import { AppCard } from "@/components/ui/app-card";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { displayStopName } from "@/utils/address-display";
-import { routeCorrectionReasons, type ReviewMove, type RouteCorrectionReason } from "@/utils/route-correction-evidence";
+import { routeCorrectionReasons as reasonCodes, type ReviewMove, type RouteCorrectionReason } from "@/utils/route-correction-evidence";
 import type { CorrectionReviewRecord } from "@/utils/route-correction-review";
 import { submitPilotCorrection } from "@/utils/route-learning-pilot";
-import { draftCorrectionRule, matchesCorrection, type ConfirmedSequenceRule } from "@/utils/confirmed-sequence-rules";
+import { correctionExplanation, draftCorrectionRule, matchesCorrection, type ConfirmedSequenceRule } from "@/utils/confirmed-sequence-rules";
 import { saveConfirmedSequenceRule } from "@/utils/confirmed-sequence-rule-storage";
 import { learningCell } from "@/utils/route-learning-scope";
 import { requestSequenceRule, sequenceAIEnabled } from "@/utils/sequence-ai-client";
 import type { TodayRouteStop } from "@/utils/todays-route";
+
+// Keep the historical reason labels used by correction exports unchanged.
+const routeCorrectionReasons = {
+  ...reasonCodes,
+  "vehicle-positioning": "Vehicle positioning – Better backing or maneuvering",
+};
 
 export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canShare, onBackToSequence, onClose }: {
   stops: TodayRouteStop[];
@@ -132,15 +138,11 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
       if (rule) {
         if (!matchesCorrection(move, stops, move.moved, rule)) return setMessage(mismatch);
         positionDraftPreview.current = true;
-        // Internal stop identifiers in generated prose can look like route positions.
-        const mentionsStopNumber = /\bstops?\s*(?:(?:no\.?|numbers?)\s*|#\s*)?(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b|\b\d+(?:st|nd|rd|th)\s+stop\b/i.test(rule.text);
-        const explanation = mentionsStopNumber
-          ? evidence.reasons.map(reason => routeCorrectionReasons[reason]).join(" · ")
-          : rule.text;
-        setDraft({ ...rule, text: explanation });
+        setDraft(rule);
       } else {
-        if (canShare) setReviewReasonsOnly(true);
-        else setMessage("A rule draft is unavailable. Try again or skip to keep today’s order.");
+        // Explain the move even when it cannot become a recurring preference.
+        positionDraftPreview.current = true;
+        setReviewReasonsOnly(true);
       }
     } finally {
       setPendingAction(null);
@@ -332,19 +334,25 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
                                 </View>
                               </View>
                             ) : reviewReasonsOnly ? (
-                              <View style={{ padding: Spacing.md, gap: Spacing.sm }}>
-                                <Text style={text}>Review your reasons</Text>
+                              <View ref={draftPreviewRef} collapsable={false}
+                                onLayout={() => requestAnimationFrame(revealDraftPreview)}
+                                style={{ padding: Spacing.md, gap: Spacing.sm }}>
+                                <Text style={text}>{sequenceAIEnabled ? "Review this move" : "Review your reasons"}</Text>
+                                <Text style={text}>{correctionExplanation(reasons)}</Text>
                                 <Text style={{ ...text, color: colors.textSecondary }}>
-                                  {sequenceAIEnabled ? "We couldn’t draft a rule this time. Your reasons are still selected." : "Review the reasons you selected before sending."}
+                                  This change applies to today’s route. It won’t repeat automatically.
                                 </Text>
-                                {reasons.map(reason => <Text key={reason} style={text}>{routeCorrectionReasons[reason]}</Text>)}
                                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: Spacing.sm }}>
                                   {sequenceAIEnabled ? (
                                     <AppButton size="compact" variant="secondary" disabled={saving}
                                       onPress={() => void draftRule()}>Try Again</AppButton>
                                   ) : null}
+                                  {canShare ? (
+                                    <AppButton size="compact" variant="secondary" disabled={saving}
+                                      onPress={() => void sendForReview()}>Send Reasons for Review</AppButton>
+                                  ) : null}
                                   <AppButton size="compact" variant="secondary" disabled={saving}
-                                    onPress={() => void sendForReview()}>Send Reasons for Review</AppButton>
+                                    onPress={() => finishMove(key, "Today Only")}>Today Only</AppButton>
                                   <AppButton size="compact" variant="secondary" disabled={saving}
                                     onPress={() => { setReviewReasonsOnly(false); setMessage(""); }}>Edit Reasons</AppButton>
                                 </View>
