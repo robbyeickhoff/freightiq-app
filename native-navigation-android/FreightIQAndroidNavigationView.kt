@@ -152,9 +152,18 @@ private fun verifiedSpeedLimit(location: Location, segments: List<AndroidVerifie
 }
 
 class AndroidGuidanceRequest : Record {
+  @Field var homeBase: Boolean = false
   @Field var id: String = ""
   @Field var stopId: String = ""
   @Field var preview: Boolean = false
+  // The first routing waypoint can be on the address street, away from the delivery pin.
+  @Field var latitude: Double = Double.NaN
+  @Field var longitude: Double = Double.NaN
+  fun deliveryPin(stop: AndroidGuidanceStop): Point =
+    if (stop.id == stopId && latitude in -90.0..90.0 && longitude in -180.0..180.0)
+      Point.fromLngLat(longitude, latitude)
+    else Point.fromLngLat(stop.longitude, stop.latitude)
+
   @Field var originLatitude: Double = Double.NaN
   @Field var originLongitude: Double = Double.NaN
   @Field var stops: List<AndroidGuidanceStop> = emptyList()
@@ -488,6 +497,9 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   private var request: AndroidGuidanceRequest? = null
   private var activeRequest: AndroidGuidanceRequest? = null
   private var arrived = false
+  private var finishedHomeRequestId: String? = null
+  private var lastProgressAt = 0L
+  private var lastRestriction: String? = null
   private var firstNearbyFix: Long? = null
   private var lastNearbyFix: Long? = null
   private var requestedRouteId: Long? = null
@@ -556,6 +568,7 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   private val progressObserver = RouteProgressObserver { progress ->
     trackedRoadStep = null
     val current = activeRequest ?: return@RouteProgressObserver
+    if (current.preview || (arrived && current.homeBase)) return@RouteProgressObserver
     val leg = progress.currentLegProgress ?: return@RouteProgressObserver
     if (leg.legIndex != 0) return@RouteProgressObserver
     val step = leg.currentStepProgress
@@ -568,9 +581,19 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     val guidanceStep = nextStep ?: step?.step?.takeIf { it.maneuver()?.type() == "arrive" }
     val maneuver = guidanceStep?.maneuver()
     val arrow = maneuverIcon(maneuver)
+    val distance = formatDistance(step?.distanceRemaining?.toDouble())
+    val instruction = maneuver?.instruction().orEmpty()
+    if (instruction.isBlank()) {
+      if (lastNotificationContent != null) clearTurnNotification()
+    } else {
+      publishTurnNotification(instruction, distance, arrow)
+    }
+    // Background guidance still owns notifications, location and arrival.
+    // Do not queue screen work for a paused React Native surface.
+    if (!hasWindowFocus() || windowVisibility != VISIBLE) return@RouteProgressObserver
     maneuverArrow.text = arrow
     maneuverArrow.visibility = if (arrow.isEmpty()) GONE else VISIBLE
-    turnDistance.text = formatDistance(step?.distanceRemaining?.toDouble())
+    turnDistance.text = distance
     turnDistance.visibility = if (turnDistance.text.isEmpty()) GONE else VISIBLE
     val turnLabel = abbreviatedRoadText(guidanceStep?.let(::stepLabel).orEmpty())
     instructions.text = android.text.SpannableString(turnLabel).apply {
@@ -601,14 +624,16 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     val nearSection = lastPosition?.let { position -> current.restrictedRoad.any {
       TurfMeasurement.distance(position, it.toPoint(), "meters") <= 75
     } } == true
-    emit(current, "restriction", if (turnsOntoSection) "Upcoming road was flagged restricted"
-      else if (nearSection) "Flagged road section nearby" else "")
-    val instruction = maneuver?.instruction().orEmpty()
-    if (instruction.isBlank()) {
-      if (lastNotificationContent != null) clearTurnNotification()
-    } else {
-      publishTurnNotification(instruction, turnDistance.text.toString(), arrow)
+    val warning = if (turnsOntoSection) "Upcoming road was flagged restricted"
+      else if (nearSection) "Flagged road section nearby" else ""
+    if (warning != lastRestriction) {
+      lastRestriction = warning
+      emit(current, "restriction", warning)
     }
+    if (arrived) return@RouteProgressObserver
+    val now = android.os.SystemClock.elapsedRealtime()
+    if (lastProgressAt != 0L && now - lastProgressAt < 5_000L) return@RouteProgressObserver
+    lastProgressAt = now
     publishLegs(current, "progress", progress.navigationRoute, leg.durationRemaining, leg.distanceRemaining.toDouble())
   }
 
@@ -795,11 +820,12 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
           activeRequest?.originLongitude = rawLocation.longitude
         }
       }
-      val destination = activeRequest?.stops?.firstOrNull() ?: return
+      val current = activeRequest ?: return
+      val destination = current.stops.firstOrNull() ?: return
       if (arrived) return
       val timestamp = rawLocation.timestamp
       val position = Point.fromLngLat(rawLocation.longitude, rawLocation.latitude)
-      val target = Point.fromLngLat(destination.longitude, destination.latitude)
+      val target = current.deliveryPin(destination)
       if (System.currentTimeMillis() - timestamp !in 0L..5_000L ||
         (rawLocation.horizontalAccuracy ?: Double.NaN) !in 0.0..30.0 ||
         (rawLocation.speed ?: Double.NaN) !in 0.0..2.0 ||
@@ -819,6 +845,7 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     }
 
     override fun onNewLocationMatcherResult(locationMatcherResult: LocationMatcherResult) {
+      if (!hasWindowFocus() || windowVisibility != VISIBLE) return
       val request = activeRequest
       if (request != null && !request.preview) {
         val verified = latestSpeedLimitFix?.let { verifiedSpeedLimit(it, request.speedLimits) }
@@ -868,8 +895,21 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   private fun markArrival(state: String = "arrived") {
     val current = activeRequest ?: return
     if (arrived) return
+    if (current.preview) return
     arrived = true
     clearTurnNotification()
+    if (current.homeBase && current.stopId == "direct:home-base" && current.stops.singleOrNull()?.id == current.stopId) {
+      // Unregister observers outside the arrival callback. A new pickup takes precedence.
+      post {
+        if (activeRequest === current && request === current && arrived) {
+          finishedHomeRequestId = current.id
+          request = null
+          stop()
+          emit(current, state)
+        }
+      }
+      return
+    }
     emit(current, state)
   }
 
@@ -888,7 +928,7 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     val legCount = route.directionsRoute.legs().orEmpty().size
     stopMarkers.create(current.stops.take(legCount).map { stop ->
       CircleAnnotationOptions()
-        .withPoint(Point.fromLngLat(stop.longitude, stop.latitude))
+        .withPoint(current.deliveryPin(stop))
         .withCircleRadius(7.0)
         .withCircleColor("#3DB840")
         .withCircleStrokeColor("#FFFFFF")
@@ -1005,7 +1045,7 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   }
 
   fun setRequest(next: AndroidGuidanceRequest) {
-    if (request?.id == next.id) return
+    if (request?.id == next.id || finishedHomeRequestId == next.id) return
     request = next
     if (isAttachedToWindow) start(next)
   }
@@ -1070,6 +1110,8 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   }
 
   private fun stop() {
+    lastRestriction = null
+    lastProgressAt = 0L
     pendingRoutes = emptyList()
     routeStepsForList = emptyList()
     upcomingStart = 0

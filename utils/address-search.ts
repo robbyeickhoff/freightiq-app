@@ -1,7 +1,7 @@
 // Keep provider variations visible as candidates; never invent a destination or coordinates.
 import { streetTypeSearch } from "./saved-stop-address";
 import { ADDRESS_TERMS } from "./address-terms";
-import { alternateNumberedStreet, cleanLocationSearchQuery, normalizeAddressText, sameStreetAddress } from "./address-identity";
+import { alternateNumberedStreet, cleanLocationSearchQuery, directionalSearchStreet, normalizeAddressText, sameStreetAddress, streetDirectionChange } from "./address-identity";
 import { withoutNameApostrophes } from "./search-name";
 const expandedTerms: Record<string, string> = {};
 for (const [word, canonical] of Object.entries(ADDRESS_TERMS)) {
@@ -16,7 +16,11 @@ const roadTerms = Object.keys(ADDRESS_TERMS).filter(word =>
 const streetPattern = new RegExp(String.raw`^(\d+[a-z]?(?:-\d+)?\s+.+?\s+(?:${roadTerms.join("|")}))\.?(?=\s|,|$)(.*)$`, "i");
 function addressParts(query: string) {
   const match = query.trim().match(streetPattern);
-  if (match) return { street: match[1], locality: match[2], partial: false };
+  if (match) {
+    // Keep a post-direction with the street, outside the city/state comparison.
+    const suffix = match[2].match(/^\s+(?:ne|nw|se|sw|n|s|e|w|north|south|east|west|northeast|northwest|southeast|southwest)\.?(?=,|$)/i)?.[0] ?? "";
+    return { street: match[1] + suffix, locality: match[2].slice(suffix.length), partial: false };
+  }
   // Autocomplete often runs before a street type has been entered. Only
   // interpret an explicit house-number + compass-direction + street fragment.
   const partial = query.trim().match(/^(\d+[a-z]?(?:-\d+)?\s+(?:n|s|e|w|ne|nw|se|sw|north|south|east|west|northeast|northwest|southeast|southwest)\.?(?:\s+[a-z][a-z'’-]*(?:\s+[a-z][a-z'’-]*)*)?)(,.*)?$/i);
@@ -35,9 +39,7 @@ export function addressVariations(query: string): string[] {
   const parts = addressParts(query);
   if (!parts) return [];
   const expanded = normalize(parts.street);
-  // Only omit a direction directly after the house number. Never change house
-  // numbers, street names, unit numbers, or substitute the opposite direction.
-  const withoutDirection = expanded.replace(/^(\S+) (north|south|east|west|northeast|northwest|southeast|southwest) /, "$1 ");
+  const withoutDirection = normalize(directionalSearchStreet(parts.street));
   const fragment = expanded.replace(/^\S+ (north|south|east|west|northeast|northwest|southeast|southwest)(?: |$)/, "");
   // Before three street letters, expand S to South but do not drop direction.
   const variants = parts.partial
@@ -68,7 +70,8 @@ function matches(query: string, result: AddressSuggestion, partialVariation = fa
   const actualStreet = normalize(actual.street);
   if (expected.partial
     ? !actualStreet.startsWith(expectedStreet)
-    : !sameStreetAddress(expectedStreet, actualStreet, true)) return false;
+    : !sameStreetAddress(expectedStreet, actualStreet, true) &&
+      streetDirectionChange(expectedStreet, actualStreet) !== "moved") return false;
   const resultWords = new Set(normalize([
     result.full_address, result.place_formatted, result.context?.region?.region_code,
     result.context?.country?.country_code,
@@ -102,7 +105,8 @@ export async function searchAddressVariations(
     if (signal?.aborted) break;
     try {
       for (const result of await suggest(variation)) {
-        if (result.mapbox_id && !seen.has(result.mapbox_id) && matches(variation, result, addressParts(query)?.partial)) {
+        if (result.mapbox_id && !seen.has(result.mapbox_id) &&
+            (matches(query, result) || matches(variation, result, parts.partial))) {
           seen.add(result.mapbox_id);
           alternatives.push({ ...result, fallbackQuery: variation });
         }

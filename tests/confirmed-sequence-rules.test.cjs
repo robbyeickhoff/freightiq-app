@@ -173,8 +173,8 @@ test('Nextran 7 to 5 keeps its own reasons and editable order without generated 
   assert.equal((await readConfirmedSequenceRules('pixel-user'))[0].text,'Edited by the driver.');
 });
 
-const { confirmedMoves, recordSequenceMove, matchesFinalOrder } = load(path.resolve('utils/route-correction-evidence.ts'));
-const { matchesCorrection, draftCorrectionRule, correctionExplanation } = load(path.resolve('utils/confirmed-sequence-rules.ts'));
+const { confirmedMoves, sequenceSections, sectionLesson, recordSequenceMove, matchesFinalOrder } = load(path.resolve('utils/route-correction-evidence.ts'));
+const { matchesCorrection, matchesSection, draftCorrectionRule, correctionExplanation } = load(path.resolve('utils/confirmed-sequence-rules.ts'));
 
 test('Grand Junction: keep Nextran first and learn the final swap with FHE, never Nextran', () => {
   const original = ['A','B','C','D','Co-op','FHE','Nextran','Katia'];
@@ -303,6 +303,13 @@ for(const [size,depth] of [[5,2],[5,3],[4,4]]) {
             actual.push(move.moved+':'+b+a);
         }
       }
+      const sections = sequenceSections(original,order);
+      const restored=original.slice();
+      for (const section of sections.values()) restored.splice(section.start,section.after.length,...section.after);
+      assert.deepEqual(restored,order);
+      const changes = [...sections.values()].flatMap(({before,after}) =>
+        before.flatMap((a,i)=>before.slice(i+1).filter(b=>after.indexOf(a)>after.indexOf(b)).map(b=>b+a)));
+      assert.deepEqual(changes.sort(),expected.map(pair=>pair.slice(2)).sort());
       assert.deepEqual(actual.sort(),expected.sort(),JSON.stringify(steps));
     }
     walk(original,[],new Map());
@@ -366,4 +373,241 @@ test('Residential 9 to 8 is about positioning here unless setup is explicitly se
     }
   }
   assert.match(correctionExplanation(['vehicle-positioning','next-stop-setup']),/this delivery.*previous stop/);
+});
+
+test('all 782 paths to the Pixel route give one identical section and one rule without Firepits',async()=>{
+  const original=[...'12KFOACX9T'], target=[...'12KACOFX9T'];
+  const stops=target.map((id,i)=>({id,name:id,lat:39+i/10,lng:-108}));
+  const paths=[0,0,0,0,0], instructions=new Set();
+  let rule;
+  function walk(order,depth){
+    if (order.join('')===target.join('')){
+      paths[depth]++;
+      const sections=sequenceSections(original,order);
+      assert.equal(sections.size,1);
+      const [section]=sections.values();
+      assert.equal(section.before.join(''),'FOAC');
+      assert.equal(section.after.join(''),'ACOF');
+      const move=sectionLesson(section,['F']);
+      assert.equal(move.before.join(''),'KOACX');
+      assert.equal(move.after.join(''),'KACOX');
+      const subset=stops.filter(s=>move.after.includes(s.id));
+      const index=id=>move.after.indexOf(id);
+      rule=draftCorrectionRule(null,{
+        before:move.before.map(index),after:move.after.map(index),
+        cells:subset.map(s=>[Math.floor(s.lat*100),-10800]),moved:1,reasons:['road-flow','right-turn']
+      },'section',subset);
+      assert.ok(rule && matchesSection(move,subset,rule));
+      assert.equal(matchesSection(move,stops,rule),false);
+      assert.equal(matchesSection(move,subset,{...rule,exampleOrder:['F','O']}),false);
+      instructions.add(JSON.stringify(rule));
+    }
+    if(depth===4)return;
+    for(let from=3;from<=6;from++)for(let to=3;to<=6;to++){
+      if(from===to)continue;
+      const next=order.slice();
+      next.splice(to,0,...next.splice(from,1));
+      walk(next,depth+1);
+    }
+  }
+  walk(original,0);
+  assert.deepEqual(paths,[0,0,2,52,728]);
+  assert.equal(instructions.size,1);
+  assert.deepEqual([...rule.exampleOrder],['A','C','O']);
+  await saveConfirmedSequenceRule('section-owner',rule);
+  const saved=await readConfirmedSequenceRules('section-owner');
+  const route=original.filter(id=>id!=='F').map(id=>stops.find(s=>s.id===id));
+  const replay=applyConfirmedSequenceRule(route,saved,undefined,undefined,()=>true);
+  assert.deepEqual(Array.from(replay.order,s=>s.id),target.filter(id=>id!=='F'));
+  assert.equal(original.join(''),'12KFOACX9T');
+});
+
+test('independent sections stay separate, including adjacent swaps, undo and Back to Sequence',()=>{
+  const original=[...'ABCDEFGH'], final=[...'ACBEDFGH'];
+  const sections=sequenceSections(original,final);
+  const [first,second]=sections.values();
+  assert.deepEqual([first.start,second.start],[1,3]);
+  assert.equal(sectionLesson(first,[]).after.join(''),'ACBF');
+  assert.equal(sectionLesson(first,['C']),undefined);
+  assert.equal(sectionLesson(first,['B','C']),undefined);
+  const handled=new Set([sections.keys().next().value]);
+  assert.deepEqual([...sequenceSections(original,final,handled).values()],[second]);
+  assert.equal(sequenceSections(original,original).size,0);
+  assert.equal(sequenceSections(original,[...'ABCDEFFH']).size,0);
+  assert.equal(sequenceSections(original,[...'ABCDEFGHI']).size,0);
+  assert.equal(sequenceSections(original,[...'ABCDEXGH']).size,0);
+});
+
+test('a two-stop lesson after exclusions can be saved locally without the excluded stop',()=>{
+  const [section]=sequenceSections([...'ABC'],[...'CBA']).values();
+  const move=sectionLesson(section,['B']);
+  const stops=move.after.map(id=>({id,name:id,lat:39,lng:-108}));
+  const rule=draftCorrectionRule(null,{before:[1,0],after:[0,1],moved:0,
+    cells:[[3900,-10800],[3900,-10800]],reasons:['road-flow']},'two',stops);
+  assert.ok(rule && matchesSection(move,stops,rule));
+  assert.deepEqual([...rule.stopOrder.preferred],['stop:C','stop:A']);
+});
+
+test('one 25-stop change fits a single personal rule and survives reload',async()=>{
+  const original=Array.from({length:25},(_,i)=>String(i));
+  const final=['24',...original.slice(0,24)];
+  const [section]=sequenceSections(original,final).values();
+  const move=sectionLesson(section,[]);
+  const stops=final.map(id=>({id,name:id,lat:39,lng:-108}));
+  const rule=draftCorrectionRule(null,{before:original.map(id=>final.indexOf(id)),
+    after:final.map((_,i)=>i),cells:stops.map(()=>[3900,-10800]),moved:0,reasons:['road-flow']},'full',stops);
+  assert.ok(rule && matchesSection(move,stops,rule));
+  await saveConfirmedSequenceRule('full-route',rule);
+  const [saved]=await readConfirmedSequenceRules('full-route');
+  assert.deepEqual([...saved.exampleOrder],final);
+  assert.ok(matchesSection(move,stops,saved));
+});
+
+test('two-stop route and filtered pair can be reported without directional evidence',async()=>{
+  const writes=[],exports={};
+  const supabase={from:table=>({upsert:row=>({abortSignal:async()=>{
+    assert.equal(table,'route_learning_reports');
+    writes.push(row);
+    return {error:null};
+  }})})};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('utils/route-learning-pilot.ts','utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS},
+  }).outputText,{exports,process:{env:{EXPO_PUBLIC_ROUTE_LEARNING_PILOT:'1'}},
+    require:name=>name==='./supabase'?{supabase}:load(path.resolve('utils',name+'.ts'))});
+  const ids=['A','B'],chosen=['B','A'];
+  const [section]=sequenceSections(ids,chosen).values();
+  assert.equal(sectionLesson(section,[]).after.join(''),'BA');
+  const record={suggestedIds:ids,chosenIds:chosen,reason:'road-flow',routeKey:'test',recordedAt:'today',
+    stops:[{id:'A',lat:39,lng:-108},{id:'B',lat:40,lng:-108}]};
+  const signal=new AbortController().signal;
+  assert.ok(await exports.submitPilotCorrection(record,signal,{flow:{}}));
+  record.stops[1].lat=39;
+  assert.ok(await exports.submitPilotCorrection(record,signal));
+  assert.deepEqual([...writes[0].after_cells],[4000,-10800,3900,-10800]);
+  assert.deepEqual([...writes[1].manual_after_order],[2,1]);
+  assert.equal(await exports.submitPilotCorrection({...record,chosenIds:ids},signal),false);
+  assert.equal(await exports.submitPilotCorrection({...record,chosenIds:['B','B']},signal),false);
+  assert.equal(writes.length,2);
+  for(const row of writes) for(const key of ['candidate_cells','candidate_flow','reviewed_scope'])
+    assert.ok(!(key in row));
+});
+
+// Exercise the real prompt handlers with local-only storage and review doubles.
+function reviewPrompt(order, ai = true, options = {}) {
+  const slots = [], calls = [], exports = {};
+  let cursor;
+  function useState(initial) {
+    const i = cursor++;
+    if (!(i in slots)) slots[i] = typeof initial === 'function' ? initial() : initial;
+    return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
+  }
+  const jsx = (type, props) => typeof type === 'function' ? type(props) : props;
+  const modules = {
+    react: { useState, useRef: value => useState({ current: value })[0] },
+    'react/jsx-runtime': { jsx, jsxs: jsx },
+    'react-native': { Platform: {}, StyleSheet: { create: x => x }, Keyboard: { dismiss() {} },
+      useWindowDimensions: () => ({ width: 360, fontScale: 1 }) },
+    'expo-crypto': { randomUUID: () => 'test' },
+    '@/context/theme-context': { useAppTheme: () => ({ colors: {} }) },
+    '@/constants/theme': { Typography: {}, Spacing: {} },
+    '@/utils/address-display': { displayStopName: x => x },
+    '@/utils/sequence-ai-client': { sequenceAIEnabled: ai, requestSequenceRule: async () => undefined },
+    '@/utils/confirmed-sequence-rule-storage': { saveConfirmedSequenceRule: async (_, rule) => {
+      calls.push(rule); return { saved: true };
+    } },
+    '@/utils/route-learning-pilot': { submitPilotCorrection: async record => { calls.push(record); return true; } },
+  };
+  const file = 'components/sequence-correction-prompt.tsx';
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    fileName: file, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText, { exports, AbortController, setTimeout, clearTimeout,
+    require: key => modules[key] ?? (key.startsWith('@/utils/') ? load(path.resolve(key.slice(2)+'.ts')) : {}) });
+  const stops = [...order].map(id => ({ id, name: id, lat: 39, lng: -108 }));
+  const moves = sequenceSections([...order].sort(), [...order]);
+  function find(label) {
+    cursor = 0;
+    const queue = [exports.SequenceCorrectionPrompt({ stops, moves, canShare: true, ...options })];
+    while (queue.length) {
+      const item = queue.shift();
+      if (!item || typeof item !== 'object') continue;
+      if ([item.label, item.children, item.accessibilityLabel].includes(label)) return item;
+      queue.push(...[item.children].flat(Infinity));
+    }
+  }
+  async function press(label) {
+    const control = find(label);
+    assert.ok(control?.onPress && !control.disabled, label);
+    control.onPress();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  return { find, press, calls, stops };
+}
+
+test('two changed stops never offer Edit Stops, even with nearby context', async () => {
+  const { press, find } = reviewPrompt('ACBD');
+  await press('Stops 2–3');
+  assert.ok(!find('Edit Stops'));
+  await press('Better road flow');
+  await press('Draft a Rule');
+  assert.ok(find('Review your rule'));
+  assert.ok(!find('Edit Stops'));
+});
+
+test('default review keeps the full changed sequence without a stop picker', async () => {
+  for (const ai of [true, false]) {
+    const { press, find, calls } = reviewPrompt('BCA', ai);
+    await press('Stops 1–3');
+    assert.ok(!find('Edit Stops') && !find('Choose Stops for Rule'));
+    await press('Better road flow');
+    await press(ai ? 'Draft a Rule' : 'Review Reasons');
+    assert.ok(!find('Edit Stops') && !find('Update Review'));
+    assert.ok(find('Edit Reasons') && find('Today Only'));
+    assert.equal(calls.length, 0);
+    if (ai) {
+      await press('Save for Me');
+      assert.deepEqual([...calls[0].stopOrder.preferred], ['stop:B','stop:C','stop:A']);
+    } else {
+      await press('Send Reasons for Review');
+      assert.equal(calls[0].chosenIds.join(''), 'BCA');
+    }
+  }
+});
+
+test('review edits are reversible, preserve wording and only save the remaining order', async () => {
+  const { press, find, calls, stops } = reviewPrompt('BCA', true, { allowStopEditing: true });
+  await press('Stops 1–3');
+  assert.ok(!find('Edit Stops') && !find('Choose Stops for Rule'));
+  await press('Better road flow');
+  await press('Draft a Rule');
+  const input = 'Why you changed the order';
+  find(input).onChangeText('My wording');
+  await press('Edit Stops');
+  assert.ok(['A','B','C'].every(id => find(id).checked));
+  assert.ok(!find('Save for Me') && !find('Send for Review'));
+  await press('A');
+  assert.ok(find('Update Review').disabled);
+  await press('Cancel');
+  await press('Edit Stops');
+  assert.ok(find('A').checked);
+  await press('C');
+  await press('Update Review');
+  assert.equal(find(input).value, 'My wording');
+  assert.equal(calls.length, 0);
+  await press('Edit Stops');
+  assert.equal(find('C').checked, false);
+  await press('Cancel');
+  await press('Save for Me');
+  assert.deepEqual([...calls[0].stopOrder.preferred], ['stop:B','stop:A']);
+  assert.equal(stops.map(s => s.id).join(''), 'BCA');
+});
+
+test('review submissions use only checked stops with or without AI drafting', async () => {
+  for (const ai of [true, false]) {
+    const { press, calls } = reviewPrompt('CBA', ai, { allowStopEditing: true });
+    for (const action of ['Stops 1–3','Better road flow', ai ? 'Draft a Rule' : 'Review Reasons',
+      'Edit Stops','B','Update Review',ai ? 'Send for Review' : 'Send Reasons for Review']) await press(action);
+    assert.equal(calls[0].chosenIds.join(''), 'CA');
+    assert.equal(calls[0].suggestedIds.join(''), 'AC');
+    assert.equal(calls[0].stops.map(s => s.id).join(''), 'CA');
+  }
 });

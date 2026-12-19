@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/text-input";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
@@ -11,7 +12,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
+  type TextInput as NativeTextInput,
   View,
 } from "react-native";
 import { SettingsAction, SettingsDetail, SettingsHeading, settingsContent } from "@/components/ui/settings-detail";
@@ -33,7 +34,7 @@ export default function DeleteAccountScreen() {
   const [confirmationText, setConfirmationText] = useState("");
   const [deleting, setDeleting] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
-  const confirmationInputRef = useRef<TextInput>(null);
+  const confirmationInputRef = useRef<NativeTextInput>(null);
   const confirmationYRef = useRef(0);
 
   function beginConfirmation() {

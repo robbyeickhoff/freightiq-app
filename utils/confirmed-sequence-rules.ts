@@ -31,14 +31,14 @@ export function parseConfirmedSequenceRule(value: unknown): ConfirmedSequenceRul
       !Number.isInteger(rule.maxExtraSeconds) || rule.maxExtraSeconds < 0 || rule.maxExtraSeconds > 120) return;
   const settings = { id: rule.id, text: rule.text.trim(), enabled: rule.enabled, maxExtraSeconds: rule.maxExtraSeconds,
     ...(Array.isArray(rule.exampleOrder) && rule.exampleOrder.length >= 2 &&
-      rule.exampleOrder.length <= 23 && rule.exampleOrder.every(name => typeof name === "string")
+      rule.exampleOrder.length <= 25 && rule.exampleOrder.every(name => typeof name === "string")
       ? { exampleOrder: rule.exampleOrder } : {}) };
   if (rule.stopOrder !== undefined) {
     const order = rule.stopOrder;
     if (!order || (order.approach !== null && !validCell(order.approach)) ||
         (order.exit !== null && !validCell(order.exit)) ||
         !Array.isArray(order.original) || !Array.isArray(order.preferred) ||
-        order.original.length < 2 || order.original.length > 23 ||
+        order.original.length < 2 || order.original.length > 25 ||
         order.original.length !== order.preferred.length ||
         !order.original.every(key => typeof key === "string" && key.length > 0 && key.length <= 2048) ||
         new Set(order.original).size !== order.original.length ||
@@ -113,6 +113,20 @@ export function draftRouteFlowRule(
 export function matchesCorrection(move: SequenceMove, stops: TodayRouteStop[], moved: string, rule?: ConfirmedSequenceRule) {
   const final = stops.map(stop => stop.id);
   if (!matchesFinalOrder(move, final, moved)) return false;
+  return matchesRuleInstruction(move, stops, rule);
+}
+
+export function matchesSection(move: SequenceMove, stops: TodayRouteStop[], rule?: ConfirmedSequenceRule) {
+  const ids = stops.map(s => s.id);
+  if (ids.length < 2 || ids.length > 25 || new Set(ids).size !== ids.length ||
+      !sameDeliveryOrder(move.after, ids) || sameDeliveryOrder(move.before, ids) ||
+      move.before.length !== ids.length || new Set(move.before).size !== ids.length ||
+      move.before.some(id => !ids.includes(id))) return false;
+  return matchesRuleInstruction(move, stops, rule);
+}
+
+function matchesRuleInstruction(move: SequenceMove, stops: TodayRouteStop[], rule?: ConfirmedSequenceRule) {
+  const final = stops.map(stop => stop.id);
   if (!rule) return true; // Reasons only
   const index = (id: string) => final.indexOf(id);
   const expected = draftRouteFlowRule({ explanation: rule.text }, {
@@ -176,7 +190,7 @@ export function draftCorrectionRule(
   const { before, after, moved, reasons, cells } = evidence;
   const validOrder = (order: number[]) => order.length === stops.length &&
     new Set(order).size === stops.length && order.every(i => Number.isInteger(i) && i >= 0 && i < stops.length);
-  if (stops.length < 3 || stops.length > 25 || cells.length !== stops.length ||
+  if (stops.length < 2 || stops.length > 25 || cells.length !== stops.length ||
       !validOrder(before) || !validOrder(after) || before.indexOf(moved) === after.indexOf(moved) ||
       !reasons.length || reasons.some(reason => !Object.hasOwn(routeCorrectionReasons, reason))) return;
   const generated = draftRouteFlowRule(proposal, evidence, id, stops);

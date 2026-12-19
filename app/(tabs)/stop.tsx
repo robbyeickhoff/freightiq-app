@@ -1,9 +1,11 @@
+import { IntelExitContext, IntelExitPrompt, MapPreviewContext } from "@/components/intel-exit";
+import { TextInput } from "@/components/ui/text-input";
 import { useDisclosureScroll } from "@/hooks/use-disclosure-scroll";
 import { stopReportTargets } from "@/utils/stop-report-targets";
 import { StatusBar } from "expo-status-bar";
 import { MapIcon } from "../../components/MapIcon";
 import { rememberRecentStop } from "@/utils/recent-stops";
-import { hasTemporaryReportId, loadStopChanges } from "@/utils/stop-sync-queue";
+import { hasTemporaryReportId, loadStopChanges, pendingReportSnapshot } from "@/utils/stop-sync-queue";
 import { PendingStopStatus, reopenSyncReview } from "@/components/stop-sync-status";
 import { saveStopChange } from "@/utils/stop-sync";
 import { STOP_MARKER_ANCHOR, StopMapMarker, DeliveryZoneMapMarker } from "@/components/freightiq-map-markers";
@@ -12,10 +14,10 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { workingIntel } from "@/utils/stop-intel-storage";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { TabActions, useIsFocused, useNavigation } from "expo-router/react-navigation";
-import { type PropsWithChildren, useEffect, useMemo, useRef, useState } from "react";
+import { TabActions, useIsFocused, useNavigation, usePreventRemove } from "expo-router/react-navigation";
+import { type PropsWithChildren, useContext, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { disclosureScrollTarget } from "../../utils/disclosure-scroll";
-import type { LayoutChangeEvent, StyleProp, ViewStyle } from "react-native";
+import type { LayoutChangeEvent, StyleProp, TextInput as NativeTextInput, ViewStyle } from "react-native";
 import {
   ActivityIndicator,
   BackHandler,
@@ -30,7 +32,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -241,17 +242,28 @@ function getSharedCoreIntel(reports: ReportRow[]) {
 }
 
 function createReportSnapshot(draft: ReportDraft): string {
-  return JSON.stringify([
-    draft.deliverFromType,
-    draft.deliverFromDetails,
-    draft.deliveryType,
-    draft.approachHint,
-    draft.backInRequired,
-    draft.truckFit,
-    draft.contactPeople,
-    draft.checkInNotes,
-    draft.notes,
-  ]);
+  // Named fields let partial saves advance only the section actually written.
+  return JSON.stringify({
+    deliverFromType: draft.deliverFromType, deliverFromDetails: draft.deliverFromDetails,
+    deliveryType: draft.deliveryType, approachHint: draft.approachHint,
+    backInRequired: draft.backInRequired, truckFit: draft.truckFit,
+    contactPeople: draft.contactPeople, checkInNotes: draft.checkInNotes, notes: draft.notes,
+  });
+}
+
+function changedIntelFields(saved: ReportDraft | null, draft: ReportDraft) {
+  const fields = ["deliverFromType", "deliverFromDetails", "approachHint", "notes"] as const;
+  return fields.filter(field => saved && saved[field] !== draft[field]);
+}
+
+type IntelField = ReturnType<typeof changedIntelFields>[number];
+
+function hasContactChanges(saved: ReportDraft, draft: ReportDraft) {
+  const meaningful = (people: ContactPerson[]) => people
+    .map(person => ({ name: person.name.trim(), phones: person.phones.filter(phone => phone.number.trim()) }))
+    .filter(person => person.name || person.phones.length);
+  return saved.checkInNotes.trim() !== draft.checkInNotes.trim() ||
+    JSON.stringify(meaningful(saved.contactPeople)) !== JSON.stringify(meaningful(draft.contactPeople));
 }
 
 function getQuickIntelOrder(
@@ -377,7 +389,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   const stopScrollY = useRef(0);
   const restoreContactScrollY = useRef<number | null>(null);
   const additionalIntelScrollRef = useRef<ScrollView | null>(null);
-  const contactPhoneInputRefs = useRef(new Map<string, TextInput>());
+  const contactPhoneInputRefs = useRef(new Map<string, NativeTextInput>());
   const pendingContactPhoneFocusRef = useRef<string | null>(null);
   const deliveryZonePreviewMapRef = useRef<MapView | null>(null);
   const router = useRouter();
@@ -623,13 +635,141 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
     notes,
   );
 
+  const savedDraft: ReportDraft | null = useMemo(
+    () => savedReportSnapshot ? JSON.parse(savedReportSnapshot) : null, [savedReportSnapshot],
+  );
+  const draft: ReportDraft = useMemo(() => JSON.parse(currentReportSnapshot), [currentReportSnapshot]);
+  const changedFields = changedIntelFields(savedDraft, draft);
+  const unsaved = changedFields.length > 0 ||
+    Boolean(contactEditorOpen && savedDraft && hasContactChanges(savedDraft, draft));
+  const mapPreview = useContext(MapPreviewContext);
+  const exitGuard = useContext(IntelExitContext);
+  const [pendingExit, setPendingExit] = useState<(() => void) | null>(null);
+
+  // Resume the original destination only after the prompt and dirty guard
+  // have cleared. Saving and discarding must restore the same preview.
+  const [readyExit, setReadyExit] = useState<(() => void) | null>(null);
+  useEffect(() => {
+    if (!readyExit || pendingExit || loading || unsaved) return;
+    setReadyExit(null);
+    if (isFocused) readyExit();
+  }, [readyExit, pendingExit, loading, unsaved, isFocused]);
+
+  function resolveExit(save: boolean) {
+    if (!pendingExit) return;
+    const leave = pendingExit;
+    const resume = () => setReadyExit(() => leave);
+    setPendingExit(null);
+    if (save) return saveMyReport({ afterSave: resume });
+    restoreSavedDraft();
+    resume();
+  }
+
+  function requestExit(leave: () => void) {
+    if (loading || pendingExit) return;
+    if (!unsaved) return leave();
+    Keyboard.dismiss();
+    setPendingExit(() => leave);
+  }
+
+  function restoreSavedDraft() {
+    if (!savedDraft) return;
+    setDeliverFromType(savedDraft.deliverFromType as typeof deliverFromType);
+    setDeliverFromDetails(savedDraft.deliverFromDetails);
+    setApproachHint(savedDraft.approachHint);
+    setNotes(savedDraft.notes);
+    setContactPeople(savedDraft.contactPeople);
+    setCheckInNotes(savedDraft.checkInNotes);
+    originalContact.current = null;
+    setContactEditorOpen(false);
+  }
+
+  // The Stop tab stays mounted when a driver taps another tab. The embedded
+  // version has its own back button and Android modal close callback.
+  useLayoutEffect(() => {
+    if (!exitGuard || !isFocused || (!unsaved && !loading)) return;
+    exitGuard.current = requestExit;
+    return () => {
+      if (exitGuard.current === requestExit) exitGuard.current = null;
+    };
+  });
+  usePreventRemove(isFocused && !embeddedStop && unsaved, ({ data }) => {
+    requestExit(() => navigation.dispatch(data.action));
+  });
+  useEffect(() => {
+    if (!isFocused || embeddedStop || !unsaved || quickIntelOpen) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      requestExit(() => returnToMap());
+      return true;
+    });
+    return () => sub.remove();
+  });
+
+  const fieldTops = useRef<Partial<Record<IntelField, number>>>({});
+  const cardTop = useRef<number | null>(null);
+  const scrollTarget = useRef<IntelField | undefined>(undefined);
+  const [reviewing, setReviewing] = useState(false);
+  const [highlighted, setHighlighted] = useState<IntelField[]>([]);
+  function reviewChanges() {
+    if (!ensureOwnReportLoaded()) return;
+    setHighlighted([]);
+    setAdditionalIntelPicker(null);
+    setReviewing(true);
+    setAdditionalIntelOpen(true);
+  }
+  function measureField(field: IntelField) {
+    return (event: LayoutChangeEvent) => {
+      fieldTops.current[field] = event.nativeEvent.layout.y;
+      scrollToChange();
+    };
+  }
+  function revealChanges() {
+    if (!reviewing) return;
+    setReviewing(false);
+    setHighlighted(changedFields);
+    scrollTarget.current = changedFields[0];
+    scrollToChange();
+  }
+  // Android may show the modal before its content has finished laying out.
+  function scrollToChange() {
+    const field = scrollTarget.current;
+    if (!field || cardTop.current === null) return;
+    const top = fieldTops.current[field];
+    if (top === undefined || !additionalIntelScrollRef.current) return;
+    scrollTarget.current = undefined;
+    const y = Math.max(0, cardTop.current + top - 84);
+    requestAnimationFrame(() => {
+      additionalIntelScrollRef.current?.scrollTo({ y, animated: !reduceMotionEnabled });
+    });
+  }
+  useEffect(() => {
+    if (!additionalIntelOpen) {
+      scrollTarget.current = undefined;
+      setReviewing(false);
+      setHighlighted(previous => previous.length ? [] : previous);
+    }
+  }, [additionalIntelOpen]);
+  useEffect(() => {
+    if (!highlighted.length) return;
+    const timer = setTimeout(() => setHighlighted([]), 3000);
+    return () => clearTimeout(timer);
+  }, [highlighted]);
+  function highlight(field: IntelField) {
+    return highlighted.includes(field) && { borderColor: colors.accentStrong, borderWidth: 2 };
+  }
+
   function returnToMap(options?: { includeMergeState?: boolean }) {
     if (onEmbeddedClose) { onEmbeddedClose(); return; }
     const mergeRequested = options?.includeMergeState && mergeMode && mergeSourceStopId;
-    const fromRoutePreview = params.previewRouteOrigin === "list" || params.previewRouteOrigin === "map";
+    const origin = params.previewRouteOrigin === "list" || params.previewRouteOrigin === "map"
+      ? params.previewRouteOrigin : null;
     const navigationState = navigation.getState();
-    if (returnToPreviewRequested && fromRoutePreview && !mergeRequested &&
-        previewStopLat === lat && previewStopLng === lng &&
+    const card = mapPreview?.current;
+    // Switch back to the mounted preview without replacing the map screen.
+    // A moved, renamed, closed or different stop needs the full restore below.
+    if (returnToPreviewRequested && !mergeRequested && card && card.id === stopId &&
+        card.origin === origin && card.lat === previewStopLat && card.lng === previewStopLng &&
+        card.name === currentStopName && (card.address ?? "") === currentStopAddress &&
         navigationState?.type === "tab" && navigationState.routeNames.includes("(map)")) {
       navigation.dispatch(TabActions.jumpTo("(map)"));
       return;
@@ -638,7 +778,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
     const restorePreviewParams = returnToPreviewRequested
       ? {
           returnToPreview: "1",
-          previewRouteOrigin: params.previewRouteOrigin === "list" || params.previewRouteOrigin === "map" ? params.previewRouteOrigin : undefined,
+          previewRouteOrigin: origin ?? undefined,
           focusStopId: stopId,
           focusStopName: currentStopName,
           focusStopAddress: currentStopAddress,
@@ -668,8 +808,8 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
     : myReportId
       ? "Save Report Changes"
       : "Post My Report";
-  const editNameInputRef = useRef<TextInput | null>(null);
-  const editAddressInputRef = useRef<TextInput | null>(null);
+  const editNameInputRef = useRef<NativeTextInput | null>(null);
+  const editAddressInputRef = useRef<NativeTextInput | null>(null);
   const title = useMemo(() => currentStopName, [currentStopName]);
   const displayAddress = useMemo(
     () => abbreviateAddress(currentStopAddress).replace(", Colorado ", ", CO ").replace(", United States", ""),
@@ -865,6 +1005,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   }, [isFocused, openedAt, sessionUserId, stopId]);
 
   useEffect(() => {
+    setPendingExit(null);
     setReports([]);
     setReportsLoaded(false);
     setOwnReportLoaded(false);
@@ -1336,7 +1477,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
     }
   }
 
-  async function loadReports(ownerUserId = sessionUserId, discardEdits = false, reconnect?: AbortSignal) {
+  async function loadReports(ownerUserId = sessionUserId, discardEdits = false, reconnect?: AbortSignal, editorId = myReportId) {
     const request = ++reportLoadRequestRef.current;
     if (!reconnect) setOwnReportLoaded(false);
     try {
@@ -1422,10 +1563,10 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
         editor.currentReportSnapshot !== editor.savedReportSnapshot
       ) {
         // Refreshing shared reports must not replace an in-progress Intel edit.
-        if ((mine?.id ?? null) !== myReportId) {
+        if ((mine?.id ?? null) !== editorId) {
           // A newly synced report can acquire its permanent ID while the driver
           // is typing. Keep the original snapshot and let the receipt verify it.
-          if (!mine || !hasTemporaryReportId(ownReportBaseline.current?.report, myReportId))
+          if (!mine || !hasTemporaryReportId(ownReportBaseline.current?.report, editorId))
             throw new Error("Report changed during editing.");
         }
         setOwnReportLoaded(true);
@@ -1495,11 +1636,11 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
       } else {
         setMyReportId(null);
         // An untouched form inherited from a snapshot isn't an unsaved edit.
-        setSavedReportSnapshot(offlineSnapshot ? createReportSnapshot({
+        setSavedReportSnapshot(createReportSnapshot({
           deliverFromType: "", deliverFromDetails: "", deliveryType: loadedDeliveryType,
           approachHint: "", backInRequired: loadedBackInRequired ?? null, truckFit: loadedTruckFit,
           contactPeople: [], checkInNotes: "", notes: "",
-        }) : null);
+        }));
         setDeliverFromType("");
         setDeliverFromDetails("");
         setDeliveryType(loadedDeliveryType);
@@ -1825,8 +1966,8 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
     ]);
   }
 
-  async function saveMyReport(options: { sensitiveReviewAccepted?: boolean; stayOnIntel?: boolean; contactOnly?: boolean } = {}) {
-    if (contactEditorOpen && !options.contactOnly) return;
+  async function saveMyReport(options: { sensitiveReviewAccepted?: boolean; stayOnIntel?: boolean; contactOnly?: boolean; coreOnly?: boolean; afterSave?: () => void } = {}) {
+    if (loading || (contactEditorOpen && !options.contactOnly && !options.afterSave)) return;
     const userId = await requireSignedIn();
 
     if (!userId) return;
@@ -1910,11 +2051,12 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
       const ownedBackInRequired =
         inheritedCoreIntel.backInRequired === backInRequired ? null : backInRequired;
       const existing = ownReportBaseline.current?.report;
+      const preserveAdditional = options.contactOnly || options.coreOnly;
       const reportFields = {
-        deliver_from_type: options.contactOnly ? existing?.deliver_from_type ?? null : deliverFromType || null,
-        deliver_from_details: options.contactOnly ? existing?.deliver_from_details ?? null : deliverFromDetails || null,
+        deliver_from_type: preserveAdditional ? existing?.deliver_from_type ?? null : deliverFromType || null,
+        deliver_from_details: preserveAdditional ? existing?.deliver_from_details ?? null : deliverFromDetails || null,
         delivery_type: options.contactOnly ? existing?.delivery_type ?? null : ownedDeliveryType,
-        approach_hint: options.contactOnly ? existing?.approach_hint ?? null : approachHint || null,
+        approach_hint: preserveAdditional ? existing?.approach_hint ?? null : approachHint || null,
         back_in_required: options.contactOnly ? existing?.back_in_required ?? null : ownedBackInRequired,
         truck_fit: options.contactOnly ? existing?.truck_fit ?? null : ownedTruckFit,
         contact: legacyContact,
@@ -1927,12 +2069,17 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
             }))
           : null,
         check_in_notes: structuredContact.checkInNotes || null,
-        notes: options.contactOnly ? existing?.notes ?? null : notes || null,
+        notes: preserveAdditional ? existing?.notes ?? null : notes || null,
         updated_at: new Date().toISOString(),
       };
       try {
         if (!ownReportBaseline.current) throw new Error("Load your report before editing.");
-        await saveStopChange('report', stopId, title, reportFields, ownReportBaseline.current);
+        const queued = await saveStopChange('report', stopId, title, reportFields, ownReportBaseline.current);
+        // Preserve the queue receipt so the next draft save follows this edit even
+        // if the contact sync completes while the driver is still typing.
+        const pending = pendingReportSnapshot(existing ?? null, queued) as FreightIqOwnedReport;
+        ownReportBaseline.current = { report: pending };
+        setMyReportId(pending.id);
       } catch {
         Alert.alert("Could not save on this phone", "Your entries are still here. Please try again.");
         return;
@@ -1941,13 +2088,15 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
       const localRaw = await workingIntel(sessionUserId).getItem(stopId);
       const localParsed: StopIntel = localRaw ? JSON.parse(localRaw) : {};
 
-      if (!options.contactOnly) {
+      if (!preserveAdditional) {
         localParsed.deliverFromType = deliverFromType || undefined;
         localParsed.deliverFromDetails = deliverFromDetails || undefined;
         localParsed.approachHint = approachHint || undefined;
+        localParsed.notes = notes || undefined;
+      }
+      if (!options.contactOnly) {
         localParsed.backInRequired = backInRequired;
         localParsed.truckFit = truckFit || undefined;
-        localParsed.notes = notes || undefined;
       }
       localParsed.contact = legacyContact || undefined;
       localParsed.contactPeople = structuredContact.people.length
@@ -1960,8 +2109,15 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
 
       await workingIntel(sessionUserId).setItem(stopId, JSON.stringify(localParsed));
 
-      setSavedReportSnapshot(currentReportSnapshot);
-      if (options.contactOnly) {
+      const saved = savedDraft ?? draft;
+      const contact = { contactPeople: structuredContact.people, checkInNotes: structuredContact.checkInNotes };
+      const snapshot = createReportSnapshot({
+        ...(preserveAdditional ? saved : draft),
+        ...(!options.contactOnly && { deliveryType, truckFit, backInRequired }),
+        ...contact,
+      });
+      setSavedReportSnapshot(snapshot);
+      if (options.contactOnly || (options.afterSave && contactEditorOpen)) {
         restoreContactScrollY.current = originalContact.current?.scrollY ?? null;
         originalContact.current = null;
         setContactPeople(structuredContact.people);
@@ -1971,8 +2127,10 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
       setAdditionalIntelOpen(false);
       setQuickIntelOpen(false);
       // A confirmed local save should not wait for a shared-library read.
-      if (options.stayOnIntel) {
-        void loadReports(sessionUserId, true);
+      if (options.afterSave) {
+        options.afterSave();
+      } else if (options.stayOnIntel) {
+        void loadReports(sessionUserId, false, undefined, ownReportBaseline.current?.report?.id);
       } else {
         returnToMap();
       }
@@ -1995,7 +2153,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
       return;
     }
 
-    await saveMyReport({ sensitiveReviewAccepted: true, stayOnIntel: !quickIntelFromPreview });
+    await saveMyReport({ coreOnly: true, sensitiveReviewAccepted: true, stayOnIntel: !quickIntelFromPreview });
   }
 
   async function openQuickIntelFromSummary() {
@@ -2803,9 +2961,8 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                           keyboardAppearance={colorScheme}
                           accessibilityLabel={`Contact ${personIndex + 1} name`}
                           value={person.name}
-                          onChangeText={(text) =>
-                            updateContactPersonName(personIndex, text.slice(0, 100))
-                          }
+                          maxLength={100}
+                          onChangeText={(text) => updateContactPersonName(personIndex, text)}
                           onFocus={(event) =>
                             keepContactFieldVisible(event.nativeEvent.target)
                           }
@@ -2930,7 +3087,8 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                 placeholderTextColor={colors.textSecondary}
                 keyboardAppearance={colorScheme}
                 value={checkInNotes}
-                onChangeText={(text) => setCheckInNotes(text.slice(0, 500))}
+                maxLength={500}
+                onChangeText={setCheckInNotes}
                 onFocus={(event) => keepContactFieldVisible(event.nativeEvent.target)}
                 placeholder="e.g. Ring the buzzer at the blue man door on the east side, or call receiving before backing into the dock"
                 style={[intelStyles.input, styles.checkInNotesInput]}
@@ -3024,6 +3182,13 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <View style={{ flex: 1 }}>
+          {pendingExit && (
+            <IntelExitPrompt
+              keep={() => setPendingExit(null)}
+              discard={() => void resolveExit(false)}
+              save={() => void resolveExit(true)}
+            />
+          )}
           {quickIntelRequested ? (
             quickIntelOpen || entrancePickerOpen || handledQuickIntelRequestRef.current === openedAt ? null : (
               <>
@@ -3037,7 +3202,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
           ) : <>
           {!embeddedStop ? (
             <DestinationBackButton label={fromSyncReview ? "Back to Sync Review" : "Back to Map"} style={{ marginHorizontal: Spacing.md }}
-              onPress={() => {
+              onPress={() => requestExit(() => {
                 setShowManageStop(false);
                 setReportsExpanded(false);
                 if (fromSyncReview && !mergeMode) {
@@ -3047,7 +3212,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                   return;
                 }
                 returnToMap({ includeMergeState: true });
-              }} />
+              })} />
           ) : null}
           <ScrollView
             ref={scrollViewRef}
@@ -3186,11 +3351,14 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                     Your report is saved
                   </Text>
                 </View>
-              ) : !contactEditorOpen && (myReportId || reportHasContent) ? (
+              ) : !contactEditorOpen && changedFields.length > 0 ? (
                 <>
-                  <View
-                    accessible
-                    accessibilityLabel="Unsaved report changes"
+                  <Pressable
+                    accessibilityRole="button"
+                    hitSlop={10}
+                    disabled={loading}
+                    onPress={reviewChanges}
+                    accessibilityLabel="Review unsaved report changes"
                     style={styles.v2SavedStatus}
                   >
                     <AppIcon color={colors.accentStrong} name="incomplete" size={18} />
@@ -3202,7 +3370,8 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                     >
                       Unsaved changes
                     </Text>
-                  </View>
+                    <AppIcon name="chevronRight" color={colors.accentStrong} size={18} />
+                  </Pressable>
                   <AppButton
                     disabled={Boolean(offlineSavedAt) || contactEditorOpen}
                     size="compact"
@@ -3692,6 +3861,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
 
           <Modal
             visible={additionalIntelOpen}
+            onShow={revealChanges}
             animationType={reduceMotionEnabled ? "none" : "slide"}
             onRequestClose={() => setAdditionalIntelOpen(false)}
           >
@@ -3719,10 +3889,11 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                     ) : null}
                   </View>
 
-                  <View style={intelStyles.card}>
+                  <View style={intelStyles.card} onLayout={e => { cardTop.current = e.nativeEvent.layout.y; scrollToChange(); }}>
                     <Text style={intelStyles.sectionLabel}>Deliver From</Text>
                     <Pressable
                       accessibilityRole="button"
+                      onLayout={measureField("deliverFromType")}
                       accessibilityState={{ expanded: additionalIntelPicker === "deliverFrom" }}
                       accessibilityLabel={`Deliver From, ${deliverFromType || "not selected"}`}
                       accessibilityHint="Expands delivery location choices"
@@ -3735,6 +3906,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                       style={({ pressed }) => [
                         styles.intelSelectorRow,
                         { backgroundColor: colors.surface, borderColor: colors.border },
+                        highlight("deliverFromType"),
                         pressed ? styles.disclosureRowPressed : null,
                       ]}
                     >
@@ -3789,11 +3961,12 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                     <TextInput
                       placeholderTextColor={colors.textSecondary}
                       keyboardAppearance={colorScheme}
+                      onLayout={measureField("deliverFromDetails")}
                       value={deliverFromDetails}
                       onChangeText={setDeliverFromDetails}
                       onFocus={(event) => keepAdditionalIntelInputVisible(event.nativeEvent.target)}
                       placeholder='Details (e.g. "alley behind building")'
-                      style={intelStyles.input}
+                      style={[intelStyles.input, highlight("deliverFromDetails")]}
                       multiline
                     />
 
@@ -3874,11 +4047,12 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                     <TextInput
                       placeholderTextColor={colors.textSecondary}
                       keyboardAppearance={colorScheme}
+                      onLayout={measureField("approachHint")}
                       value={approachHint}
                       onChangeText={setApproachHint}
                       onFocus={(event) => keepAdditionalIntelInputVisible(event.nativeEvent.target)}
                       placeholder='Approach details (e.g. "come from south")'
-                      style={intelStyles.input}
+                      style={[intelStyles.input, highlight("approachHint")]}
                       multiline
                     />
 
@@ -3895,11 +4069,12 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                     <TextInput
                       placeholderTextColor={colors.textSecondary}
                       keyboardAppearance={colorScheme}
+                      onLayout={measureField("notes")}
                       value={notes}
                       onChangeText={setNotes}
                       onFocus={(event) => keepAdditionalIntelInputVisible(event.nativeEvent.target)}
                       placeholder="Construction, weather or temporary issues"
-                      style={[intelStyles.input, styles.driverNotesInput]}
+                      style={[intelStyles.input, styles.driverNotesInput, highlight("notes")]}
                       multiline
                     />
 

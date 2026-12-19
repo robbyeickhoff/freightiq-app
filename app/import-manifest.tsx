@@ -1,3 +1,6 @@
+import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import { useDisclosureScroll } from "@/hooks/use-disclosure-scroll";
+import { TextInput } from "@/components/ui/text-input";
 import { useEffect, useRef, useState } from "react";
 import {
   ActionSheetIOS,
@@ -11,7 +14,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -31,7 +34,7 @@ import { AppButton } from "@/components/ui/app-button";
 import { Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { useTodayRoute } from "@/context/todays-route-context";
-import { abbreviateAddress } from "@/utils/address-display";
+import { abbreviateAddress, displayRouteEndpointAddress } from "@/utils/address-display";
 import { manifestDeliveryKey } from "@/utils/manifest-identity";
 import {
   groupManifestPages,
@@ -41,12 +44,14 @@ import {
   manifestDeliveryFields,
   canSaveManifestDelivery,
   manifestCandidateTownNote,
+  manifestDirectionChange,
+  chooseManifestAddress,
   manifestStreetTypeDiffers,
-  savedReviewReason,
+  manifestReviewChoices,
   manifestAddress,
   manifestUnit,
   selectManifestMatch,
-  manifestPossibleSavedMatch,
+  manifestChoiceAddress,
   manifestSavedStopComparison,
   manifestDisplayName,
   manifestNeedsReview,
@@ -97,8 +102,78 @@ function unprocessedManifestPages(draft: ManifestDraft) {
   );
 }
 
+const manifestPrivacyDetails = [
+  {
+    title: "On your phone",
+    body: "FreightIQ encrypts your draft and its photos so you can finish later. After you add the stops, remove the import or sign out, the app deletes its draft and photo copies. Your original photos and files stay exactly where you saved them.",
+  },
+  {
+    title: "When you tap Read Manifest",
+    body: "Our server sends a copy of each selected page to OpenAI to read delivery details. The entire page is visible during processing. Only choose pages you’re authorized to share.",
+  },
+  {
+    title: "What OpenAI keeps",
+    body: "We ask OpenAI not to save the response for later use. OpenAI may keep data for abuse monitoring for up to 30 days by default, or longer for legal or safety reasons.",
+  },
+  {
+    title: "Finding your stops",
+    body: "FreightIQ may send delivery addresses to Mapbox to locate stops. The stops you approve stay on your route after the draft is deleted. Importing a manifest doesn’t publish it to other drivers.",
+  },
+];
+
+function ManifestPrivacy({ compact }: { compact: boolean }) {
+  const { colors } = useAppTheme();
+  const [expanded, setExpanded] = useState(false);
+  const heading = [Typography.sectionTitle, { color: colors.textPrimary }];
+  const body = [Typography.body, { color: colors.textSecondary }];
+  const titleRow = (
+    <>
+      <MaterialIcons name="security" size={23} color={colors.accentStrong} />
+      <Text accessibilityRole={compact ? undefined : "header"} style={[...heading, { flexShrink: 1 }]}>
+        Your Manifest &amp; Privacy
+      </Text>
+    </>
+  );
+  return (
+    <AppCard clipContent={compact} contentStyle={compact ? undefined : styles.privacyCard}>
+      {!compact ? (
+        <>
+          <View style={styles.privacyHeading}>{titleRow}</View>
+          <Text style={body}>
+            FreightIQ reads your manifest to find delivery stops. We don’t archive manifest photos on our servers or show them to other drivers.
+          </Text>
+          <Text style={body}>You review and approve the stops before adding them to your route.</Text>
+        </>
+      ) : null}
+      <AppButton
+        size="compact"
+        variant="tertiary"
+        accessibilityLabel={compact ? "Your Manifest & Privacy" : undefined}
+        accessibilityState={{ expanded }}
+        style={compact ? styles.compactPrivacy : styles.privacyLink}
+        onPress={() => setExpanded(value => !value)}
+      >
+        {compact ? titleRow : (
+          <Text style={[styles.name, { color: colors.accentStrong, flexShrink: 1 }]}>
+            {expanded ? "Hide privacy details" : "How we protect your information"}
+          </Text>
+        )}
+        <MaterialIcons name={expanded ? "expand-less" : "expand-more"} size={22}
+          style={compact ? styles.privacyChevron : undefined} color={colors.accentStrong} />
+      </AppButton>
+      {expanded ? manifestPrivacyDetails.map(({ title, body: detail }) => (
+        <View key={title} style={[styles.privacySection, compact && styles.compactPrivacySection, { borderTopColor: colors.border }]}>
+          <Text accessibilityRole="header" style={heading}>{title}</Text>
+          <Text style={body}>{detail}</Text>
+        </View>
+      )) : null}
+    </AppCard>
+  );
+}
+
 export default function ImportManifest() {
   const { colors, colorScheme } = useAppTheme();
+  const { fontScale } = useWindowDimensions();
   const { userId, isReady, isStale, carryForward, startFresh, addManifest, route } = useTodayRoute();
   const router = useRouter();
   const [draft, setDraft] = useState<ManifestDraft | null>(null);
@@ -148,6 +223,7 @@ export default function ImportManifest() {
   const [showPages, setShowPages] = useState(false);
   const [photoSourceOpen, setPhotoSourceOpen] = useState(false);
   const reviewScroll = useRef<ScrollView>(null);
+  const reveal = useDisclosureScroll((y, animated) => reviewScroll.current?.scrollTo({ y, animated }));
   const [intelStop, setIntelStop] = useState<TodayRouteStop | null>(null);
   const [mapStop, setMapStop] = useState<ManifestStop | null>(null);
   const [previewMapType, setPreviewMapType] = useState<"standard" | "hybrid">("standard");
@@ -221,12 +297,12 @@ export default function ImportManifest() {
     });
     return () => sub.remove();
   }, []);
-  async function commit(next: ManifestDraft, g: number) {
+  async function commit(next: ManifestDraft, g: number, { combine = true } = {}) {
     if (g !== generation.current || operation.current?.signal.aborted) return false;
     const previousStops = current.current?.stops ?? [];
     const beforeCount = Math.max(previousStops.length, next.stops.length);
     const previousShipments = previousStops.reduce((count, stop) => count + stop.shipments.length, 0);
-    next = { ...next, stops: coalesceManifestStops(next.stops) };
+    if (combine) next = { ...next, stops: coalesceManifestStops(next.stops) };
     // Save before publishing UI state. A failed write never looks like saved work.
     await saveManifestDraft(next);
     if (g === generation.current) {
@@ -365,7 +441,7 @@ export default function ImportManifest() {
           d = {
             ...d,
             stops: d.stops.map((s) =>
-              s.id === stop.id ? { ...s, issue: "Location lookup failed. Retry this stop." } : s,
+              s.id === stop.id ? { ...s, issue: "Location lookup failed. Tap Recheck Stop List to try again." } : s,
             ),
           };
         }
@@ -374,17 +450,20 @@ export default function ImportManifest() {
       }
     });
   }
-  async function refreshSavedStops() {
+  function canRecheckStop(stop: ManifestStop) {
+    return !stop.excluded && !stop.resolution && manifestCanLookUpLocation(stop);
+  }
+  async function recheckUnresolvedStops() {
     await run("Rechecking stop list…", async (g, signal) => {
       let d = current.current!;
-      const pending = d.stops.filter(s => !s.excluded && manifestCanLookUpLocation(s));
+      const pending = d.stops.filter(canRecheckStop);
       setPendingMatchIds(new Set(pending.map(stop => stop.id)));
       let failures = 0;
       for (const [index, stop] of pending.entries()) {
         if (signal.aborted || g !== generation.current) return;
         setBusy(`Finding saved stops and addresses… ${index + 1} of ${pending.length}`);
         let resolved: ManifestStop;
-        try { resolved = await resolveManifestStop(stop, signal); }
+        try { resolved = await resolveManifestStop(stop, signal, { fresh: true }); }
         catch {
           if (signal.aborted || g !== generation.current) return;
           failures++;
@@ -393,10 +472,10 @@ export default function ImportManifest() {
         }
         if (signal.aborted || g !== generation.current) return;
         d = { ...d, stops: d.stops.map(s => s.id === stop.id ? resolved : s) };
-        await commit(d, g);
+        // A new match must never merge into a previously confirmed delivery here.
+        await commit(d, g, { combine: false });
         setPendingMatchIds(previous => new Set([...previous].filter(id => id !== stop.id)));
       }
-      await commit({ ...d, stops: coalesceManifestStops(d.stops) }, g);
       if (failures) setError(`Could not recheck ${failures} stops. Their previous selections are unchanged. Try Recheck Stop List again.`);
     });
   }
@@ -546,7 +625,8 @@ export default function ImportManifest() {
         label="Back to Route"
         onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/route")}
       />
-      <ScrollView ref={reviewScroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={reviewScroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
+        onLayout={reveal.onLayout} onScroll={reveal.onScroll} onScrollBeginDrag={reveal.cancel} scrollEventThrottle={16}>
         <Text accessibilityRole="header" style={[Typography.screenTitle, text]}>Import Manifest</Text>
         {error ? (
           <Text accessibilityRole="alert" style={{ color: colors.danger }}>
@@ -608,6 +688,7 @@ export default function ImportManifest() {
                     </Text>
                   </AppButton>
                 </View>
+                <ManifestPrivacy key={draft.photos.length ? "compact" : "full"} compact={draft.photos.length > 0} />
                 {draft.photos.map((p, index) => (
                   <View key={p.id} style={[styles.card, styles.photoCard, { borderColor: colors.border }]}>
                     <View style={styles.photoRow}>
@@ -730,9 +811,13 @@ export default function ImportManifest() {
                 <Text style={muted}>Check names, addresses and matches here. After import, add extra stops and sequence your route in Today’s Route.</Text>
               </>
             ) : null}
-            {reviewStops.map((s, index) => (
+            {reviewStops.map((s, index) => {
+              const choices = s.resolution || s.excluded ? [] : manifestReviewChoices(s);
+              const hasSavedChoice = choices.some(c => c.freightIqStop);
+              return (
               <View
                 key={s.id}
+                onLayout={event => reveal.layout(s.id, event)}
                 style={[
                   styles.card,
                   { borderColor: colors.border, opacity: s.excluded ? 0.55 : 1 },
@@ -742,7 +827,10 @@ export default function ImportManifest() {
                   accessibilityRole="button"
                   accessibilityLabel={`${index + 1}. ${manifestDisplayName(s) || "Delivery"}, ${abbreviateAddress(s.street)}${s.excluded ? ", removed" : pendingMatchIds.has(s.id) ? ", looking for a match" : !s.resolution || manifestNeedsReview(s) ? ", needs attention" : ""}`}
                   accessibilityState={{ expanded: expandedStop === s.id }}
-                  onPress={() => setExpandedStop(expandedStop === s.id ? null : s.id)}
+                  onPress={() => {
+                    reveal.toggle(s.id, expandedStop === s.id);
+                    setExpandedStop(expandedStop === s.id ? null : s.id);
+                  }}
                   style={({ pressed }) => [styles.cardSummary, { opacity: pressed ? 0.65 : 1 }]}
                 >
                   <View style={styles.cardSummaryCopy}>
@@ -750,12 +838,12 @@ export default function ImportManifest() {
                     <Text style={muted}>{manifestStreetSummary(s.street) || "Street address missing"}</Text>
                     {s.shipments.length > 1 ? <Text style={[styles.summaryStatus, { color: colors.accentStrong }]}>{s.shipments.length} shipments combined · 1 stop</Text> : null}
                     <Text style={[styles.summaryStatus, { color: pendingMatchIds.has(s.id) ? colors.textSecondary : !s.excluded && (!s.resolution || manifestNeedsReview(s)) ? colors.accentStrong : s.resolution?.freightIqStop ? colors.success : colors.textSecondary }]}>
-                      {s.excluded ? "Removed" : pendingMatchIds.has(s.id) ? "Looking for a match…" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && manifestChoicesForStop(s).some(c => c.freightIqStop) ? "Needs attention · Possible saved stop match"
-                        : !s.resolution && manifestChoicesForStop(s).some(c => manifestStreetTypeDiffers(s, c))
+                      {s.excluded ? "Removed" : pendingMatchIds.has(s.id) ? "Looking for a match…" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && hasSavedChoice ? "Needs attention · Possible saved stop match"
+                        : !s.resolution && choices.some(c => manifestStreetTypeDiffers(s, c))
                           ? "Needs attention · Street type differs"
-                          : manifestNeedsReview(s) ? (manifestChoicesForStop(s).length ? "Address found · Confirm details" : "Review stop details")
-                          : !s.resolution ? (manifestChoicesForStop(s).length ? "Needs attention · Choose location"
-                            : s.issue?.includes("lookup failed") ? "Location lookup failed · Retry" : "No matching address found")
+                          : manifestNeedsReview(s) ? (choices.length ? "Address found · Confirm details" : "Review stop details")
+                          : !s.resolution ? (choices.length ? "Needs attention · Choose location"
+                            : s.issue?.includes("lookup failed") ? "Needs attention · Lookup failed" : "No matching address found")
                           : manifestNameNeedsReview(s) ? "Address located · Check business name" : "Address located"}
                     </Text>
                   </View>
@@ -768,38 +856,52 @@ export default function ImportManifest() {
                       <Text style={[muted, { fontWeight: "600" }]}>Saved stop: {s.resolution.name}</Text>
                     ) : null}
                     {!s.excluded && !pendingMatchIds.has(s.id) &&
-                      (s.resolution || !manifestChoicesForStop(s).some(c => c.freightIqStop || manifestStreetTypeDiffers(s, c))) &&
+                      (s.resolution || !choices.length) &&
                       manifestReviewMessage(s) ? <Text style={muted}>{manifestReviewMessage(s)}</Text> : null}
                     {!s.resolution && !s.excluded
-                      ? manifestChoicesForStop(s).map((c) => (
-                          <AppButton
-                            key={c.id}
-                            variant="secondary"
-                            disabled={!!busy}
-                            onPress={() => {
-                              if (c.freightIqStop) {
-                                setSavedMatch({ draftId: draft.id, userId: draft.userId, stopId: s.id, candidateId: c.id });
-                              } else if (current.current?.id === draft.id && current.current.userId === draft.userId) {
-                                void updateStop({ ...s, reviewed: true, resolution: c, issue: undefined, confirmedSavedStop: undefined });
-                              }
-                            }}
-                            style={[styles.matchAction, !busy && { borderColor: colors.accentStrong }]}
-                          >
-                            <View style={{ flex: 1, gap: 4 }}>
-                              <Text style={[text, { fontWeight: "600" }]}>
-                                {manifestStreetTypeDiffers(s, c)
-                                  ? (c.freightIqStop ? "Possible saved stop match" : "Confirm delivery address")
-                                  : savedReviewReason(s, c) || manifestPossibleSavedMatch(s, c) ? "Possible saved stop match" : c.freightIqStop ? "Saved FreightIQ stop" : manifestNeedsReview(s) ? "Confirm details and use address" : "Address match"}
-                              </Text>
-                              {c.freightIqStop ? <Text style={text}>{c.name}</Text> : null}
-                              <Text style={muted}>{abbreviateAddress(c.address)}</Text>
-                              {manifestCandidateTownNote(s, c) ? (
-                                <Text style={muted}>{manifestCandidateTownNote(s, c)}</Text>
-                              ) : null}
-                            </View>
-                            <AppIcon name="chevronRight" size={18} color={busy ? colors.disabled : colors.accentStrong} />
-                          </AppButton>
-                        ))
+                      ? choices.map((c) => {
+                          const warning = manifestCandidateTownNote(s, c);
+                          return (
+                            <AppButton
+                              key={c.id}
+                              variant="secondary"
+                              disabled={!!busy}
+                              onPress={() => {
+                                if (c.freightIqStop) {
+                                  setSavedMatch({ draftId: draft.id, userId: draft.userId, stopId: s.id, candidateId: c.id });
+                                } else if (current.current?.id === draft.id && current.current.userId === draft.userId) {
+                                  const choose = () => {
+                                    if (current.current?.id === draft.id && current.current.userId === draft.userId &&
+                                        current.current.stops.includes(s)) void updateStop(chooseManifestAddress(s, c));
+                                  };
+                                  if (manifestDirectionChange(s, c) === "different") {
+                                    Alert.alert("Use a different direction?", `Manifest: ${s.street}\nSelected: ${c.street}`, [
+                                      { text: "Cancel", style: "cancel" },
+                                      { text: "Use Selected Address", onPress: choose },
+                                    ]);
+                                  } else choose();
+                                }
+                              }}
+                              style={[styles.matchAction, !busy && { borderColor: colors.accentStrong }]}
+                            >
+                              <View style={{ flex: 1, gap: 4 }}>
+                                {c.freightIqStop ? (
+                                  <Text style={[styles.summaryStatus, { color: colors.success }]}>Saved FreightIQ stop</Text>
+                                ) : null}
+                                {!c.freightIqStop || c.name?.trim() ? (
+                                  <Text style={[text, { fontWeight: "600" }]}>
+                                    {c.freightIqStop ? c.name : "Address match"}
+                                  </Text>
+                                ) : null}
+                                <Text style={muted}>{manifestChoiceAddress(c)}</Text>
+                                {warning ? (
+                                  <Text style={[styles.summaryStatus, { color: colors.accentStrong }]}>{warning}</Text>
+                                ) : null}
+                              </View>
+                              <AppIcon name="chevronRight" size={18} color={busy ? colors.disabled : colors.accentStrong} />
+                            </AppButton>
+                          );
+                        })
                       : null}
                     <View style={styles.actions}>
                       <AppButton size="compact" variant="secondary" disabled={!!busy}
@@ -808,13 +910,6 @@ export default function ImportManifest() {
                         onPress={() => setEditing({ ...s })}>
                         {manifestNeedsReview(s) && !s.excluded ? "Review Details" : "Edit"}
                       </AppButton>
-                      {!s.resolution && !s.excluded && !manifestNeedsReview(s) ? (
-                        <AppButton size="compact" variant="secondary" disabled={!!busy}
-                          style={[styles.stopAction, !busy && { borderColor: colors.textSecondary }]} textStyle={styles.stopActionLabel}
-                          onPress={() => void updateStop(s, true)}>
-                          Retry Lookup
-                        </AppButton>
-                      ) : null}
                       {!s.excluded && draft.stops.some(other => other.id !== s.id && !other.excluded) ? (
                         <AppButton size="compact" variant="secondary" disabled={!!busy}
                           style={[styles.stopAction, !busy && { borderColor: colors.textSecondary }]} textStyle={styles.stopActionLabel}
@@ -878,11 +973,12 @@ export default function ImportManifest() {
                   </View>
                 ) : null}
               </View>
-            ))}
+              );
+            })}
             <View style={styles.utilityActions}>
               {draft.stops.length ? (
                 <AppButton variant="secondary" size="compact" style={styles.utilityAction}
-                  disabled={!!busy} onPress={() => void refreshSavedStops()}>
+                  disabled={!!busy || !draft.stops.some(canRecheckStop)} onPress={() => void recheckUnresolvedStops()}>
                   Recheck Stop List
                 </AppButton>
               ) : null}
@@ -966,14 +1062,14 @@ export default function ImportManifest() {
           </>
         )}
       </ScrollView>
-      <Modal visible={!!comparison} transparent animationType="slide" onRequestClose={() => setSavedMatch(null)}>
+      <Modal visible={!!comparison} transparent animationType="fade" onRequestClose={() => setSavedMatch(null)}>
         <SafeAreaProvider>
           <SafeAreaView edges={["top", "bottom", "left", "right"]}
-            style={{ flex: 1, justifyContent: "flex-end", padding: 12, backgroundColor: "#0009" }}>
-            <AppCard style={{ flexShrink: 1 }} contentStyle={{ flexShrink: 1 }} clipContent accessibilityViewIsModal
+            style={styles.matchBackdrop}>
+            <AppCard style={styles.matchDialog} contentStyle={styles.matchSurface} elevation="sheet" clipContent accessibilityViewIsModal
               onAccessibilityEscape={() => setSavedMatch(null)}>
-              <ScrollView bounces={false} contentContainerStyle={{ padding: 16, gap: 14 }}>
-                <Text accessibilityRole="header" style={[styles.title, text]}>Use this saved stop?</Text>
+              <ScrollView key={fontScale} bounces={false} contentContainerStyle={styles.matchContent}>
+                <Text accessibilityRole="header" style={[styles.matchTitle, text]}>Use this saved stop?</Text>
                 {comparison && [
                   { label: "On the Manifest", row: comparison.manifest },
                   { label: "Saved FreightIQ Stop", row: comparison.savedStop },
@@ -1000,9 +1096,9 @@ export default function ImportManifest() {
                     </View>
                   );
                 })}
-                <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 }}>
-                  <AppButton variant="secondary" onPress={() => setSavedMatch(null)}>Cancel</AppButton>
-                  <AppButton disabled={!!busy} onPress={() => {
+                <View style={fontScale >= 1.5 ? styles.matchButtonsStacked : styles.matchButtons}>
+                  <AppButton size="compact" style={styles.matchButton} variant="secondary" onPress={() => setSavedMatch(null)}>Cancel</AppButton>
+                  <AppButton size="compact" style={styles.matchButton} disabled={!!busy} onPress={() => {
                     setSavedMatch(null);
                     if (busy || !savedMatch || !matchStop || !matchCandidate ||
                       current.current?.id !== savedMatch.draftId || current.current.userId !== savedMatch.userId) return;
@@ -1073,7 +1169,7 @@ export default function ImportManifest() {
                   }}>
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text style={[styles.name, text]}>{target.name || "Delivery"}</Text>
-                    <Text style={muted}>{abbreviateAddress(manifestAddress(target))}</Text>
+                    <Text style={muted}>{displayRouteEndpointAddress(manifestAddress(target))}</Text>
                   </View>
                   <AppIcon name="chevronRight" color={colors.textSecondary} size={20} />
                 </AppButton>
@@ -1107,7 +1203,7 @@ export default function ImportManifest() {
               <>
                 <View style={{ padding: 16, gap: 6 }}>
                   <Text style={[styles.name, text]}>{manifestDisplayName(mapStop) || "Residential delivery"}</Text>
-                  <Text style={muted}>{abbreviateAddress(manifestAddress(mapStop))}</Text>
+                  <Text style={muted}>{displayRouteEndpointAddress(manifestAddress(mapStop))}</Text>
 
                 </View>
                 <View style={{ flex: 1 }}>
@@ -1129,7 +1225,7 @@ export default function ImportManifest() {
                   <Marker
                     coordinate={{ latitude: mapStop.resolution.lat, longitude: mapStop.resolution.lng }}
                     title={manifestDisplayName(mapStop) || "Delivery location"}
-                    description={abbreviateAddress(manifestAddress(mapStop))}
+                    description={displayRouteEndpointAddress(manifestAddress(mapStop))}
                     anchor={STOP_MARKER_ANCHOR}
                   ><StopMapMarker /></Marker>
                 </MapView>
@@ -1283,6 +1379,13 @@ export default function ImportManifest() {
 }
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  privacyCard: { padding: 16, gap: 10 },
+  privacyHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
+  compactPrivacy: { alignSelf: "stretch", justifyContent: "flex-start", paddingHorizontal: 16, paddingVertical: 14, gap: 8 },
+  privacyChevron: { marginLeft: "auto" },
+  compactPrivacySection: { marginHorizontal: 16, paddingBottom: 12 },
+  privacyLink: { alignSelf: "flex-start", paddingHorizontal: 0 },
+  privacySection: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12, gap: 4 },
   editHeader: { minHeight: 69 },
   // Keep field positions stable as the keyboard opens. Preserve the 44-point tap targets.
   androidEditHeader: { minHeight: 51, paddingVertical: 3 },
@@ -1332,6 +1435,17 @@ const styles = StyleSheet.create({
   actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
   stopActionOutline: { borderWidth: 1 },
   stopAction: { paddingHorizontal: 10, borderWidth: 1 },
+  matchBackdrop: {
+    flex: 1, alignItems: "center", justifyContent: "center",
+    paddingHorizontal: 22, paddingVertical: 16, backgroundColor: "#0009",
+  },
+  matchDialog: { width: "100%", maxWidth: 384, flexShrink: 1, borderRadius: 30 },
+  matchSurface: { flexShrink: 1, borderRadius: 30 },
+  matchContent: { padding: 20, gap: 16 },
+  matchTitle: { fontSize: 20, fontWeight: "600" },
+  matchButtons: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 10 },
+  matchButtonsStacked: { gap: 10 },
+  matchButton: { borderRadius: 24, maxWidth: "100%" },
   matchAction: { paddingVertical: 12, justifyContent: "flex-start", borderWidth: 1 },
   stopActionLabel: { ...Typography.supporting, fontWeight: "700" },
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 18, marginTop: 4, minHeight: 44 },

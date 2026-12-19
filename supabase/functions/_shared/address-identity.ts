@@ -498,6 +498,24 @@ export function normalizeStreet(value: string): string {
   return normalized;
 }
 
+// Discovery only. Compare every hit against the original street before using it.
+// Callers pass the street line without locality or unit.
+export function directionalSearchStreet(street: string): string {
+  const base = normalizeAddressText(street);
+  const words = base.split(" ");
+  const direction = /^(?:n|s|e|w|ne|nw|se|sw)$/;
+  if (!/^\d/.test(words[0]) || words.length < 3) return base;
+  const last = words.at(-1)!;
+  const type = words.at(-2)!;
+  if (words.length >= 4 && direction.test(last) && ADDRESS_TERMS[type] &&
+      !direction.test(type) && type !== "unit") {
+    words.pop();
+  } else if (direction.test(words[1])) {
+    words.splice(1, 1);
+  }
+  return words.join(" ");
+}
+
 // Review evidence only. Never use this to merge stops or pick a destination.
 export function streetTypeParts(value: string) {
   const [street, ...units] = normalizeStreet(value).split(" unit ");
@@ -557,8 +575,33 @@ export function omittedStreetType(a: string, b: string): boolean {
   return matches(a, b) || matches(b, a);
 }
 
+// Review only. A compass moved across a street name can denote a different
+// road. Require the complete numbered street, road type and suite to agree.
+export function streetDirectionChange(a: string, b: string) {
+  function parse(value: string) {
+    const [line, ...units] = normalizeStreet(value).split(" unit ");
+    const words = line.split(" ");
+    const compass = /^(?:n|s|e|w|ne|nw|se|sw)$/;
+    const first = compass.test(words[1] ?? "");
+    const last = compass.test(words.at(-1) ?? "");
+    if (first && last) return;
+    const direction = first ? words.splice(1, 1)[0] : last ? words.pop() : "";
+    const base = words.join(" ");
+    if (words.length < 3 || !streetTypeParts(base)) return;
+    return { base, direction, first, unit: units.join(" unit ") };
+  }
+  const left = parse(a), right = parse(b);
+  if (!left || !right || left.base !== right.base || left.unit !== right.unit) return;
+  if (!left.direction && right.direction) return "added";
+  if (left.direction && !right.direction) return "missing";
+  if (left.direction !== right.direction) return "different";
+  if (left.first !== right.first) return "moved";
+}
+
 // Candidate identity only. Precision and locality are checked separately.
 export function sameGeocodedStreet(a: string, b: string): boolean {
+  const change = streetDirectionChange(a, b);
+  if (change) return change !== "different";
   if (sameStreetAddress(a, b, true) || omittedStreetType(a, b)) return true;
   const split = (value: string) => {
     // A numbered road can be labeled 39.00 RD or 3900 ROAD by different maps.

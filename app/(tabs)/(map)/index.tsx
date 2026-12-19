@@ -1,4 +1,6 @@
+import { TextInput } from "@/components/ui/text-input";
 import { OfflineStopsSheet, showOfflineStopLimit } from "@/components/offline-stops-sheet";
+import { MapPreviewContext } from "@/components/intel-exit";
 import { NavigationStopIntel } from "@/components/navigation-stop-intel";
 import { YardView3D } from "@/app/yard-view-3d";
 import { SearchCollection, type CollectionParams, type CollectionStop } from "./search-collection";
@@ -22,7 +24,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useMapSuspension } from "@/hooks/use-map-suspension";
 import { StatusBar } from "expo-status-bar";
-import { type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { type Ref, useCallback, useContext, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Animated,
@@ -36,7 +38,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
+  type TextInput as NativeTextInput,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -54,7 +56,7 @@ import { useNavigationPreference } from "@/context/navigation-preference-context
 import { useAppTheme } from "@/context/theme-context";
 import { clearRecentStops, logRecentsDev, rememberRecentStop, removeRecentStop, useRecentStops } from "@/utils/recent-stops";
 import { useTodayRoute } from "@/context/todays-route-context";
-import { localDateKey } from "@/utils/todays-route";
+import { findRouteStop, localDateKey } from "@/utils/todays-route";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { recordFoundingDriverActivity } from "@/utils/founding-driver-activity";
 import {
@@ -587,7 +589,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
   const browsingCollection = !!routeCollection && !selectedStopId;
   const mapSuspended = useMapSuspension(mapFocused || routeAddMode) || browsingCollection;
   const mapRef = useRef<MapView | null>(null);
-  const searchInputRef = useRef<TextInput | null>(null);
+  const searchInputRef = useRef<NativeTextInput | null>(null);
 
   const fromCollection = routeAddMode ? !!routeCollection : params.returnToCollection === "1";
   const [initialPreview] = useState(() => fromCollection
@@ -1467,7 +1469,11 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     setTempSearchPin(null);
     const origin = params.previewRouteOrigin;
     const routeOrigin = origin === "list" || origin === "map" ? origin : null;
-    if (previewVisible && selectedStop?.id === returnedPin.id &&
+    // A restore request must also reopen a collapsed or partially cleared card.
+    previewTranslateY.stopAnimation();
+    previewTranslateY.setValue(0);
+    setPreviewCollapsed(false);
+    if (previewVisible && selectedStopId === returnedPin.id && selectedStop?.id === returnedPin.id &&
         selectedStop.lat === returnedPin.lat && selectedStop.lng === returnedPin.lng) {
       setRoutePreviewReturnView(routeOrigin);
       setSelectedStop(returnedPin);
@@ -3109,14 +3115,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
   async function addSelectedStopToRoute(target = selectedStop) {
     if (!target) return;
 
-    const stop = {
-      address: target.address ?? "",
-      id: target.id === "temp-search-result" ? `address:${target.lat},${target.lng}` : target.id,
-      ...(target.id === "temp-search-result" ? { freightIqStop: false } : {}),
-      lat: target.lat,
-      lng: target.lng,
-      name: target.name,
-    };
+    const stop = routeInputForPin(target);
 
     try {
       const result = await addStop(stop);
@@ -3179,6 +3178,17 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
         "FreightIQ could not save that route change. Please try again.",
       );
     }
+  }
+
+  function routeInputForPin(target: Pin) {
+    return {
+      address: target.address ?? "",
+      id: target.id === "temp-search-result" ? `address:${target.lat},${target.lng}` : target.id,
+      ...(target.id === "temp-search-result" ? { freightIqStop: false } : {}),
+      lat: target.lat,
+      lng: target.lng,
+      name: target.name,
+    };
   }
 
   function onPressCluster(clusterFeature: any) {
@@ -3342,8 +3352,8 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     !showStopLayer && !!selectedStop && selectedStop.id !== "temp-search-result";
   const selectedStopAdded = !addPickup && todayRoute.stops.some((stop) => stop.id === selectedStop?.id);
   const selectedAddressAdded = !addPickup && selectedStop?.id === "temp-search-result" &&
-    todayRoute.date === localDateKey() && todayRoute.stops.some((stop) =>
-      stop.id === `address:${selectedStop.lat},${selectedStop.lng}`);
+    (routePreviewReturnView !== null ||
+      (todayRoute.date === localDateKey() && !!findRouteStop(todayRoute, routeInputForPin(selectedStop))));
   const PREVIEW_COLLAPSED_Y = 165;
 
   function openStopNearMapPress(coordinate: { latitude: number; longitude: number }) {
@@ -3378,6 +3388,23 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
   const previewTranslateY = useRef(new Animated.Value(0)).current;
   const previewTranslateYRef = useRef(0);
   const [previewCollapsed, setPreviewCollapsed] = useState(false);
+
+  const mapPreview = useContext(MapPreviewContext);
+  useEffect(() => {
+    if (__DEV__ && mapFocused && !routeAddMode) {
+      console.info("[FreightIQ Map] preview", showPreview ? (previewCollapsed ? "collapsed" : "open") : "closed");
+    }
+  }, [mapFocused, routeAddMode, showPreview, previewCollapsed]);
+  useLayoutEffect(() => {
+    if (!mapPreview || routeAddMode || !showPreview || !selectedStop ||
+        selectedStop.id !== selectedStopId || previewCollapsed) return;
+    const { id, lat, lng, name, address } = selectedStop;
+    const card = { id, lat, lng, name, address, origin: routePreviewReturnView };
+    mapPreview.current = card;
+    return () => {
+      if (mapPreview.current === card) mapPreview.current = null;
+    };
+  }, [mapPreview, routeAddMode, showPreview, selectedStop, selectedStopId, previewCollapsed, routePreviewReturnView]);
 
   function expandPreviewCard() {
     setPreviewCollapsed(false);
@@ -4385,9 +4412,17 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
 
                 {selectedStop?.id === "temp-search-result" ? (
                   <View style={{ gap: 8 }}>
-                    <AppButton onPress={startDropAtCenter} size="compact" fullWidth variant="secondary">Create Stop</AppButton>
-                    <AppButton onPress={navToStop} loading={navigationLaunching} size="compact" fullWidth variant="secondary">Navigate</AppButton>
-                    <AppButton disabled={selectedAddressAdded} onPress={() => void addSelectedStopToRoute()} size="compact" fullWidth>{selectedAddressAdded ? "Added to Route" : "Add to Route"}</AppButton>
+                    <AppButton onPress={navToStop} loading={navigationLaunching} size="compact" style={styles.stopAction}>
+                      Navigate
+                    </AppButton>
+                    <AppButton onPress={startDropAtCenter} size="compact" variant="secondary" style={stopOutline}>
+                      Create Stop
+                    </AppButton>
+                    {!selectedAddressAdded && (
+                      <AppButton onPress={() => void addSelectedStopToRoute()} size="compact" style={styles.stopAction}>
+                        Add to Route
+                      </AppButton>
+                    )}
                   </View>
                 ) : (
                   <>

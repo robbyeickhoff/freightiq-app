@@ -1,9 +1,10 @@
-import { normalizeStreet } from "./address-identity";
+import { directionalSearchStreet, normalizeStreet } from "./address-identity";
 import { supabase } from "./supabase";
 import { searchSavedStops } from "./saved-stop-search";
 import { readGuardedFreightIq, type FreightIqStopReadRow } from "./freightiq-stop-reads";
 import {
   manifestChoicesForStop,
+  manifestDirectionChange,
   manifestSavedStopQueries,
   manifestLookupStreet,
   manifestNeedsReview,
@@ -60,6 +61,7 @@ export async function extractManifestPhoto(userId: string, photo: ManifestPhoto,
 export async function resolveManifestStop(
   stop: ManifestStop,
   signal: AbortSignal,
+  { fresh = false } = {},
 ): Promise<ManifestStop> {
   if (!manifestCanLookUpLocation(stop))
     return {
@@ -68,6 +70,10 @@ export async function resolveManifestStop(
       candidates: [],
       issue: "Check the name and address before finding this delivery.",
     };
+  // A driver may deliberately choose the public address over another tenant.
+  // Editing the delivery clears its resolution before the next lookup.
+  if (!fresh && stop.resolution?.driverConfirmed && !stop.resolution.freightIqStop &&
+      validManifestCoordinate(stop.resolution)) return stop;
   const address = {
     street: manifestLookupStreet(stop.street),
     city: stop.city,
@@ -89,7 +95,8 @@ export async function resolveManifestStop(
   }
   const savedFirst = await directory(address.street);
   const normalized = normalizeStreet(address.street);
-  const withoutDirection = normalized.replace(/^(\d+[a-z]? )(?:[ns][ew]|[nsew]) (?=\S+ )/, "$1");
+  const [line, ...units] = normalized.split(" unit ");
+  const withoutDirection = [directionalSearchStreet(line), ...units].join(" unit ");
   if (normalized !== withoutDirection && !signal.aborted &&
       !manifestChoicesForStop({ ...stop, candidates: savedFirst }).length) {
     const extra = await directory(withoutDirection);
@@ -97,17 +104,14 @@ export async function resolveManifestStop(
     savedFirst.push(...extra.filter(c => !ids.has(c.id)));
   }
   const savedContext = { ...stop, candidates: savedFirst, resolution: undefined };
-  if (manifestChoicesForStop(savedContext).some(candidate => candidate.freightIqStop)) {
-    const needsReview = manifestNeedsReview(savedContext);
-    const resolution = needsReview ? undefined : selectManifestMatch(savedContext, savedFirst);
-    return {
-      ...savedContext,
-      resolution,
-      issue: resolution || needsReview ? undefined : "Choose a delivery location.",
-    };
+  const hasSavedChoice = manifestChoicesForStop(savedContext).some(c => c.freightIqStop);
+  if (hasSavedChoice) {
+    const resolution = selectManifestMatch(savedContext, savedFirst);
+    if (resolution) return { ...savedContext, resolution, issue: undefined };
   }
   const cachedAddresses = stop.candidates.filter(c => !c.freightIqStop && validManifestCoordinate(c));
-  const cachedPoint = cachedAddresses[0] ?? stop.resolution;
+  const cachedPoint = fresh ? undefined : cachedAddresses[0] ??
+    (hasSavedChoice && stop.resolution?.freightIqStop ? undefined : stop.resolution);
   // Recheck the live saved-stop directory without spending another geocode request
   // or replacing a driver's already selected private map point.
   const value = cachedPoint
@@ -116,7 +120,11 @@ export async function resolveManifestStop(
         : cachedAddresses.length ? cachedAddresses : [{ ...cachedPoint, freightIqStop: false }],
       precise: Boolean(stop.resolution && !stop.resolution.freightIqStop),
       autoCandidateId: stop.resolution?.id }
-    : await invoke({ action: "geocode", address }, signal);
+    : await invoke({ action: "geocode", address }, signal).catch(error => {
+        // Losing an optional second source must not erase a usable saved choice.
+        if (!hasSavedChoice || signal.aborted || fresh) throw error;
+        return { candidates: [], precise: false, autoCandidateId: null, searchCenter: undefined };
+      });
   const addresses = (Array.isArray(value.candidates) ? value.candidates : []).filter((c: unknown) =>
     validManifestCoordinate(c),
   ) as ManifestCandidate[];
@@ -128,6 +136,12 @@ export async function resolveManifestStop(
     )
   )
     throw new Error("Could not verify delivery locations.");
+  if (hasSavedChoice) {
+    // A possible tenant or entrance is never a reason to hide the public pin
+    // or silently choose it. Keep both identities available for review.
+    return { ...savedContext, candidates: [...savedFirst, ...addresses],
+      issue: manifestNeedsReview(savedContext) ? undefined : "Choose a delivery location." };
+  }
   const center = addresses[0] ?? (validManifestCoordinate(value.searchCenter) ? value.searchCenter : undefined);
   if (!center)
     return {
@@ -185,9 +199,11 @@ export async function resolveManifestStop(
   const candidates = [...saved, ...addresses];
   const context = { ...stop, candidates, resolution: undefined };
   const choices = manifestChoicesForStop(context);
+  const canUsePin = (c: ManifestCandidate) => !c.freightIqStop && c.id === value.autoCandidateId &&
+    (stop.resolution?.id === c.id || (!c.directionReviewRequired && !c.numberReviewRequired && !c.localityReviewRequired && !manifestDirectionChange(stop, c)));
   if (manifestNeedsReview(context)) {
     const point = choices.length === 1 && !choices[0].freightIqStop && value.precise === true &&
-      choices[0].id === value.autoCandidateId ? choices[0] : undefined;
+      canUsePin(choices[0]) ? choices[0] : undefined;
     const resolved = { ...context, resolution: point, issue: undefined };
     if (point && !manifestNeedsReview(resolved)) return resolved;
     return { ...context, resolution: undefined, issue: undefined };
@@ -198,7 +214,7 @@ export async function resolveManifestStop(
   const competing = choices.some(candidate => candidate.freightIqStop);
   const privatePoint =
     !competing && value.precise === true
-      ? choices.find((c) => c.id === value.autoCandidateId)
+      ? choices.find(canUsePin)
       : undefined;
   return {
     ...stop,

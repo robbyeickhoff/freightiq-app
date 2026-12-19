@@ -253,6 +253,7 @@ private func verifiedSpeedLimit(at location: CLLocation, segments: [FreightIQVer
 }
 
 struct FreightIQNavigationRequest: Record {
+  @Field var homeBase = false
   @Field var id = ""
   @Field var stopId = ""
   @Field var name = ""
@@ -948,6 +949,7 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
   private var guidanceId: String?
   private var arrivalProximity = NavigationArrivalProximity()
   private var reportedArrivalStopId: String?
+  private var finishedHomeRequestId: String?
   private var lastProgressAt = Date.distantPast
   private var bottomInset: CGFloat = 180
   private var alertMilestones = NavigationAlertMilestones()
@@ -1031,6 +1033,7 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
   }
 
   private func calculate(_ next: FreightIQNavigationRequest) {
+    guard next.id != finishedHomeRequestId else { return }
     task?.cancel()
     rerouteRecoveryID = UUID()
     rerouteRecovery?.cancel()
@@ -1247,9 +1250,23 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
   }
 
   private func reportArrival(_ state: String, _ request: FreightIQNavigationRequest) {
-    guard reportedArrivalStopId != request.stopId else { return }
+    guard !request.preview, reportedArrivalStopId != request.stopId else { return }
     reportedArrivalStopId = request.stopId
+    clearTurnNotification()
     liveActivity.end()
+    if request.homeBase, request.stopId == "direct:home-base", request.stops.count == 1,
+       request.stops.first?.id == request.stopId {
+      // Detach outside the arrival callback unless another trip has taken over.
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.guidanceId == request.id, self.request?.id == request.id else { return }
+        self.finishedHomeRequestId = request.id
+        self.stop()
+        self.request = nil
+        self.selectedRoutes = nil
+        self.emit(state, request)
+      }
+      return
+    }
     emit(state, request)
   }
 
@@ -1271,9 +1288,16 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
     }
     guard now.timeIntervalSince(lastProgressAt) >= 5 else { return }
     lastProgressAt = now
-    reportRestriction(progress, request, location: rawLocation)
-    if !isRerouting, !rerouteFailed, reportedArrivalStopId != request.stopId { updateLiveActivity(progress) }
+    if reportedArrivalStopId == request.stopId {
+      if !request.homeBase, UIApplication.shared.applicationState == .active {
+        reportRestriction(progress, request, location: rawLocation)
+      }
+      return
+    }
+    if !isRerouting, !rerouteFailed { updateLiveActivity(progress) }
     updateTurnNotification(progress)
+    guard UIApplication.shared.applicationState == .active else { return }
+    reportRestriction(progress, request, location: rawLocation)
     emit("progress", request, legs: legEstimates(progress.route, request, progress: progress))
   }
 

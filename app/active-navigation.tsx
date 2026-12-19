@@ -1,11 +1,13 @@
+import { arrivalWaypoint } from "@/utils/navigation-arrival";
 import { preserveFocusedNavigation } from "./+native-intent";
 import { abbreviateAddress, displayPreviewInstruction, displayRouteStreet, displayStopName } from "@/utils/address-display";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { requireNativeView } from "expo";
 import * as Location from "expo-location";
-import { Redirect, Stack, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useIsFocused } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActionSheetIOS, Platform, ActivityIndicator, Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewProps } from "react-native";
+import { AppState, DeviceEventEmitter, ActionSheetIOS, Platform, ActivityIndicator, Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewProps } from "react-native";
 import MapView, { Marker, Polyline } from "react-native-maps";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { OperationsDrivingAlertControl } from "@/components/operations-driving-alert-control";
@@ -27,7 +29,7 @@ import { orderedNavigationStops, routePlanSignature, type PlannedLeg, type Route
 
 type Request = {
   id: string; stopId: string; name: string; latitude: number; longitude: number;
-  originLatitude: number; originLongitude: number; dark: boolean; preview: boolean;
+  homeBase: boolean; originLatitude: number; originLongitude: number; dark: boolean; preview: boolean;
   speedLimits: Awaited<ReturnType<typeof navigationSpeedLimits>>;
   restrictedRoad?: RouteCoordinate[]; exclusionPoints?: RouteCoordinate[];
   stops: { id: string; name: string; street: string; latitude: number; longitude: number }[];
@@ -84,7 +86,8 @@ export default function ActiveNavigationScreen() {
     ?? (previewStart === "1" && !guidanceStarted ? route.stops.find((stop) => stop.status === "upcoming") : undefined);
   const intelTarget = pickup ? pickup.stop : active;
   const [request, setRequest] = useState<Request | null>(null);
-  const previewStops = useMemo(() => request?.stops.slice(0, request.exclusionPoints?.length ? 1 : request.stops.length) ?? [], [request]);
+  const previewStops = useMemo(() => request?.stops.slice(0, request.exclusionPoints?.length ? 1 : request.stops.length)
+    .map(stop => stop.id === request.stopId ? { ...stop, latitude: request.latitude, longitude: request.longitude } : stop) ?? [], [request]);
   const [message, setMessage] = useState("Finding your location…");
   const [restrictionWarning, setRestrictionWarning] = useState("");
   const [restrictionNotice, setRestrictionNotice] = useState("");
@@ -110,11 +113,12 @@ export default function ActiveNavigationScreen() {
     !guidanceStarted && !routeChoice && choices.length > 0 && !failed;
   const stops = useMemo(() => directStop ? [directStop] : orderedNavigationStops(route), [route, directStop]);
   const activeStreetAddress = active?.address.split(/[,\n]/, 1)[0].trim() ?? "";
-  const activeKey = `${routePlanSignature(stops.slice(0, 24))}:${retry}`;
+  const activeKey = `${routePlanSignature(stops.slice(0, 24))}:${active?.address}:${active?.name}:${retry}`;
 
   useEffect(() => {
     let current = true;
     if (openedByStaleActivity || !active || !NavigationView || !isReady) return;
+    const lookup = new AbortController();
     clearOnStart.current = null;
     setHomeDecision(null);
     setChoices([]);
@@ -137,8 +141,15 @@ export default function ActiveNavigationScreen() {
           : await readNavigationRoadRestriction(userId, intelTarget.id);
         const speedLimits = await navigationSpeedLimits(userId);
         if (!current) return;
+        setMessage("Calculating directions…");
+        const timeout = setTimeout(() => lookup.abort(), 4500);
+        const waypoint = restriction || (homeBase && directDestination) ? null
+          : await arrivalWaypoint(active, location.coords, lookup.signal);
+        clearTimeout(timeout);
+        if (!current) return;
         setRestrictionNotice(restriction ? warning : "");
         const next = {
+          homeBase: homeBase && !!directDestination,
           speedLimits,
           restrictedRoad: restriction?.coordinates ?? [],
           exclusionPoints: restriction?.exclusionPoints ?? [],
@@ -153,10 +164,10 @@ export default function ActiveNavigationScreen() {
             street: displayRouteStreet(abbreviateAddress(stop.address)),
             latitude: stop.lat,
             longitude: stop.lng,
+            ...(stop.id === active.id && waypoint ? waypoint : {}),
           })),
         };
         setRequest(next);
-        setMessage("Calculating directions…");
       } catch (error) {
         if (current) {
           setRequest(null);
@@ -165,10 +176,29 @@ export default function ActiveNavigationScreen() {
         }
       }
     })();
-    return () => { current = false; };
+    return () => { current = false; lookup.abort(); };
     // Saved stop changes rebuild the ordered window. Theme updates are native props.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeKey, isReady, userId, openedByStaleActivity]);
+
+  // Native guidance stops immediately, even with the screen locked. Wait for
+  // this screen to be visible before popping it so another screen is never lost.
+  const focused = useIsFocused();
+  const [arrivedHomeTrip, setArrivedHomeTrip] = useState<string | null>(null);
+  useEffect(() => {
+    if (!arrivedHomeTrip || arrivedHomeTrip !== request?.id || !focused || routePlanOpen ||
+        !homeBase || !directDestination || busy) return;
+    const finish = () => {
+      if (AppState.currentState !== "active" || endingNavigation.current) return;
+      endingNavigation.current = true;
+      setIsEnding(true);
+      router.back();
+      DeviceEventEmitter.emit("freightiq:arrived-home");
+    };
+    const listener = AppState.addEventListener("change", finish);
+    finish();
+    return () => listener.remove();
+  }, [arrivedHomeTrip, request?.id, focused, routePlanOpen, homeBase, directDestination, busy, router]);
 
   const save = async (action: () => Promise<void>) => {
     if (savingRef.current || endingNavigation.current) return;
@@ -194,6 +224,8 @@ export default function ActiveNavigationScreen() {
 
   const onState = ({ nativeEvent: event }: { nativeEvent: StateEvent }) => {
     if (endingNavigation.current || event.requestId !== request?.id || event.stopId !== active?.id) return;
+    if (event.state === "progress" && guidanceStarted &&
+        (AppState.currentState !== "active" || directArrived || route.execution.arrival?.stopId === active.id)) return;
     if (event.state === "reportCondition") {
       const openReport = (index: number) => {
         const report = QUICK_OPERATIONS_REPORTS[index];
@@ -222,7 +254,7 @@ export default function ActiveNavigationScreen() {
       setChoices(event.choices);
       setMessage("");
     }
-    if (event.state === "started" || event.state === "progress") {
+    if (event.state === "started" || (event.state === "progress" && !guidanceStarted)) {
       // Only consume the driver's choice once the selected preview has started.
       // Cancel, failed previews and unrelated navigation never clear a route.
       if (homeBase && routeChoice && clearOnStart.current) {
@@ -242,14 +274,33 @@ export default function ActiveNavigationScreen() {
     if ((event.state === "started" || event.state === "progress") && event.legs?.length &&
         event.legs.every((leg, index) => leg.stopId === stops[index]?.id && Number.isFinite(leg.seconds) && leg.seconds >= 0 && Number.isFinite(leg.meters) && leg.meters >= 0)) {
       const updatedAt = Date.now();
-      setLiveLegs((previous) => event.state === "started" && previous?.requestId === event.requestId
-        ? previous
-        : { legs: event.legs, updatedAt, requestId: event.requestId });
+      const { legs, requestId } = event;
+      setLiveLegs((previous) => {
+        if (previous?.requestId === requestId) {
+          if (event.state === "started" || updatedAt - previous.updatedAt < 5_000) return previous;
+          // Retain at most one current estimate. Refresh even unchanged ETAs once a minute.
+          if (updatedAt - previous.updatedAt < 60_000 && previous.legs.length === legs.length &&
+              legs.every((leg, i) => leg.stopId === previous.legs[i].stopId &&
+                leg.seconds === previous.legs[i].seconds && leg.meters === previous.legs[i].meters)) return previous;
+        }
+        return { legs, updatedAt, requestId };
+      });
+    }
+    // If the SDK cannot preview the adjusted route, retry once with the original pin.
+    if (event.state === "error" && request && !guidanceStarted && !routeChoice &&
+        (request.stops[0]?.latitude !== request.latitude || request.stops[0]?.longitude !== request.longitude)) {
+      setChoices([]);
+      setRequest({ ...request, id: request.id + ":pin", stops: previewStops });
+      return;
     }
     if (event.state === "error") { clearOnStart.current = null; setChoices([]); setFailed(true); setMessage(event.message); }
     // Native arrival may follow immediately after a completion write. Queue it in
     // the provider rather than dropping it behind the driver's tap guard.
     if (event.state === "arrived" || event.state === "arrivedNearby") {
+      if (homeBase && directDestination && request.homeBase) {
+        setArrivedHomeTrip(request.id);
+        return;
+      }
       if (directDestination || keptPickup) { setDirectArrived(true); return; }
       void arrive(event.stopId, event.state === "arrivedNearby" ? "proximity" : "mapbox").catch(() => {
         Alert.alert("Arrival not saved", "You can still tap Complete Stop. Your route remains saved.");
@@ -262,7 +313,6 @@ export default function ActiveNavigationScreen() {
 
   return (
     <SafeAreaView edges={["top"]} style={[styles.screen, { backgroundColor: colors.background }]}>
-      <Stack.Screen options={{ headerShown: false }} />
       {askAboutRoute && (
         <Modal transparent onRequestClose={() => router.back()}>
           <View style={styles.reportBackdrop}>

@@ -1,6 +1,6 @@
 import { parseRouteCorrectionEvidence, type RouteCorrectionEvidence } from "./route-correction-evidence";
 import { normalizeAddressText } from "./address-identity";
-import { manifestDeliveryKey } from "./manifest-identity";
+import { manifestDeliveryKey, normalizeManifestAddress, normalizeManifestName } from "./manifest-identity";
 
 export const TODAY_ROUTE_STORAGE_VERSION = 2;
 export const TODAY_ROUTE_MAX_STOPS = 50;
@@ -209,7 +209,7 @@ export function endRouteExecution(route: TodayRoute, now = new Date()): TodayRou
 export function navigateToRouteStop(route: TodayRoute, input: RouteStopInput, now = new Date()): TodayRoute {
   const result = addRouteStop(route, input, now);
   if (result.status === "full") throw new Error("Today's Route can contain up to 50 stops.");
-  const selected = result.route.stops.find((stop) => stop.id === input.id)!;
+  const selected = findRouteStop(result.route, input)!;
   if (result.route.execution.status === "active" && result.route.execution.activeStopId === selected.id)
     return result.route;
   return {
@@ -259,14 +259,32 @@ export function skipActiveRouteStop(route: TodayRoute, now = new Date()): TodayR
   };
 }
 
+// Map addresses use coordinate IDs, while imported deliveries keep their manifest IDs.
+// A shared pin alone cannot identify the recipient, unit or direction.
+export function findRouteStop(route: TodayRoute, input: RouteStopInput) {
+  const byId = route.stops.find(stop => stop.id === input.id);
+  if (byId || input.freightIqStop !== false || !input.address.trim()) return byId;
+  const address = normalizeManifestAddress(input.address);
+  const name = normalizeManifestName(input.name);
+  const label = normalizeManifestAddress(input.name);
+  const addressLabel = label === address || label === normalizeManifestAddress(input.address.split(",")[0]);
+  return route.stops.find(stop => stop.freightIqStop === false &&
+    normalizeManifestAddress(stop.address) === address &&
+    (addressLabel || (!!name && normalizeManifestName(stop.name) === name)));
+}
+
 export function addRouteStop(
   route: TodayRoute,
   input: RouteStopInput,
   now = new Date(),
 ): AddRouteStopResult {
-  if (route.stops.some((stop) => stop.id === input.id)) {
+  if (findRouteStop(route, input)) {
     return { route, status: "duplicate" };
   }
+  return appendRouteVisit(route, input, now);
+}
+
+function appendRouteVisit(route: TodayRoute, input: RouteStopInput, now: Date): AddRouteStopResult {
   if (route.stops.length >= TODAY_ROUTE_MAX_STOPS) return { route, status: "full" };
 
   const added: TodayRouteStop = {
@@ -310,7 +328,7 @@ export function startHomeBasePickup(route: TodayRoute, input: RouteStopInput, no
   }
   // Append without reordering an active route or replacing its arrival.
   const kept = route.stops.some(stop => stop.status === "upcoming");
-  const result = addRouteStop(kept ? { ...route, execution: draftExecution() } : route, visit, now);
+  const result = appendRouteVisit(kept ? { ...route, execution: draftExecution() } : route, visit, now);
   if (result.status !== "added") return { ...result, route };
   return {
     status: "added" as const,

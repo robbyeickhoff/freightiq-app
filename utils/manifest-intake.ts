@@ -1,6 +1,6 @@
-import { cleanLocationSearchQuery, differsOnlyByStreetType, savedAddressReview, sameGeocodedStreet, sameStreetAddress } from "./address-identity";
+import { cleanLocationSearchQuery, differsOnlyByStreetType, savedAddressReview, sameGeocodedStreet, sameStreetAddress, streetDirectionChange } from "./address-identity";
 import { splitStopAddress } from "./saved-stop-address";
-import { abbreviateAddress } from "./address-display";
+import { abbreviateAddress, displayRouteEndpointAddress } from "./address-display";
 import {
   manifestDeliveryKey,
   normalizeManifestAddress,
@@ -45,6 +45,9 @@ export type ManifestCandidate = {
   postal_code?: string;
   localityVerified?: boolean;
   localityReviewRequired?: boolean;
+  directionReviewRequired?: boolean;
+  numberReviewRequired?: boolean;
+  driverConfirmed?: boolean;
 };
 export type ManifestStop = {
   id: string;
@@ -214,9 +217,11 @@ export function manifestReviewMessage(stop: ManifestStop): string | undefined {
   if (exact.length > 1)
     return "More than one saved stop uses this address. Choose the delivery location.";
   const choices = manifestChoicesForStop(stop);
+  if (choices.some(c => manifestDirectionChange(stop, c))) return "Check the street direction before choosing a location.";
   if (choices.length === 1 && manifestCandidateTownNote(stop, choices[0]))
     return manifestCandidateTownNote(stop, choices[0]);
   if (choices.length) return "Check the suggested delivery location.";
+  if (stop.issue?.includes("lookup failed")) return "Location lookup failed. Tap Recheck Stop List to try again.";
   if (stop.issue) return stop.issue;
   return "No matching delivery address found. Check the street and ZIP code.";
 }
@@ -252,7 +257,8 @@ function normalizeSavedMatchName(value: string): string {
   return normalizeManifestName(withoutNameApostrophes(value));
 }
 export function manifestNamesCompatible(a: string, b: string): boolean {
-  if (normalizeSavedMatchName(a) === normalizeSavedMatchName(b)) return true;
+  // Manifest printouts often split a compound name across words (Sheep Skin / Sheepskin).
+  if (normalizeSavedMatchName(a).replace(/ /g, "") === normalizeSavedMatchName(b).replace(/ /g, "")) return true;
   const first = manifestNameWords(a),
     second = manifestNameWords(b);
   const [shorter, longer] = first.length <= second.length ? [first, second] : [second, first];
@@ -554,30 +560,43 @@ export function manifestStreetTypeDiffers(stop: ManifestStop, candidate: Manifes
   return !!street && differsOnlyByStreetType(manifestLookupStreet(stop.street), street);
 }
 
+export function manifestDirectionChange(stop: ManifestStop, candidate: ManifestCandidate) {
+  if (candidate.freightIqStop || !candidate.street || !candidate.localityVerified ||
+      !candidate.state_code || normalizeManifestRegion(candidate.state_code) !== normalizeManifestRegion(stop.state) ||
+      !validManifestCoordinate(candidate)) return;
+  return streetDirectionChange(manifestLookupStreet(stop.street), candidate.street);
+}
+
+// A driver can explicitly choose a different direction. Keep the displayed
+// route address together with the selected pin and retain the original shipment.
+export function chooseManifestAddress(stop: ManifestStop, candidate: ManifestCandidate): ManifestStop {
+  const change = manifestDirectionChange(stop, candidate);
+  const street = (change === "different" || change === "added") && candidate.street ? candidate.street : stop.street;
+  return { ...stop, street, reviewed: true, resolution: { ...candidate, driverConfirmed: true }, issue: undefined, confirmedSavedStop: undefined };
+}
+
+function directionOption(stop: ManifestStop, candidate: ManifestCandidate) {
+  return candidate.directionReviewRequired && manifestDirectionChange(stop, candidate) === "different";
+}
+
 export function manifestCandidateTownNote(
   stop: ManifestStop,
   candidate: ManifestCandidate,
 ): string | undefined {
-  if (manifestStreetTypeDiffers(stop, candidate))
-    return "Street type differs from the manifest. Confirm the delivery location.";
+  if (candidate.numberReviewRequired) return "House number unverified";
+  const change = manifestDirectionChange(stop, candidate);
+  if (change === "different") return "Different street direction";
+  if (change === "moved") return "Check direction placement";
+  if (change === "missing") return "Street direction missing";
+  if (change === "added") return "No direction on manifest";
+  if (manifestStreetTypeDiffers(stop, candidate)) return "Street type differs";
   const differences = savedReviewReason(stop, candidate);
-  if (differences) return `Possible match. Check ${differences} before choosing this stop.`;
-  if (candidate.localityReviewRequired) {
-    const location = [candidate.city, candidate.postal_code].filter(Boolean).join(" ");
-    return location
-      ? `Possible match in ${location}. Confirm this is your delivery location.`
-      : "Town and ZIP differ. Confirm this is your delivery location.";
-  }
-  if (manifestPossibleSavedMatch(stop, candidate))
-    return "Town or ZIP differs. Confirm this is your delivery location.";
+  if (differences) return `Verify ${differences}`;
+  if (candidate.localityReviewRequired || manifestPossibleSavedMatch(stop, candidate))
+    return "Town or ZIP differs";
   const address = manifestCandidateAddress(candidate);
-  if (
-    !address ||
-    manifestTown(address.city) === manifestTown(stop.city) ||
-    !manifestSameDeliveryAddress(stop, candidate)
-  )
-    return;
-  return `Listed under ${address.city}; same street address and ZIP as the manifest.`;
+  if (address && manifestTown(address.city) !== manifestTown(stop.city) &&
+      manifestSameDeliveryAddress(stop, candidate)) return `Listed under ${address.city}`;
 }
 export function manifestLookupStreet(street: string): string {
   return cleanLocationSearchQuery(street);
@@ -587,6 +606,10 @@ export function savedReviewReason(stop: ManifestStop, candidate: ManifestCandida
   if (!candidate.freightIqStop || !validManifestCoordinate(candidate)) return;
   const address = manifestCandidateAddress(candidate);
   if (!address || !stop.city.trim() || !stop.state.trim()) return;
+  if (streetDirectionChange(manifestLookupStreet(stop.street), address.displayStreet) === "moved" &&
+      normalizeManifestRegion(stop.state) === address.region &&
+      (manifestTown(stop.city) === manifestTown(address.city) ||
+        (!!stop.postalCode && manifestPostalCode(stop.postalCode) === manifestPostalCode(address.postalCode)))) return "direction placement";
   return savedAddressReview({
     street: manifestLookupStreet(stop.street), city: stop.city,
     region: normalizeManifestRegion(stop.state), postal: manifestPostalCode(stop.postalCode),
@@ -681,19 +704,49 @@ export function manifestChoicesForStop(stop: ManifestStop): ManifestCandidate[] 
         (words.length >= 3 && lastWord.length >= 5 && manifestNameWords(candidate.name).join(" ").startsWith(name));
     }));
     // Keep other tenants at the same address visible behind the stronger choices.
-    if (choices.length || addressOnly.length) return manifestLocationChoices([...choices, ...addressOnly]);
-    return manifestLocationChoices(stop.candidates.filter(candidate =>
-      !candidate.freightIqStop && validManifestCoordinate(candidate) && manifestSameDeliveryAddress(stop, candidate)
-    ));
+    return manifestLocationChoices([...choices, ...addressOnly, ...stop.candidates.filter(candidate =>
+      !candidate.freightIqStop && validManifestCoordinate(candidate) && (manifestSameDeliveryAddress(stop, candidate) || directionOption(stop, candidate))
+    )]);
   }
   const choices = manifestLocationChoices(
-    stop.candidates.filter((candidate) => manifestAnnotatedSavedMatch(stop, candidate) || manifestSameDeliveryAddress(stop, candidate, true) || manifestPossibleSavedMatch(stop, candidate) ||
+    stop.candidates.filter((candidate) => directionOption(stop, candidate) || manifestAnnotatedSavedMatch(stop, candidate) || manifestSameDeliveryAddress(stop, candidate, true) || manifestPossibleSavedMatch(stop, candidate) ||
       (candidate.freightIqStop && manifestNamesCompatible(stop.name, candidate.name) && manifestIncompleteBusinessMatch(stop, candidate))),
   );
   const saved = choices.filter((candidate) => candidate.freightIqStop);
-  // Prefer the actual saved delivery/entrance over a second geocoder point for its address.
-  return saved.some(candidate => !manifestPossibleSavedMatch(stop, candidate)) ? saved : choices;
+  return saved.length && selectManifestMatch(stop, saved) ? saved : choices;
 }
+// Only simplify the review list. Keep provider results in the draft for rechecks.
+export function manifestReviewChoices(stop: ManifestStop): ManifestCandidate[] {
+  const choices = manifestChoicesForStop(stop);
+  const saved = choices.filter(c => c.freightIqStop).map(pin => ({ pin, address: manifestCandidateAddress(pin) }));
+  if (!saved.length) return choices;
+  return choices.filter(candidate => {
+    if (candidate.freightIqStop) return true;
+    const address = manifestCandidateAddress(candidate);
+    if (!address?.street || !address.city || !address.region) return true;
+    return !saved.some(({ pin, address: other }) => {
+      if (!other || other.street !== address.street || other.region !== address.region) return false;
+      if (manifestTown(other.city) === manifestTown(address.city))
+        return !other.postalCode || !address.postalCode || other.postalCode === address.postalCode;
+      // Different mailing towns can describe the same building. Require both
+      // postal codes and nearby pins before hiding the generic address.
+      if (!other.postalCode || other.postalCode !== address.postalCode ||
+          !/^\d+\S* /.test(address.street) || !validManifestCoordinate(pin) || !validManifestCoordinate(candidate)) return false;
+      const meters = Math.hypot(pin.lat - candidate.lat,
+        (pin.lng - candidate.lng) * Math.cos(pin.lat * Math.PI / 180)) * 111320;
+      return meters <= 100;
+    });
+  });
+}
+
+export function manifestChoiceAddress(candidate: ManifestCandidate): string {
+  const address = manifestCandidateAddress(candidate);
+  const compact = displayRouteEndpointAddress(candidate.address);
+  if (!address || !address.city) return compact;
+  const boundary = compact.toLowerCase().lastIndexOf(`, ${address.city.toLowerCase()},`);
+  return boundary < 0 ? compact : compact.slice(0, boundary) + "\n" + compact.slice(boundary + 2);
+}
+
 // Collapse equivalent provider points, retaining distinct saved delivery identities and entrances.
 export function manifestLocationChoices(candidates: ManifestCandidate[]): ManifestCandidate[] {
   const result: ManifestCandidate[] = [];
@@ -705,7 +758,7 @@ export function manifestLocationChoices(candidates: ManifestCandidate[]): Manife
         normalizeManifestAddress(prior.address) === normalizeManifestAddress(candidate.address) &&
         Math.abs(prior.lat - candidate.lat) <= 0.00005 &&
         Math.abs(prior.lng - candidate.lng) <= 0.00005 &&
-        (!candidate.freightIqStop || prior.id === candidate.id),
+        (candidate.freightIqStop === prior.freightIqStop && (!candidate.freightIqStop || prior.id === candidate.id)),
     );
     if (!duplicate) result.push(candidate);
   }

@@ -1,9 +1,10 @@
+import { TextInput } from "@/components/ui/text-input";
 import { forwardRef, useState } from "react";
 import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
+  type TextInput as NativeTextInput,
   View,
   type StyleProp,
   type TextInputProps,
@@ -32,7 +33,7 @@ export type AppTextFieldProps = Omit<TextInputProps, "editable" | "style"> & {
   trailingAction?: TextFieldTrailingAction;
 };
 
-export const AppTextField = forwardRef<TextInput, AppTextFieldProps>(
+export const AppTextField = forwardRef<NativeTextInput, AppTextFieldProps>(
   function AppTextField(
     {
       accessibilityLabel,

@@ -24,7 +24,7 @@ visit(source);
 assert.ok(handlers.has("saveMyReport"));
 assert.ok(handlers.has("saveQuickIntel"));
 const executable = ts.transpileModule(
-  `${handlers.get("saveMyReport")}\n${handlers.get("saveQuickIntel")}\n${handlers.get("ensureOwnReportLoaded")}\n${handlers.get("cancelQuickIntel")}`,
+  `${handlers.get("createReportSnapshot")}\n${handlers.get("changedIntelFields")}\n${handlers.get("hasContactChanges")}\n${handlers.get("requestExit")}\n${handlers.get("resolveExit")}\n${handlers.get("restoreSavedDraft")}\n${handlers.get("saveMyReport")}\n${handlers.get("saveQuickIntel")}\n${handlers.get("ensureOwnReportLoaded")}\n${handlers.get("cancelQuickIntel")}`,
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } },
 ).outputText;
 
@@ -43,7 +43,24 @@ function harness() {
     missing: false,
     signedIn: true,
   };
+  const draft = {
+    deliverFromType: "Dock", deliverFromDetails: "Draft approach", approachHint: "Draft entrance",
+    checkInNotes: "Draft check-in", notes: "Draft Intel", contactPeople: [],
+    deliveryType: "Dock", truckFit: "53'", backInRequired: true,
+  };
   const sandbox = {
+    draft,
+    savedDraft: { ...draft, notes: "Keep this saved note", checkInNotes: "Before" },
+    pendingExit: null as (() => void) | null,
+    unsaved: true,
+    setPendingExit: (update: (() => () => void) | null) => { sandbox.pendingExit = update?.() ?? null; },
+    readyExit: null as (() => void) | null,
+    setReadyExit: (update: () => () => void) => { sandbox.readyExit = update(); },
+    setDeliverFromType() {}, setDeliverFromDetails() {}, setApproachHint() {},
+    setNotes(value: string) { sandbox.notes = value; },
+    pendingReportSnapshot: (existing: object, change: { payload: object }) =>
+      ({ id: "pending", ...existing, ...change.payload }),
+    setMyReportId(id: string) { sandbox.myReportId = id; },
     sessionUserId: "fictional-user",
     ownReportLoaded: true,
     stopId: "fictional-stop",
@@ -59,16 +76,7 @@ function harness() {
     setCheckInNotes() {},
     setContactEditorOpen: (value: boolean) => closes.push(value),
     myReportId: null as string | null,
-    contactPeople: [],
-    deliverFromType: "Dock",
-    deliverFromDetails: "Draft approach",
-    approachHint: "Draft entrance",
-    checkInNotes: "Draft check-in",
-    notes: "Draft Intel",
-    deliveryType: "Dock",
-    truckFit: "53'",
-    backInRequired: true,
-    currentReportSnapshot: "draft-snapshot",
+    ...draft,
     inheritedCoreIntelRef: { current: {} },
     requireSignedIn: async () => (state.signedIn ? "fictional-user" : null),
     findSensitiveSharedIntel: () => [],
@@ -82,6 +90,7 @@ function harness() {
       writes++;
       queuedReport = fields;
       if (state.missing || state.writeFailure) throw new Error("Local save failed.");
+      return { payload: fields };
     },
     setTruckFit: (value: string) => { sandbox.truckFit = value; },
     setDeliveryType: (value: string) => { sandbox.deliveryType = value; },
@@ -92,10 +101,11 @@ function harness() {
         cacheWrites++;
       },
     }),
-    setSavedReportSnapshot() {},
+    setSavedReportSnapshot(value: string) { sandbox.savedDraft = JSON.parse(value); },
     setAdditionalIntelOpen: (value: boolean) => closes.push(value),
     setQuickIntelOpen: (value: boolean) => closes.push(value),
-    loadReports: async () => {
+    loadReports: async (_user: string, discard: boolean) => {
+      assert.equal(discard, false);
       sharedReads++;
       // The real loader catches read failures internally.
     },
@@ -114,6 +124,7 @@ function harness() {
     counts: () => ({ writes, cacheWrites, navigations }),
     sharedReadCount: () => sharedReads,
     queuedReport: () => queuedReport,
+    run: (script: string) => vm.runInContext(script, context),
     saveContact: () => vm.runInContext("saveMyReport({ contactOnly: true, stayOnIntel: true })", context) as Promise<void>,
     save: () => vm.runInContext("saveMyReport()", context) as Promise<void>,
     quickSave: () => vm.runInContext("saveQuickIntel()", context) as Promise<void>,
@@ -260,3 +271,119 @@ test("Back to Map from Core Intel returns without waiting on a report reload", a
   assert.equal(h.counts().navigations, 1);
   assert.equal(h.sharedReadCount(), 0);
 });
+
+test("Saturday Test: saving TEST 3 retains the dictated draft through refresh and a later report save", async () => {
+  const h = harness();
+  const s = h.sandbox;
+  s.ownReportBaseline.current.report = { id: "existing", notes: s.savedDraft.notes };
+  s.contactEditorOpen = true;
+  s.draft.notes = s.notes = "Check in at the receiving office before unloading.";
+  s.draft.checkInNotes = s.checkInNotes = "TEST 3";
+  await h.saveContact();
+  assert.equal(h.queuedReport()?.notes, "Keep this saved note");
+  assert.equal(s.savedDraft.checkInNotes, "TEST 3");
+  assert.equal(s.ownReportBaseline.current.report.check_in_notes, "TEST 3");
+  assert.equal(h.run("changedIntelFields(savedDraft, draft).join()"), "notes");
+  assert.equal(h.sharedReadCount(), 1);
+  s.contactEditorOpen = false;
+  await h.save();
+  assert.equal(h.queuedReport()?.notes, "Check in at the receiving office before unloading.");
+  assert.equal(h.queuedReport()?.check_in_notes, "TEST 3");
+  assert.equal(h.run("changedIntelFields(savedDraft, draft).length"), 0);
+});
+
+test("Core Intel save does not post unreviewed additional notes or remove their dirty state", async () => {
+  const h = harness();
+  h.sandbox.ownReportBaseline.current.report = { notes: "Keep this saved note" };
+  await h.quickSave();
+  assert.equal(h.queuedReport()?.notes, "Keep this saved note");
+  assert.equal(h.run("changedIntelFields(savedDraft, draft).join()"), "notes");
+});
+
+test("review targets changed fields in screen order, including cleared values", () => {
+  const h = harness();
+  h.sandbox.draft.approachHint = "";
+  h.sandbox.draft.deliverFromType = "Other";
+  assert.equal(h.run("changedIntelFields(savedDraft, draft).join()"), "deliverFromType,approachHint,notes");
+  assert.equal(h.run("changedIntelFields(draft, draft).length"), 0);
+  assert.equal(h.run('hasContactChanges(draft, {...draft, contactPeople: [{name: "", phones: []}]})'), false);
+  assert.equal(h.run("hasContactChanges(savedDraft, draft)"), true);
+});
+
+test("dirty exit waits for a decision, failed saves stay put, successful saves resume the exit once", async () => {
+  const h = harness();
+  h.run("requestExit(returnToMap)");
+  assert.equal(h.counts().navigations, 0);
+  assert.ok(h.sandbox.pendingExit);
+  h.state.writeFailure = true;
+  await h.run("saveMyReport({afterSave: pendingExit})");
+  assert.equal(h.counts().navigations, 0);
+  h.state.writeFailure = false;
+  await h.run("saveMyReport({afterSave: pendingExit})");
+  assert.equal(h.counts().navigations, 1);
+  const clean = harness();
+  clean.sandbox.unsaved = false;
+  clean.run("requestExit(returnToMap)");
+  assert.equal(clean.counts().navigations, 1);
+  assert.equal(clean.sandbox.pendingExit, null);
+});
+
+const returnHandler = ts.transpileModule(handlers.get("returnToMap")!, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+}).outputText;
+
+for (const save of [false, true]) {
+  test(`${save ? "Save" : "Discard"} clears the prompt before returning to the original stop preview`, async () => {
+    const h = harness();
+    const destinations: { params: Record<string, string> }[] = [];
+    Object.assign(h.sandbox, {
+      onEmbeddedClose: null, mergeMode: false, mapPreview: { current: null }, params: {}, returnToPreviewRequested: true,
+      previewStopLat: 38, previewStopLng: -107, currentStopName: "Saturday Test", currentStopAddress: "",
+      navigation: { getState: () => ({ type: "tab" }) },
+      router: { replace: (destination: typeof destinations[number]) => destinations.push(destination) },
+    });
+    h.run(returnHandler);
+    h.run("requestExit(() => returnToMap({includeMergeState: true}))");
+    await h.run(`resolveExit(${save})`);
+    assert.equal(h.sandbox.pendingExit, null);
+    assert.equal(h.counts().writes, save ? 1 : 0);
+    assert.equal(h.sandbox.notes, save ? "Draft Intel" : "Keep this saved note");
+    assert.equal(destinations.length, 0);
+    assert.ok(h.sandbox.readyExit);
+    h.sandbox.readyExit();
+    assert.equal(destinations.length, 1);
+    assert.equal(destinations[0].params.returnToPreview, "1");
+    assert.equal(destinations[0].params.focusStopId, h.sandbox.stopId);
+    assert.ok(destinations[0].params.previewReturnAt);
+  });
+}
+
+for (const save of [false, true]) {
+  test(`${save ? "Save" : "Discard"} keeps the mounted main map preview and restores a missing or changed card`, async () => {
+    const h = harness();
+    const card = { id: h.sandbox.stopId, lat: 38, lng: -107, name: "Saturday Test", origin: null };
+    const mapPreview: { current: typeof card | null } = { current: card };
+    const actions: string[] = [];
+    Object.assign(h.sandbox, {
+      onEmbeddedClose: null, mergeMode: false, mapPreview, params: {}, returnToPreviewRequested: true,
+      previewStopLat: 38, previewStopLng: -107, currentStopName: card.name, currentStopAddress: "",
+      TabActions: { jumpTo: (name: string) => name },
+      navigation: {
+        getState: () => ({ type: "tab", routeNames: ["(map)", "stop"] }),
+        dispatch: (name: string) => actions.push(name),
+      },
+      router: { replace: () => actions.push("restore") },
+    });
+    h.run(returnHandler);
+    h.run("requestExit(() => returnToMap({includeMergeState: true}))");
+    await h.run(`resolveExit(${save})`);
+    assert.ok(h.sandbox.readyExit);
+    h.sandbox.readyExit();
+    assert.deepEqual(actions, ["(map)"]);
+    for (const changed of [null, { ...card, id: "different" }, { ...card, lat: 39 }, { ...card, name: "Renamed" }]) {
+      mapPreview.current = changed;
+      h.run("returnToMap()");
+      assert.equal(actions.pop(), "restore");
+    }
+  });
+}

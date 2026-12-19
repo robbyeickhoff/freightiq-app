@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/text-input";
 import { displayStopName } from "@/utils/address-display";
 import { operationsScreenPaths } from "@/utils/operations-screen-paths";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -9,7 +10,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   useWindowDimensions,
   View,
 } from "react-native";

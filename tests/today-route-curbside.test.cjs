@@ -5,14 +5,14 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-async function preview({ curb = true, learned = false, expensive = false, personal = [], review, confirmed = [],
+async function preview({ pair = false, startAddress, curb = true, learned = false, expensive = false, personal = [], review, confirmed = [],
   durations = [[0, 40, 40], [40, 0, 50], [40, expensive ? 130 : 55, 0]],
   finish = { kind: 'open' },
 } = {}) {
   const calls = [];
   function load(name) {
     if (name.endsWith('.json')) return require(path.resolve(__dirname, '../utils', name));
-    if (name === 'home-base-yard') return {};
+    if (name === 'home-base-yard') return { searchYardAddresses: async () => [{lat:39,lng:-108}] };
     const exports = {};
     const source = fs.readFileSync(path.join(__dirname, '../utils', name + '.ts'), 'utf8');
     vm.runInNewContext(ts.transpileModule(source, {
@@ -44,7 +44,7 @@ async function preview({ curb = true, learned = false, expensive = false, person
     explanation: 'Free up space for pickups',
   }] : [];
   const result = await load('today-route-suggestion').suggestTodayRoute(
-    stops, null, new AbortController().signal, finish, undefined, 'first', preferences, undefined, personal, review, confirmed,
+    pair ? stops.slice(0,2) : stops, null, new AbortController().signal, finish, startAddress, startAddress ? undefined : 'first', preferences, undefined, personal, review, confirmed,
   );
   return { ...result, ids: Array.from(result.order, stop => stop.id), calls };
 }
@@ -146,4 +146,19 @@ test('normal preview can show an independently verified AI change within the app
   assert.deepEqual(result.ids,['first','town','inbound']);
   assert.equal(result.estimatedSeconds,4020);
   assert.equal(result.reviewNote,'Clears more stops in one pass.');
+});
+
+test('two-stop personal rule works from a yard, respects pinned stops and skips the larger route review', async()=>{
+  const rule={id:'two',enabled:true,maxExtraSeconds:120,text:'Do inbound first.',
+    stopOrder:{approach:null,exit:null,original:['stop:first','stop:inbound'],preferred:['stop:inbound','stop:first']}};
+  let reviews=0;
+  const options={pair:true,curb:false,confirmed:[rule],review:async()=>{reviews++}};
+  const free=await preview({...options,startAddress:'Test yard',durations:[[0,40,50],[40,0,50],[30,35,0]]});
+  assert.deepEqual(free.ids,['inbound','first']);
+  assert.equal(free.confirmedRuleNote,rule.text);
+  const pinned=await preview({...options,durations:[[0,40],[40,0]]});
+  assert.deepEqual(pinned.ids,['first','inbound']);
+  const fixed=await preview({...options,finish:{kind:'stop',stopId:'inbound'},durations:[[0,40],[40,0]]});
+  assert.deepEqual(fixed.ids,['first','inbound']);
+  assert.equal(reviews,0);
 });

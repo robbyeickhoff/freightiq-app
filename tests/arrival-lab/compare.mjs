@@ -6,13 +6,13 @@
 import { readFileSync } from 'node:fs';
 import { normalizeStreet } from '../../supabase/functions/_shared/address-identity.ts';
 
-const point = p => Array.isArray(p) && p.length === 2 &&
+export const point = p => Array.isArray(p) && p.length === 2 &&
   p.every((v,i) => Number.isFinite(v) && Math.abs(v) <= (i ? 90 : 180));
-function meters(a,b) {
+export function meters(a,b) {
   const rad = Math.PI / 180;
   return Math.hypot((a[0]-b[0])*111195*Math.cos(rad*(a[1]+b[1])/2), (a[1]-b[1])*111195);
 }
-const road = name => normalizeStreet('1 ' + (name || '')).slice(2);
+export const road = name => normalizeStreet('1 ' + (name || '')).slice(2);
 
 async function get(path, params) {
   const url = new URL(path, 'https://api.mapbox.com');
@@ -27,7 +27,7 @@ async function search(q, types, proximity) {
   });
   return data.features.filter(f => f.properties.feature_type === types && point(f.geometry.coordinates));
 }
-async function route(origin, target) {
+export async function route(origin, target) {
   const data = await get('/directions/v5/mapbox/driving-traffic/'+origin.join(',')+';'+target.join(','), {
     steps:'true', alternatives:'true', overview:'false', language:'en',
   });
@@ -35,6 +35,7 @@ async function route(origin, target) {
   const steps = data.routes?.[0]?.legs?.[0]?.steps;
   if (!point(last?.location) || !steps?.length) throw Error('No route');
   return {name:last.name, location:last.location, turns:steps.slice(-4,-1).map(s=>s.name),
+    driveM:data.routes[0].distance, approach:steps.slice(-6,-1).map(s=>s.name),
     finalMiles:Math.round(steps.at(-2)?.distance/1609.344*100)/100};
 }
 

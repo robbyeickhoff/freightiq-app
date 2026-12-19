@@ -1,3 +1,4 @@
+import { TextInput } from "@/components/ui/text-input";
 import { abbreviateAddress, displayStopName } from "@/utils/address-display";
 import { searchAddressVariations } from "@/utils/address-search";
 import Constants from "expo-constants";
@@ -10,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import MapView, { Marker, type Region } from "react-native-maps";

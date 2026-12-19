@@ -21,7 +21,7 @@ export type RouteCorrectionEvidence = {
 };
 
 function stopIds(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length >= 3 && value.length <= 25 &&
+  return Array.isArray(value) && value.length >= 2 && value.length <= 25 &&
     value.every(id => typeof id === "string" && id.length > 0) && new Set(value).size === value.length;
 }
 
@@ -134,6 +134,57 @@ export function confirmedMoves(original: string[], final: string[], history: Map
     }
   }
   return result;
+}
+
+export type SequenceSection = SequenceMove & {
+  start: number;
+  approach?: string;
+  exit?: string;
+};
+
+// Close a section at the first boundary where both orders contain exactly
+// the same stops. No gesture history or guessed mover is needed.
+export function sequenceSections(original: string[], final: string[], handled: ReadonlySet<string> = new Set()) {
+  const sections = new Map<string, SequenceSection>();
+  if (!stopIds(original) || !stopIds(final) || original.length !== final.length ||
+      original.some(id => !final.includes(id))) return sections;
+  const positions = new Map(original.map((id, index) => [id, index]));
+  let start = 0, end = 0;
+  for (const [index, id] of final.entries()) {
+    end = Math.max(end, positions.get(id)!);
+    if (index !== end) continue;
+    if (index > start) {
+      sections.set(JSON.stringify(final.slice(start, end + 1)), {
+        start, before: original.slice(start, end + 1), after: final.slice(start, end + 1),
+      });
+    }
+    start = index + 1;
+  }
+  // Only unchanged stops can supply context. A separate Today Only change
+  // must never become an approach or exit condition for this rule.
+  const changed = new Set([...sections.values()].flatMap(section => section.after));
+  // Hide handled sections only after identifying all changed stops. Going
+  // back must not turn a Today Only stop into context for another rule.
+  for (const [key, section] of sections) {
+    if (handled.has(key)) {
+      sections.delete(key);
+      continue;
+    }
+    section.approach = final.slice(0, section.start).reverse().find(id => !changed.has(id));
+    section.exit = final.slice(section.start + section.after.length).find(id => !changed.has(id));
+  }
+  return sections;
+}
+
+export function sectionLesson(section: SequenceSection, excluded: readonly string[]): SequenceMove | undefined {
+  const include = (ids: string[]) => [
+    ...(section.approach ? [section.approach] : []),
+    ...ids.filter(id => !excluded.includes(id)),
+    ...(section.exit ? [section.exit] : []),
+  ];
+  const before = include(section.before), after = include(section.after);
+  if (sameDeliveryOrder(before, after)) return;
+  return { before, after };
 }
 
 export function correctionPairs(before: string[], after: string[]) {

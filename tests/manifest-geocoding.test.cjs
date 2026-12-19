@@ -219,3 +219,171 @@ test('generic highway can resolve a single US route but competing systems requir
  const r=await run({...a,street:'120 CO 550'},()=>[us]);
  assert.equal(r.result.candidates.length,0);
 });
+
+function badger(street) {
+  const f = feature({ mapbox_id: street, name: street, full_address: street + ', Ridgway, CO 81432' });
+  Object.assign(f.properties.context, {
+    address: { name: street }, place: { name: 'Ridgway' }, postcode: { name: '81432' },
+  });
+  return f;
+}
+const delivery = { street: '556 BADGER TRL S', city: 'Ridgway', state: 'CO', postalCode: '81432' };
+for (const [direction, opposite] of [['N','S'], ['S','N'], ['E','W'], ['W','E'],
+  ['NE','SW'], ['SW','NE'], ['NW','SE'], ['SE','NW']]) {
+  for (const trailing of [true, false]) {
+    const line = d => trailing ? '556 Badger Trl ' + d : '556 ' + d + ' Badger Trl';
+    test('directional retry keeps only ' + line(direction), async () => {
+      const correct = line(direction);
+      const other = badger(line(opposite));
+      const { result, urls, reservations } = await run({ ...delivery, street: correct }, url => {
+        if (url.searchParams.has('q')) return [other, badger(correct), badger(correct.replace('556','557'))];
+        return url.searchParams.has('address_line1') ? [other] : [];
+      });
+      assert.equal(urls[2].searchParams.get('q'), '556 badger trl, Ridgway, CO, 81432');
+      assert.equal(reservations, 3);
+      assert.equal(result.candidates.length, 1);
+      assert.equal(result.candidates[0].street, correct);
+      assert.equal(result.autoCandidateId, 'geocode:' + correct);
+    });
+  }
+}
+test('South never resolves to North alone, even on retry', async () => {
+  const { result } = await run(delivery, () => [badger('556 Badger Trail North')]);
+  assert.equal(result.candidates.length, 0);
+  assert.equal(result.autoCandidateId, null);
+});
+test('exact South skips retries and conflicting suites stay excluded', async () => {
+  const matched = await run(delivery, () => [badger('556 Badger Trail South')]);
+  assert.equal(matched.requests, 1);
+  assert.ok(matched.result.precise);
+  const suite = await run({ ...delivery, street: '556 Badger Trail South Unit 3' },
+    url => url.searchParams.has('q') ? [badger('556 Badger Trl S Unit 4')] : []);
+  assert.equal(suite.result.candidates.length, 0);
+});
+
+test('relocated direction needs review, never merges different houses, road types or suites', async () => {
+  for (const [street, expected] of [
+    ['556 South Badger Trail', 1], ['556 N Badger Trail', 0], ['557 S Badger Trail', 0],
+    ['556 S Badger Road', 0], ['556 S Badger Trl Unit 4', 0],
+  ]) {
+    const {result} = await run(delivery, () => [badger(street)]);
+    assert.equal(result.candidates.length, expected, street);
+    assert.equal(result.autoCandidateId, null);
+  }
+});
+test('no direction on the manifest offers both directions even when there is only one strong pin', async () => {
+  for (const choices of [['N'], ['N','S']]) {
+    const {result} = await run({...delivery,street:'556 Badger Trail'}, () =>
+      choices.map(d => badger('556 ' + d + ' Badger Trl')));
+    assert.equal(result.candidates.length, choices.length);
+    assert.equal(result.precise, false);
+  }
+});
+
+test('a last free-text search can recover an address for review only', async () => {
+  const street = '556 Cedar Lane', stop = {...delivery,street};
+  const {result,urls,reservations} = await run(stop, url =>
+    url.searchParams.get('q') === '556 Cedar Lane, Ridgway, CO, 81432' ? [badger(street)] : []);
+  assert.equal(urls.filter(url => url.searchParams.has('q')).length, 1);
+  assert.equal(urls.length, reservations);
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.autoCandidateId, null);
+});
+
+test('unverified numbers require a literal local address, never an explicit conflict', async () => {
+  for (const status of [undefined, 'inferred']) {
+    const c = badger('556 S Badger Trl');
+    const p = c.properties;
+    p.match_code.address_number = status;
+    const {result} = await run(delivery, () => [c]);
+    assert.equal(result.candidates[0].numberReviewRequired,true);
+    assert.equal(result.autoCandidateId,null);
+    for (const edit of [v=>v.match_code.address_number='unmatched',v=>v.context.address.name='557 S Badger Trl',
+      v=>v.full_address='557 S Badger Trl, Ridgway, CO 81432',v=>v.context.place.name='Other',
+      v=>v.context.postcode.name='81431',v=>v.context.secondary_address={identifier:'B'}]) {
+      const copy = structuredClone(c);
+      edit(copy.properties);
+      assert.equal((await run(delivery, () => [copy])).result.candidates.length,0);
+    }
+  }
+});
+
+test('an optional retry failure preserves the bare street for review', async () => {
+  const {result} = await run(delivery, url => {
+    if (url.searchParams.has('q')) throw Error('offline');
+    return [badger('556 Badger Trl')];
+  });
+  assert.equal(result.candidates[0].street,'556 Badger Trl');
+  assert.equal(result.autoCandidateId,null);
+});
+
+test('local labels can recover an interpolated suffix change or missing town signals for review', async () => {
+  const stop = {...delivery,street:'556 Cedar Lane'};
+  const other = badger('556 Cedar Drive');
+  other.properties.coordinates.accuracy = 'interpolated';
+  const same = badger(stop.street);
+  Object.assign(same.properties.match_code,{place:'unmatched',postcode:'unmatched'});
+  for (const candidate of [other,same]) {
+    const {result} = await run(stop,()=>[candidate]);
+    assert.equal(result.candidates.length,1);
+    assert.equal(result.autoCandidateId,null);
+  }
+});
+
+const liddell = { street: '160 LIDDELL Dr Unit C1', city: 'Ridgway', state: 'CO', postalCode: '81432' };
+function liddellBuilding() {
+  const f = feature({ name: '160 Liddell Dr', full_address: '160 Liddell Dr, Ridgway, Colorado 81432, United States' });
+  const ctx = f.properties.context;
+  ctx.address.name = f.properties.name;
+  ctx.place.name = 'Ridgway';
+  ctx.postcode.name = '81432';
+  return f;
+}
+test('a single precise building can locate a delivery when the map omits the unit', async () => {
+  for (const unit of ['Unit C1', 'Suite 202', 'Apt 5', '#4B']) {
+    const { result } = await run({ ...liddell, street: '160 LIDDELL Dr ' + unit }, () => [liddellBuilding()]);
+    assert.equal(result.precise, true, unit);
+    assert.equal(result.autoCandidateId, result.candidates[0].id);
+    assert.equal(result.candidates[0].street, '160 Liddell Dr');
+  }
+});
+test('a missing unit cannot excuse uncertainty, another unit or multiple building pins', async () => {
+  for (const change of [
+    p => p.context.secondary_address = { identifier: 'C2' },
+    p => p.feature_type = 'secondary_address',
+    p => p.full_address = '160 Liddell Dr, Unit C2, Ridgway, Colorado 81432, United States',
+    p => p.name = '160 Liddell Dr Unit C2',
+    p => p.context.region.region_code = 'UT',
+    p => p.context.place.name = 'Neighbor',
+    p => p.context.postcode.name = '81401',
+    p => p.coordinates.accuracy = 'interpolated',
+    p => p.match_code.confidence = 'low',
+    p => p.match_code.street = 'unmatched',
+  ]) {
+    const f = liddellBuilding();
+    change(f.properties);
+    const { result } = await run(liddell, () => [f]);
+    assert.equal(result.autoCandidateId, null, String(change));
+    assert.equal(result.precise, false);
+  }
+  const other = liddellBuilding();
+  other.properties.mapbox_id = 'other';
+  other.properties.coordinates.latitude += 0.001;
+  const { result } = await run(liddell, () => [liddellBuilding(), other]);
+  assert.equal(result.candidates.length, 2);
+  assert.equal(result.autoCandidateId, null);
+});
+test('a building pin must preserve the direction and highway identity', async () => {
+  for (const [requested, mapped, precise] of [
+    ['120 N Example St', '120 North Example Street', true],
+    ['120 N Example St', '120 Example Street', false],
+    ['120 SH-62 N', '120 SH-62 N', true],
+    ['120 SH-62 N', '120 SH-62', false],
+    ['120 SH-62 N', '120 SH-62 N Unit 3', false],
+  ]) {
+    const f = feature({ name: mapped, full_address: mapped + ', Postal Town, Colorado 80000, United States' });
+    f.properties.context.address.name = mapped;
+    const { result } = await run({ ...input, street: requested + ' Unit 2' }, () => [f]);
+    assert.equal(result.precise, precise, mapped);
+  }
+});

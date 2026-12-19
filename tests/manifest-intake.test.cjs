@@ -41,7 +41,7 @@ test('address choices collapse duplicate points but preserve suites, businesses 
  const stop=m.groupManifestPages([page('a',[shipment()])])[0];
  assert.equal(m.selectManifestMatch(stop,[c]).id,'saved');
  const provider={...c,id:'provider',freightIqStop:false,address:c.address+', United States'};
- assert.equal(m.manifestLocationChoices([provider,c,{...provider,id:'repeat'}]).length,1);
+ assert.deepEqual(Array.from(m.manifestLocationChoices([provider,c,{...provider,id:'repeat'}]), v=>v.id), ['saved','provider']);
  assert.equal(m.manifestLocationChoices([c,{...c,id:'other',name:'Other business'}, {...provider,id:'suite',address:c.address+' Unit 2'}, {...provider,id:'entrance',lat:38.001}]).length,4);
  assert.equal(m.selectManifestMatch(stop,[c,{...c,id:'other',name:'Other business'}]),undefined);
 });
@@ -146,7 +146,7 @@ test('a different recipient name requires confirmation and keeps the saved choic
  const point={...c,id:'provider',name:c.address,lat:38.001,freightIqStop:false};
  assert.equal(m.selectManifestMatch(stop,[c]),undefined);
  assert.equal(m.selectManifestMatch({...stop,confirmedSavedStop:c},[c]).id,'tweed');
- assert.equal(m.manifestChoicesForStop({...stop,candidates:[point,c]}).length,1);
+ assert.deepEqual(Array.from(m.manifestChoicesForStop({...stop,candidates:[point,c]}), v=>v.id), ['tweed','provider']);
  assert.equal(m.manifestChoicesForStop({...stop,candidates:[point,c]})[0].id,'tweed');
  assert.equal(m.selectManifestMatch(stop,[c,{...c,id:'second',name:'Tweed Design'}]),undefined);
  for(const change of [{street:'151 N Pine St'},{postalCode:'81432'}])assert.equal(m.selectManifestMatch({...stop,...change},[c]),undefined);
@@ -328,7 +328,7 @@ test('a confidently read address can surface a truncated-name match for confirma
    {...saved,id:'private',freightIqStop:false}];
  assert.equal(m.manifestNeedsReview(stop),true);
  assert.equal(m.manifestCanLookUpLocation(stop),true);
- assert.deepEqual(Array.from(m.manifestChoicesForStop({...stop,candidates}),c=>c.id),['saved','unit','other']);
+ assert.deepEqual(Array.from(m.manifestChoicesForStop({...stop,candidates}),c=>c.id),['saved','unit','other','private']);
  assert.equal(m.selectManifestMatch(stop,candidates),undefined);
  const confirmed={...stop,reviewed:true,confirmedSavedStop:saved};
  assert.equal(m.selectManifestMatch(confirmed,candidates).id,'saved');
@@ -405,7 +405,7 @@ test('short saved street spelling with the same nearby business is offered for c
  const stop={...base,name:'TSG Ski and Golf',street:'110 Prospect Creek Dr',city:'Telluride',state:'CO',postalCode:'81435',
    reviewed:true,candidates:[saved,point,{...saved,id:'other',name:'Other Business'}]};
  assert.ok(m.manifestSavedStopQueries(stop).includes('110 prospect'));
- assert.deepEqual(Array.from(m.manifestChoicesForStop(stop),c=>c.id),['saved']);
+ assert.deepEqual(Array.from(m.manifestChoicesForStop(stop),c=>c.id),['saved','provider']);
  assert.equal(m.selectManifestMatch(stop,[saved]),undefined);
  assert.equal(m.selectManifestMatch({...stop,confirmedSavedStop:saved},[saved]).id,'saved');
 });
@@ -516,4 +516,60 @@ test('private grouping keeps ambiguous names, distinct care-of recipients and se
  assert.equal(m.coalesceManifestStops([a,{...b,resolution:{...b.resolution,lat:38.01}}]).length,2);
  b.shipments[0].consigneeReviewState='needs_review';
  assert.equal(m.coalesceManifestStops([a,b]).length,2);
+});
+
+test('review shows Mountain Lodge once with a short address and keeps the original draft intact',()=>{
+ const stop=m.groupManifestPages([page('lodge',[shipment({consigneeName:'MOUNTAIN LODGE/TELLURIDE',streetAddress:'457 MOUNTAIN VILLAGE BLVD',city:'Telluride',postalCode:'81435'})])])[0];
+ const saved={id:'lodge',name:'Mountain Lodge',address:'457 Mountain Village Boulevard, Mountain Village, Colorado 81435, United States',lat:37.94,lng:-107.84,freightIqStop:true,city:'Mountain Village',state_code:'CO'};
+ const point={...saved,id:'public',freightIqStop:false,address:'457 Mountain Village Blvd, Mountain Village, CO 81435',street:stop.street,localityVerified:true};
+ stop.candidates=[saved,point];
+ assert.equal(m.manifestChoicesForStop(stop).length,2);
+ assert.deepEqual(Array.from(m.manifestReviewChoices(stop),c=>c.id),['lodge']);
+ assert.equal(m.manifestChoiceAddress(saved),'457 Mountain Village Blvd\nMountain Village, CO 81435');
+ assert.equal(m.manifestCandidateTownNote(stop,saved),'Verify city');
+ assert.equal(stop.candidates.length,2);
+ assert.equal(stop.resolution,undefined);
+ const tenant={...saved,id:'tenant',name:'Other Business'};
+ assert.deepEqual(Array.from(m.manifestReviewChoices({...stop,candidates:[saved,tenant,point]}),c=>c.id),['lodge','tenant']);
+ const mailingTown={...point,address:'457 Mountain Village Blvd, Telluride, CO 81435',city:'Telluride'};
+ assert.deepEqual(Array.from(m.manifestReviewChoices({...stop,candidates:[saved,mailingTown]}),c=>c.id),['lodge']);
+ for(const address of ['457 Mountain Village Blvd, Mountain Village, CO 81436','457 Mountain Village Blvd Unit 2, Mountain Village, CO 81435']){
+   const other={...point,address};
+   assert.deepEqual(Array.from(m.manifestReviewChoices({...stop,candidates:[saved,other]}),c=>c.id),['lodge','public']);
+ }
+});
+
+test('public directional choices remain separate and use compact addresses',()=>{
+ const stop=m.groupManifestPages([page('badger',[shipment({streetAddress:'556 BADGER TRL S',city:'Ridgway',postalCode:'81432'})])])[0];
+ stop.candidates=['S','N'].map(dir=>({id:dir,street:'556 '+dir+' Badger Trl',name:'',address:'556 '+dir+' Badger Trl, Ridgway, Colorado 81432, United States',state_code:'CO',lat:38,lng:-108,localityVerified:true,directionReviewRequired:true,freightIqStop:false}));
+ const choices=m.manifestReviewChoices(stop);
+ assert.deepEqual(Array.from(choices,c=>c.id),['S','N']);
+ assert.equal(m.manifestChoiceAddress(choices[1]),'556 N Badger Trl\nRidgway, CO 81432');
+ assert.equal(m.manifestCandidateTownNote(stop,choices[1]),'Different street direction');
+});
+
+test('Shumway shows The Peaks once across city labels and still requires confirmation', () => {
+ const stop = m.groupManifestPages([page('shumway', [shipment({consigneeName:'SHUMWAY CONSTRUCTION',
+   streetAddress:'136 COUNTRY CLUB DR.',city:'Telluride',postalCode:'81435'})])])[0];
+ const saved = {id:'peaks',name:'The Peaks Resort and Spa',city:'Mountain Village',state_code:'CO',
+   address:'136 Country Club Dr. Mountain Village, Colorado 81435, United States',
+   lat:37.94,lng:-107.85,freightIqStop:true};
+ const point = {...saved,id:'public',freightIqStop:false,city:'Telluride',street:'136 Country Club Drive',
+   address:'136 Country Club Dr, Telluride, CO 81435',localityVerified:true,lat:37.9408};
+ stop.candidates = [saved,point];
+ const ids = (...candidates) => Array.from(m.manifestReviewChoices({...stop,candidates}), c=>c.id);
+ assert.deepEqual(ids(saved,point),['peaks']);
+ assert.equal(m.manifestCandidateTownNote(stop,saved),'Verify city');
+ assert.equal(stop.resolution,undefined);
+ assert.equal(m.manifestChoicesForStop(stop).length,2);
+ assert.deepEqual(ids(saved,{...saved,id:'tenant',name:'Another tenant'},point),['peaks','tenant']);
+ for (const change of [
+   {lat:37.941}, {lng:-107.852},
+   {address:'136 Country Club Dr, Telluride, CO'},
+   {address:'136 Country Club Dr, Telluride, CO 81436'},
+   {address:'136 Country Club Dr Unit 2, Telluride, CO 81435'},
+   {address:'136 Country Club Dr, Telluride, UT 81435'},
+ ]) {
+   assert.deepEqual(ids(saved,{...point,...change}),['peaks','public'],JSON.stringify(change));
+ }
 });

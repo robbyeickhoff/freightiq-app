@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),ts=require('typescript'),path=require('node:path');
 function service(geocodeResult, savedLookupError){let saved=[],rows=[],geocodes=0,fail=false;const reads=[],cache={};const point={id:'provider',name:'Delivery',address:'300 Denny Ct, Montrose, CO 81401',lat:38.48,lng:-107.87,freightIqStop:false};
  function load(file){if(cache[file])return cache[file];const exports={};const req=name=>{
-  if(file.endsWith('/manifest-service.ts')&&name==='./supabase')return {supabase:{functions:{invoke:async(_name,{body,signal})=>{if(signal.aborted)throw Error('aborted');if(body.action==='saved_stops')return savedLookupError ? {error:{context:new Response(JSON.stringify({error:savedLookupError}),{status:400})}} : {data:{candidates:typeof saved==="function"?saved(body.address):saved}};if(body.action!=='geocode')throw Error('Unexpected photo/access request');geocodes++;return {data:geocodeResult ?? {candidates:[point],precise:true,autoCandidateId:point.id}}}}}};
+  if(file.endsWith('/manifest-service.ts')&&name==='./supabase')return {supabase:{functions:{invoke:async(_name,{body,signal})=>{if(signal.aborted)throw Error('aborted');if(body.action==='saved_stops')return savedLookupError ? {error:{context:new Response(JSON.stringify({error:savedLookupError}),{status:400})}} : {data:{candidates:typeof saved==="function"?saved(body.address):saved}};if(body.action!=='geocode')throw Error('Unexpected photo/access request');geocodes++;if(geocodeResult instanceof Error)throw geocodeResult;return {data:geocodeResult ?? {candidates:[point],precise:true,autoCandidateId:point.id}}}}}};
   if(name==='./freightiq-stop-reads')return {readGuardedFreightIq:async(op,args,signal)=>{reads.push({op,args,signal});if(fail||signal.aborted)throw Error('read failed');return typeof rows==='function'?rows(op,args):rows;}};
   if(file.endsWith('/manifest-service.ts')&&name==='./manifest-storage')return {manifestPhotoData:()=>{throw Error('Photo must not be read')}};
   return name.startsWith('.')?load(path.resolve(path.dirname(file),name)+'.ts'):require(name);
@@ -58,7 +58,7 @@ test('ZIP search center can discover a saved office stop without resolving to th
  assert.ok(t.reads.some(r=>r.args.p_search_text?.startsWith('457 ') && !r.args.p_search_text.includes('ofc') && r.args.p_center_lat===center.lat));
 });
 
-test('reported saved stops are offered before geocoding', async () => {
+test('reported saved stops are offered alongside a public address lookup', async () => {
   const cases = [
     {
       name: 'TSG SKI AND GOLF', street: '110 Prospect Creek', postalCode: '81435',
@@ -83,7 +83,7 @@ test('reported saved stops are offered before geocoding', async () => {
     }, new AbortController().signal);
     assert.equal(result.candidates[0]?.id, 'saved');
     assert.equal(result.resolution, undefined);
-    assert.equal(t.geocodes(), 0);
+    assert.equal(t.geocodes(), 1);
     const reviewed = await t.out.resolveManifestStop({ ...result, reviewed: true }, new AbortController().signal);
     assert.equal(reviewed.candidates[0]?.id, 'saved');
     assert.equal(reviewed.issue, 'Choose a delivery location.');
@@ -140,14 +140,14 @@ test('initial manifest review suggests Element 52 at the handwritten Davis addre
     assert.equal(result.reviewed, false);
     assert.equal(result.resolution, undefined);
     assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result), candidate => candidate.id), [saved.id,'unit','zip']);
-    assert.equal(t.geocodes(), 0);
+    assert.equal(t.geocodes(), 1);
 
     if (addressReviewState === 'needs_review') {
       t.setSaved(otherStops);
       const withoutMatch = await t.out.resolveManifestStop(stop, signal);
       assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(withoutMatch), c => c.id), ['unit','zip']);
       assert.equal(withoutMatch.resolution, undefined);
-      assert.equal(t.geocodes(), 0);
+      assert.equal(t.geocodes(), 2);
     }
   }
 });
@@ -195,7 +195,7 @@ test('Peaks Resort matches across postal towns even when the street and town run
     assert.equal(other.resolution, undefined);
     assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(other), c => c.id), ['peaks']);
   }
-  assert.equal(t.geocodes(), 0);
+  assert.equal(t.geocodes(), 5);
   const suite = { ...saved, freightIqStop: true,
     address: '136 Country Club Dr Suite 4 Mountain Village, CO 81435' };
   assert.equal(t.intake.selectManifestMatch({ ...stop, street: '136 Country Club Dr Suite 5' }, [suite]), undefined);
@@ -227,7 +227,7 @@ test('FHE Way vs Road is reviewable from the saved lookup and only links after c
   t.setSaved([saved]);
   const result = await t.out.resolveManifestStop(input, new AbortController().signal);
   assert.equal(result.resolution, undefined);
-  assert.equal(t.geocodes(), 0);
+  assert.equal(t.geocodes(), 1);
   assert.equal(t.intake.manifestChoicesForStop(result)[0]?.id, saved.id);
   assert.match(t.intake.manifestCandidateTownNote(result, saved), /Street type differs/);
   assert.equal(t.intake.selectManifestMatch({ ...result, confirmedSavedStop: saved }, [saved])?.id, saved.id);
@@ -237,7 +237,7 @@ test('FHE Way vs Road is reviewable from the saved lookup and only links after c
     assert.equal(candidate.resolution,undefined);
     assert.equal(t.intake.manifestChoicesForStop(candidate)[0]?.id, saved.id);
   }
-  assert.equal(t.geocodes(),0);
+  assert.equal(t.geocodes(),7);
   for (const change of [{street:'1598 Cipolla Way'}, {state:'UT'}, {city:'Delta',postalCode:'81416'}]) {
     assert.equal(t.intake.manifestChoicesForStop({ ...result, ...change }).length, 0);
   }
@@ -274,7 +274,7 @@ test('Save and find location can suggest FHE by address without a business name 
   const result=await t.out.resolveManifestStop(input,new AbortController().signal);
   assert.equal(result.resolution,undefined);
   assert.equal(t.intake.manifestChoicesForStop(result)[0]?.id,'fhe');
-  assert.equal(t.geocodes(),0);
+  assert.equal(t.geocodes(),1);
 });
 
 test('directory can recover an omitted direction without map coverage and never links it silently', async () => {
@@ -287,7 +287,7 @@ test('directory can recover an omitted direction without map coverage and never 
   const signal = new AbortController().signal;
   const result = await t.out.resolveManifestStop({...t.stop,street:'300 West Denny Ct'},signal);
   assert.deepEqual(queries,['300 West Denny Ct','300 denny ct']);
-  assert.equal(t.geocodes(),0);
+  assert.equal(t.geocodes(),1);
   assert.equal(result.resolution,undefined);
   const [choice] = t.intake.manifestChoicesForStop(result);
   assert.equal(choice.id,'saved');
@@ -302,7 +302,7 @@ test('a strong business name supports a street extension but never a different b
   const result = await t.out.resolveManifestStop(t.stop,new AbortController().signal);
   assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result),c=>c.id),['0']);
   assert.equal(result.resolution,undefined);
-  assert.equal(t.geocodes(),0);
+  assert.equal(t.geocodes(),1);
 });
 
 test('manifest lookup offers a misspelled saved stop for confirmation even when public geocoding only supplies a center', async()=>{
@@ -334,4 +334,176 @@ test('an uncertain name permits a precise private address but never authorizes a
  t.setSaved([]);
  const uncertain={...stop,shipments:[{...stop.shipments[0],addressReviewState:'needs_review'}]};
  assert.equal((await t.out.resolveManifestStop(uncertain,signal)).resolution,undefined);
+});
+
+test('direction choices survive phone filtering, selection and recheck without swapping the pin', async () => {
+  const entry = (id, lat) => ({
+    id, name: id, street: '556 ' + id + ' Badger Trl', address: '556 ' + id + ' Badger Trl, Ridgway, CO 81432',
+    city: 'Ridgway', state_code: 'CO', postal_code: '81432', lat, lng: -108,
+    localityVerified: true, directionReviewRequired: true, freightIqStop: false,
+  });
+  const south = entry('S', 38), north = entry('N', 38.01);
+  const t = service({candidates:[south, north], precise:true, autoCandidateId:'N'});
+  const signal = new AbortController().signal;
+  const stop = {...t.stop, street:'556 Badger Trl S', city:'Ridgway', postalCode:'81432'};
+  const result = await t.out.resolveManifestStop(stop, signal);
+  assert.equal(result.resolution, undefined);
+  assert.deepEqual(Array.from(t.intake.manifestChoicesForStop(result), c => c.id), ['S','N']);
+  assert.equal(t.intake.manifestDirectionChange(stop, north), 'different');
+  assert.equal(t.intake.manifestDirectionChange(stop, south), 'moved');
+  for (const choice of [south, north]) {
+    const selected = t.intake.chooseManifestAddress(result, choice);
+    const checked = await t.out.resolveManifestStop(selected, signal);
+    assert.equal(checked.resolution.id, choice.id);
+    assert.equal(checked.resolution.lat, choice.lat);
+    assert.equal(checked.street, choice === north ? north.street : stop.street);
+    assert.equal(checked.shipments, stop.shipments);
+  }
+  assert.equal(t.geocodes(), 1);
+});
+
+test('saved directory retry recovers relocated direction for review only', async () => {
+  const t = service({candidates:[]});
+  t.setSaved(a => a.street === '556 badger trl' ? [{...t.point, id:'saved', name:t.stop.name,
+    address:'556 South Badger Trail, Ridgway, CO 81432'}] : []);
+  const result = await t.out.resolveManifestStop({...t.stop, street:'556 Badger Trl S', city:'Ridgway',
+    postalCode:'81432'}, new AbortController().signal);
+  assert.equal(result.resolution, undefined);
+  assert.equal(t.intake.manifestChoicesForStop(result)[0]?.id, 'saved');
+  assert.equal(t.geocodes(), 1);
+});
+
+test('choosing the public address over another tenant survives recheck and repeated pins', async () => {
+  const t = service(), signal = new AbortController().signal;
+  t.setSaved([{...t.point, id:'tenant', name:'Another Company'}]);
+  const found = await t.out.resolveManifestStop(t.stop, signal);
+  assert.equal(found.resolution, undefined);
+  const choices = t.intake.manifestChoicesForStop(found);
+  assert.deepEqual(Array.from(choices, c => c.id), ['tenant','provider']);
+  const privateStop = t.intake.chooseManifestAddress(found, choices[1]);
+  const refreshed = await t.out.resolveManifestStop(privateStop, signal);
+  assert.equal(refreshed.resolution.id, 'provider');
+  assert.equal(refreshed.resolution.freightIqStop, false);
+  assert.equal(t.geocodes(), 1);
+});
+
+test('fresh lookup uses new results, default lookup keeps cached suggestions', async () => {
+  const t = service(), signal = new AbortController().signal;
+  const stop = {...t.stop, candidates:[{...t.point,id:'old'}]};
+  const checked = await t.out.resolveManifestStop(stop, signal);
+  assert.equal(checked.candidates[0].id, 'old');
+  assert.equal(t.geocodes(), 0);
+  const retried = await t.out.resolveManifestStop(checked, signal, {fresh:true});
+  assert.equal(t.geocodes(), 1);
+  assert.equal(retried.resolution.id, 'provider');
+  assert.equal(checked.candidates[0].id, 'old');
+});
+
+test('number review is enforced even with a contradictory auto ID', async () => {
+  const point = {...service().point,numberReviewRequired:true};
+  const t = service({ candidates:[point], precise:true, autoCandidateId:point.id });
+  const found = await t.out.resolveManifestStop(t.stop, new AbortController().signal);
+  assert.equal(found.resolution, undefined);
+  assert.match(t.intake.manifestCandidateTownNote(found,point),/number unverified/);
+});
+
+test('provider outage keeps a saved option and a failed fresh lookup preserves the draft', async () => {
+  const t = service(new Error('offline')), signal = new AbortController().signal;
+  t.setSaved([{...t.point,id:'other',name:'Other tenant'}]);
+  const result = await t.out.resolveManifestStop(t.stop,signal);
+  assert.equal(result.resolution,undefined);
+  assert.equal(t.intake.manifestChoicesForStop(result)[0].id,'other');
+  const original = JSON.stringify(result);
+  await assert.rejects(t.out.resolveManifestStop(result,signal,{fresh:true}),/offline/);
+  assert.equal(JSON.stringify(result),original);
+});
+
+test('Recheck Stop List only searches unresolved rows, preserves failures and never combines confirmed stops', async () => {
+  const t = service();
+  const rows = [
+    {...t.stop, id:'saved', resolution:{...t.point,freightIqStop:true}},
+    {...t.stop, id:'chosen', resolution:{...t.point,driverConfirmed:true}},
+    {...t.stop, id:'located', resolution:t.point},
+    {...t.stop, id:'removed', excluded:true},
+    {...t.stop, id:'offline', candidates:[{...t.point,id:'prior'}]},
+    {...t.stop, id:'pending', candidates:[{...t.point,id:'cached'}]},
+  ];
+  const current = {current:{stops:rows}};
+  const calls = [], errors = [], writes = [];
+  const screen = fs.readFileSync('app/import-manifest.tsx','utf8');
+  assert.doesNotMatch(screen, /Retry Lookup/);
+  // Exercise the screen's batch and save handlers without mounting native controls.
+  const code = screen.slice(screen.indexOf('  async function commit('), screen.indexOf('  async function run(')) +
+    screen.slice(screen.indexOf('  function canRecheckStop('), screen.indexOf('  async function updateStop('));
+  const recheck = vm.runInNewContext(ts.transpileModule(code, {
+    compilerOptions:{target:ts.ScriptTarget.ES2022},
+  }).outputText + '\nrecheckUnresolvedStops', {
+    current, generation:{current:1}, operation:{current:null},
+    run:(_,action)=>action(1,new AbortController().signal),
+    setPendingMatchIds(){}, setBusy(){}, setDraft(){}, setError:e=>errors.push(e),
+    saveManifestDraft:d=>writes.push(d), coalesceManifestStops:()=>assert.fail('unexpected merge'),
+    manifestCanLookUpLocation:t.intake.manifestCanLookUpLocation,
+    resolveManifestStop:(s,signal,options)=>{
+      calls.push(s.id);
+      if (s.id==='offline') throw Error('offline');
+      return t.out.resolveManifestStop(s,signal,options);
+    },
+  });
+  await recheck();
+  assert.deepEqual(calls,['offline','pending']);
+  assert.equal(t.geocodes(),1);
+  assert.equal(errors.length,1);
+  assert.equal(writes.length,1);
+  rows.slice(0,5).forEach((row,i)=>assert.equal(current.current.stops[i],row));
+  assert.equal(current.current.stops[5].resolution.id,'provider');
+  await recheck();
+  assert.deepEqual(calls,['offline','pending','offline']);
+  assert.equal(writes.length,1);
+});
+
+test('import and fresh recheck retain the delivery unit when using a verified building pin', async () => {
+  const point = { id: 'geocode:a', name: '160 Liddell Dr', street: '160 Liddell Dr',
+    address: '160 Liddell Dr, Ridgway, Colorado 81432, United States', city: 'Ridgway',
+    state_code: 'CO', postal_code: '81432', localityVerified: true, lat: 38, lng: -108, freightIqStop: false };
+  const t = service({ candidates: [point], precise: true, autoCandidateId: point.id });
+  const stop = { ...t.stop, name: 'Spring Branch Forestry LLC', street: '160 Liddell Dr Unit C1',
+    city: 'Ridgway', postalCode: '81432' };
+  for (const fresh of [false, true]) {
+    const unresolved = fresh ? { ...stop, candidates: [point], issue: 'Choose a delivery location.' } : stop;
+    const resolved = await t.out.resolveManifestStop(unresolved, new AbortController().signal, { fresh });
+    assert.equal(resolved.resolution?.id, point.id);
+    assert.equal(t.intake.manifestNeedsReview(resolved), false);
+    assert.equal(t.intake.manifestAddress(resolved), '160 Liddell Dr Unit C1, Ridgway, CO 81432');
+  }
+  assert.equal(t.geocodes(), 2);
+});
+
+test('Overland matches across word spacing at Unit A on import, recheck and draft reopen', async () => {
+  const t = service();
+  const stop = { ...t.stop, name: 'OVERLAND SHEEP SKIN CO', street: '100 W COLORADO AVE UNIT A',
+    city: 'Telluride', postalCode: '81435' };
+  const saved = { id: 'overland', name: 'Overland Sheepskin Co.', freightIqStop: true,
+    address: '100 W Colorado Ave Unit a, Telluride, CO 81435', city: 'Telluride', state_code: 'CO',
+    lat: 37.94, lng: -107.81 };
+  const building = { ...saved, id: 'building', freightIqStop: false, street: '100 W Colorado Ave',
+    address: '100 W Colorado Ave, Telluride, CO 81435', localityVerified: true };
+  const pending = { ...stop, candidates: [saved, building], issue: 'Choose a delivery location.' };
+  t.setSaved([saved]);
+  for (const resolved of [
+    await t.out.resolveManifestStop(stop, new AbortController().signal),
+    await t.out.resolveManifestStop(pending, new AbortController().signal, { fresh: true }),
+    t.intake.refreshManifestSavedMatches([pending])[0],
+  ]) {
+    assert.equal(resolved.resolution?.id, saved.id);
+    assert.equal(resolved.street, stop.street);
+    assert.equal(resolved.issue, undefined);
+  }
+  assert.equal(t.geocodes(), 0);
+  assert.deepEqual(Array.from(t.intake.manifestReviewChoices(pending), c => c.id), [saved.id]);
+  const otherUnit = { ...saved, address: saved.address.replace('Unit a', 'Unit B') };
+  assert.equal(t.intake.selectManifestMatch(stop, [otherUnit]), undefined);
+  assert.equal(t.intake.selectManifestMatch(stop, [saved, { ...saved, id: 'second' }]), undefined);
+  assert.equal(t.intake.selectManifestMatch({ ...stop, name: 'Overland Sheepskin' }, [
+    { ...saved, name: 'Overland Sheep Skin' },
+  ])?.id, saved.id);
 });

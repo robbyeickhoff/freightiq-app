@@ -16,10 +16,11 @@ import { hasEmbeddedNavigation } from "@/utils/embedded-navigation";
 import { displayRouteEndpointAddress } from "@/utils/address-display";
 import { readHomeBaseDestination, searchYardAddresses } from "@/utils/home-base-yard";
 
-export function HomeBaseNavigationShortcut({ userId, searchResult = false, compact = false }: {
+export function HomeBaseNavigationShortcut({ userId, searchResult = false, compact = false, fullWidth = false }: {
   userId: string;
   searchResult?: boolean;
   compact?: boolean;
+  fullWidth?: boolean;
 }) {
   const { colors } = useAppTheme();
   const router = useRouter();
@@ -84,6 +85,15 @@ export function HomeBaseNavigationShortcut({ userId, searchResult = false, compa
             detail={address ? displayRouteEndpointAddress(address) : undefined}
             disabled={busy} onPress={() => void navigate()} />
         </AppCard>
+      ) : fullWidth ? (
+        <AppButton fullWidth variant={address === null ? "secondary" : "primary"} loading={busy}
+          style={{ borderRadius: 24, ...(address === null ? { borderColor: colors.accentStrong } : {}) }}
+          accessibilityLabel={label} onPress={() => void navigate()}>
+          <AppIcon name="navigation" size={20} color={address === null ? colors.accentStrong : colors.textOnAccent} />
+          <Text style={{ ...Typography.buttonLabel, color: address === null ? colors.accentStrong : colors.textOnAccent, flexShrink: 1, textAlign: "center" }}>
+            {label}
+          </Text>
+        </AppButton>
       ) : (
         <AppButton size="compact" variant="secondary" loading={busy}
           style={[{ alignSelf: "center", maxWidth: "100%", borderRadius: 22 }, compact && { paddingHorizontal: Spacing.sm }]}

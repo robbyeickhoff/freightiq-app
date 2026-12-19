@@ -28,7 +28,7 @@ import MapView, { Marker, type MapViewProps, type Region } from "react-native-ma
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 import { useRouteLearningPilotAccess } from "@/utils/use-route-learning-pilot-access";
-import { confirmedMoves, recordSequenceMove, sameDeliveryOrder, type Crossing, type ReviewMove } from "@/utils/route-correction-evidence";
+import { sequenceSections, sameDeliveryOrder, type SequenceSection } from "@/utils/route-correction-evidence";
 import { SequenceCorrectionPrompt } from "@/components/sequence-correction-prompt";
 import { TodayRouteSuggestion } from "@/components/today-route-suggestion";
 import { MAX_SUGGESTION_STOPS } from "@/utils/today-route-suggestion";
@@ -65,7 +65,7 @@ import {
 } from "@/utils/navigation-apps";
 import type { TodayRouteStop } from "@/utils/todays-route";
 import { hasEmbeddedNavigation } from "@/utils/embedded-navigation";
-import { SequenceChoiceRow, SequenceRowDivider } from "@/components/sequence-choice-row";
+import { SequenceChoiceRow } from "@/components/sequence-choice-row";
 import { OfflineRouteDownload } from "@/components/offline-route-download";
 import { orderedNavigationStops } from "@/utils/route-plan";
 import { RoutePlanSheet } from "@/components/route-plan-sheet";
@@ -275,9 +275,9 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
   const [trackRouteMarkerChanges, setTrackRouteMarkerChanges] = useState(Platform.OS === "android");
   const [showRouteList, setShowRouteList] = useState(true);
   const [sequencing, setSequencing] = useState(false);
-  const sequenceStart = useRef<{ userId: string | null; routeKey: string; ids: string[]; moves: Map<string, Crossing> } | null>(null);
+  const sequenceStart = useRef<{ userId: string | null; routeKey: string; ids: string[]; handled: Set<string> } | null>(null);
   const [correctionPrompt, setCorrectionPrompt] = useState<{
-    userId: string; routeKey: string; stops: TodayRouteStop[]; moves: Map<string, ReviewMove>;
+    userId: string; routeKey: string; stops: TodayRouteStop[]; moves: Map<string, SequenceSection>;
   } | null>(null);
   const [positionStopId, setPositionStopId] = useState<string | null>(null);
   const [sequenceSaving, setSequenceSaving] = useState(false);
@@ -790,16 +790,16 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
   function toggleSequencing() {
     const ids = upcoming.map(stop => stop.id);
     if (!sequencing) {
-      sequenceStart.current = { userId, routeKey, ids, moves: new Map() };
+      sequenceStart.current = { userId, routeKey, ids, handled: new Set() };
       setSequencing(true);
       return;
     }
     setSequencing(false);
     const start = sequenceStart.current;
     if (canSuggestOrder && userId && start?.userId === userId && start.routeKey === routeKey &&
-        ids.length >= 3 && ids.length <= MAX_SUGGESTION_STOPS && ids.length === start.ids.length &&
+        ids.length >= 2 && ids.length <= MAX_SUGGESTION_STOPS && ids.length === start.ids.length &&
         ids.every(id => start.ids.includes(id)) && !sameDeliveryOrder(start.ids, ids)) {
-      const moves = confirmedMoves(start.ids, ids, start.moves);
+      const moves = sequenceSections(start.ids, ids, start.handled);
       if (moves.size) {
         setCorrectionPrompt({ userId, routeKey, stops: upcoming, moves });
         return;
@@ -808,7 +808,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
     sequenceStart.current = null;
   }
 
-  async function saveSequence(stops: TodayRouteStop[], suggestedFrom?: string[], movedId?: string) {
+  async function saveSequence(stops: TodayRouteStop[], suggestedFrom?: string[]) {
     setSequenceSaving(true);
     try {
       const current = stops.find((stop) => stop.id === route.execution.activeStopId);
@@ -819,11 +819,8 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         setAppliedSequence({ userId, routeKey, ids });
         if (sequenceStart.current) {
           sequenceStart.current.ids = ids;
-          sequenceStart.current.moves.clear();
+          sequenceStart.current.handled.clear();
         }
-      } else if (movedId && sequenceStart.current) {
-        recordSequenceMove(sequenceStart.current.moves, movedId,
-          upcoming.map(stop => stop.id), ordered.map(stop => stop.id));
       }
       return true;
     } catch {
@@ -1059,6 +1056,8 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
     },
   ];
 
+  const routeSummary = route.stops.length === 0 || (routeComplete && (!isTab || showRouteList));
+  const manifestLabel = hasPendingManifest ? "Manifest draft · Review" : "Import Manifest";
   const homeBaseInList = !!nextStop && (!isTab || showRouteList);
   const homeBaseShortcut = userId && isReady ? (
     <View style={homeBaseInList ? undefined : styles.homeBaseAction}>
@@ -1073,7 +1072,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <View style={[styles.headerCopy, isTab && styles.headerCopyTab]}>
           <Text style={[styles.title, { color: colors.textPrimary }]}>Today’s Route</Text>
-          {!routeComplete ? (
+          {!routeComplete && route.stops.length > 0 ? (
             <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
               {completed.length} of {route.stops.length} done
             </Text>
@@ -1429,7 +1428,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
           onDragBegin={reveal.cancel}
           containerStyle={{ flex: 1, minHeight: 0 }}
           style={{ flex: 1 }}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[styles.listContent, routeComplete && styles.completedList]}
           data={upcoming}
           extraData={openStopId}
           keyExtractor={(item) => item.id}
@@ -1459,7 +1458,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
                   </View>
                   {canSuggestOrder && sequencing ? (
                     <View style={styles.sequenceActions}>
-                      {upcoming.length >= 3 && upcoming.length <= MAX_SUGGESTION_STOPS ? (
+                      {upcoming.length >= 2 && upcoming.length <= MAX_SUGGESTION_STOPS ? (
                         <TodayRouteSuggestion
                           key={JSON.stringify([userId, route.updatedAt, route.execution.activeStopId, upcoming.map(({ id, lat, lng }) => [id, lat, lng])])}
                           stops={upcoming}
@@ -1497,19 +1496,21 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
             <View style={[styles.footer, routeComplete && styles.completedFooter]}>
               {completed.length > 0 ? (
                 <View onLayout={(event) => reveal.layout(completedDisclosureKey, event)} style={{ gap: Spacing.sm }}>
+                  {routeComplete ? (
+                    <View style={styles.completionStatus}>
+                      <View style={[styles.emptyIcon, { backgroundColor: colors.success + "22" }]}>
+                        <AppIcon name="complete" size={36} color={colors.success} />
+                      </View>
+                      <Text accessibilityRole="header" style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                        Route Complete
+                      </Text>
+                      <Text style={[styles.emptyCopy, { color: colors.textSecondary }]}>
+                        {completed.length} of {route.stops.length} {route.stops.length === 1 ? "stop" : "stops"} completed
+                      </Text>
+                    </View>
+                  ) : null}
                   <AppCard clipContent>
-                    {routeComplete ? (
-                      <>
-                        <View style={styles.completionStatus}>
-                          <AppIcon name="complete" size={22} color={colors.success} />
-                          <Text accessibilityRole="header" style={[styles.sectionTitle, { color: colors.success, flexShrink: 1 }]}>
-                            All stops completed
-                          </Text>
-                        </View>
-                        <SequenceRowDivider />
-                      </>
-                    ) : null}
-                    <SequenceChoiceRow large label={routeComplete ? `Completed Stops · ${completed.length}` : "Completed Stops"} expanded={completedExpanded}
+                    <SequenceChoiceRow large label="Completed Stops" expanded={completedExpanded}
                       onPress={() => {
                         reveal.toggle(completedDisclosureKey, completedExpanded);
                         setCompletedDisclosure({ key: completedDisclosureKey, expanded: !completedExpanded });
@@ -1558,18 +1559,13 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
               ) : null}
               {routeComplete ? (
                 <>
-                  {homeBaseShortcut}
-                  <AppCard clipContent>
-                    {canImportManifest ? (
-                      <>
-                        <SequenceChoiceRow label={hasPendingManifest ? "Manifest draft · Review" : "Import Manifest"}
-                          onPress={() => router.push("/import-manifest")} />
-                        <SequenceRowDivider />
-                      </>
-                    ) : null}
-                    {isReady ? offlineAction : null}
-                    <SequenceChoiceRow label="Clear Today’s Route" destructive disabled={!isReady} onPress={confirmClearRoute} />
-                  </AppCard>
+                  {isReady ? offlineAction : null}
+                  <AppButton size="compact" variant="secondary" disabled={!isReady}
+                    accessibilityLabel="Clear Today’s Route" onPress={confirmClearRoute}
+                    style={[styles.clearCompleted, { borderColor: colors.danger }]}>
+                    <AppIcon name="delete" size={18} color={colors.danger} />
+                    <Text style={[styles.summaryButtonLabel, { color: colors.danger }]}>Clear Today’s Route</Text>
+                  </AppButton>
                 </>
               ) : (
                 <AppButton size="compact" onPress={confirmClearRoute}
@@ -1582,16 +1578,29 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
             </View>
           }
           key={sequencing ? "sequence" : "route"}
-          onDragEnd={({ data, from, to }) => { if (from !== to) void saveSequence(data, undefined, data[to]?.id); }}
+          onDragEnd={({ data, from, to }) => { if (from !== to) void saveSequence(data); }}
           renderItem={sequencing ? renderSequenceRow : renderUpcoming}
         />
       )}
 
-      {!sequencing && !routeComplete ? <View style={styles.routeUtilities}>
+      {routeSummary && !checkingEmptyRoute ? (
+        <View style={styles.summaryActions}>
+          {!routeComplete && offlineAction ? <View style={styles.offlineRow}>{offlineAction}</View> : null}
+          {canImportManifest ? (
+            <AppButton fullWidth variant="secondary" accessibilityLabel={manifestLabel}
+              style={{ borderColor: colors.accentStrong, borderRadius: 24 }} onPress={() => router.push("/import-manifest")}>
+              <AppIcon name="manifest" color={colors.accentStrong} size={20} />
+              <Text style={[styles.summaryButtonLabel, { color: colors.accentStrong }]}>{manifestLabel}</Text>
+            </AppButton>
+          ) : null}
+          {userId && isReady ? <HomeBaseNavigationShortcut key={userId} userId={userId} fullWidth /> : null}
+        </View>
+      ) : null}
+      {!sequencing && upcoming.length > 0 ? <View style={styles.routeUtilities}>
         {canImportManifest && !checkingEmptyRoute ? (
           <View style={styles.manifestToolbar}>
             <AppButton
-              accessibilityLabel={hasPendingManifest ? "Manifest draft · Review" : "Import Manifest"}
+              accessibilityLabel={manifestLabel}
               onPress={() => router.push("/import-manifest")}
               size="compact"
               style={styles.manifestAction}
@@ -1599,7 +1608,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
             >
               <AppIcon name="manifest" color={colors.accentStrong} size={20} />
               <Text style={[styles.manifestActionLabel, { color: colors.textPrimary }]}>
-                {hasPendingManifest ? "Manifest draft · Review" : "Import Manifest"}
+                {manifestLabel}
               </Text>
             </AppButton>
           </View>
@@ -1607,7 +1616,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         {offlineAction}
       </View> : null}
 
-      {!sequencing && !routeComplete && !checkingEmptyRoute && !homeBaseInList ? homeBaseShortcut : null}
+      {!sequencing && upcoming.length > 0 && !homeBaseInList ? homeBaseShortcut : null}
       {!sequencing && upcoming.length > 0 ? <View style={[styles.executionBar, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
         <OperationsDrivingAlertControl origin="route" menuOnly />
         <AppButton size="compact" disabled={navigationLaunching || !isReady} style={styles.executionAction} onPress={() => {
@@ -1662,7 +1671,8 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         sameDeliveryOrder(correctionPrompt.stops.map(stop => stop.id), upcoming.map(stop => stop.id)) ? (
           <SequenceCorrectionPrompt {...correctionPrompt} canShare={canUseLearningPilot}
             onBackToSequence={handledKeys => {
-              handledKeys.forEach(key => sequenceStart.current?.moves.delete(key));
+              const start = sequenceStart.current;
+              if (start) handledKeys.forEach(key => start.handled.add(key));
               setCorrectionPrompt(null);
               setSequencing(true);
             }}
@@ -1687,7 +1697,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
                   const reordered = upcoming.filter((entry) => entry.id !== moving.id);
                   reordered.splice(index, 0, moving);
                   setPositionStopId(null);
-                  void saveSequence(reordered, undefined, moving.id);
+                  void saveSequence(reordered);
                 }}>{`${index + 1} · ${displayStopName(stop.name)}`}</AppButton>
               ))}
             </ScrollView>
@@ -1935,7 +1945,12 @@ const styles = StyleSheet.create({
   routeActionLabel: { ...Typography.buttonLabel },
   footer: { gap: Spacing.sm, paddingTop: Spacing.md },
   completedFooter: { paddingTop: 0 },
-  completionStatus: { flexDirection: "row", alignItems: "center", gap: Spacing.sm, padding: Spacing.md },
+  completedList: { flexGrow: 1, justifyContent: "center", paddingBottom: Spacing.md },
+  completionStatus: { alignItems: "center", gap: Spacing.sm, marginBottom: Spacing.md },
+  clearCompleted: { alignSelf: "center", borderRadius: 22, marginTop: Spacing.xs },
+  summaryActions: { alignSelf: "center", width: "75%", paddingVertical: Spacing.sm, gap: Spacing.sm },
+  summaryButtonLabel: { ...Typography.buttonLabel, flexShrink: 1, textAlign: "center" },
+  offlineRow: { flexDirection: "row" },
   homeBaseAction: { alignItems: "center", paddingVertical: Spacing.xs, paddingHorizontal: Spacing.md },
   completedCard: {
     alignItems: "center",

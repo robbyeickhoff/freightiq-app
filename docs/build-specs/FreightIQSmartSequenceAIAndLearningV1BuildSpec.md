@@ -72,10 +72,14 @@ navigation are outside this build. Drivers retain control of the route order.
 
 ## Phase 3 — Turn corrections into reviewable rules
 
-1. Use a driver's chosen move, positions, reasons, and relevant route context
-   to draft a plain-English lesson. Keep one-time moves as corrections. Mark
-   any inferred reason as a suggestion and let the driver confirm or edit it.
-   Keep the save or share decision per stop.
+1. December 17 owner revision. Compare the suggested and final orders on
+   Done. Group each independent changed section regardless of drag history.
+   Show both orders, allow multiple reasons per section and offer Today Only
+   before drafting. Exclude selected stops from draft context, saved rules
+   and review submissions while keeping them on the route. Keep the editable
+   explanation and the save or share decision per section.
+   Two-stop swaps support personal rules and shared reports. They cannot
+   establish direction-dependent guidance without separate approach evidence.
 2. Store the confirmed wording alongside the conditions the solver evaluates.
    Include the area or corridor, applicable direction, affected stop groups,
    preferred order, weight, maximum extra driving, evidence, and rule state.
@@ -166,7 +170,7 @@ applicable approval gates.
   from the north. The matcher uses the existing Routing Lab polygons and
   skips ambiguous and boundary-adjacent points. The actual field pins were
   checked with Mapbox.
-- Per-stop correction reasons can draft an editable rule. Confirmed rules
+- Per-section correction reasons can draft an editable rule. Confirmed rules
   are stored on this phone per account and can be disabled or deleted from
   My Routing Rules. A personal rule matches coarse delivery and approach
   areas on later routes, honors pinned stops, and uses the existing

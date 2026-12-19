@@ -162,3 +162,31 @@ test('split provider fields keep the street visible for review', () => {
   assert.equal(c.exports.suggestionAddress({name:'726 Scarlet Street', place_formatted:'Grand Junction, CO 81505'}),
     '726 Scarlet Street, Grand Junction, CO 81505');
 });
+
+test('map recovery keeps the requested direction in either position', async () => {
+  const town = ', Ridgway, CO 81432';
+  for (const [query, south, north] of [
+    ['556 Badger Trl S', '556 Badger Trail South', '556 Badger Trail North'],
+    ['556 South Badger Trail', '556 S Badger Trl', '556 N Badger Trl'],
+  ]) {
+    const results = await searchAddressVariations(query + town, async q =>
+      q === '556 badger trail' + town
+        ? [north, south].map(name => ({ name, mapbox_id: name, full_address: name + town })) : []);
+    assert.deepEqual(Array.from(results, x => x.name), [south]);
+  }
+});
+test('partial Badger search still shows both directions and preserves South in a town name', async () => {
+  const choices = ['N', 'S'].map(d => ({ mapbox_id: d, name: '556 Badger Trl ' + d }));
+  const results = await searchAddressVariations('556 Badger', async () => choices);
+  assert.equal(results.length, 2);
+  for (const q of addressVariations('556 Badger Trl South Fork, CO')) assert.ok(q.endsWith(' South Fork, CO'));
+});
+
+test('map search recovers the same compass at the other end of the street', async () => {
+  const town = ', Ridgway, CO 81432';
+  const results = await searchAddressVariations('556 Badger Trl S' + town, async q =>
+    q === '556 badger trail' + town ? ['N','S'].map(d => ({
+      mapbox_id:d, full_address:'556 ' + d + ' Badger Trail' + town,
+    })) : []);
+  assert.deepEqual(Array.from(results, c => c.mapbox_id), ['S']);
+});

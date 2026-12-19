@@ -6,8 +6,8 @@ import { Stack, usePathname, useRouter } from "expo-router";
 import { DarkTheme, DefaultTheme, ThemeProvider } from "expo-router/react-navigation";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Platform, StyleSheet, View } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { AppState, DeviceEventEmitter, Platform, StyleSheet, Text, View } from "react-native";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
 
@@ -62,6 +62,28 @@ const ONBOARDING_SEEN_KEY = "freightiq:onboarding-seen:v1";
 export const unstable_settings = {
   anchor: "(tabs)",
 };
+
+function HomeArrivalNotice() {
+  const { colors } = useAppTheme();
+  const { top } = useSafeAreaInsets();
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const listener = DeviceEventEmitter.addListener("freightiq:arrived-home", () => {
+      clearTimeout(timer);
+      setVisible(true);
+      timer = setTimeout(() => setVisible(false), 3000);
+    });
+    return () => { listener.remove(); clearTimeout(timer); };
+  }, []);
+  return visible ? (
+    <View pointerEvents="none" style={{ position: "absolute", alignSelf: "center", top: top + 82, maxWidth: "92%",
+      backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1,
+      borderRadius: 28, paddingHorizontal: 24, paddingVertical: 14 }}>
+      <Text accessibilityRole="alert" style={{ color: colors.textPrimary, fontSize: 16, fontWeight: "600", textAlign: "center" }}>Arrived at Home Base</Text>
+    </View>
+  ) : null;
+}
 
 function RootNavigator() {
   const pathname = usePathname();
@@ -526,7 +548,7 @@ function RootNavigator() {
         <AppLockGate onUnlock={() => setIsAppLocked(false)} userId={appLockUserId} />
       ) : null}
       </View>
-      {startupRouteApplied && !isAppContentCovered && !isAppLocked ? <StopSyncStatus /> : null}
+      {startupRouteApplied && !isAppContentCovered && !isAppLocked ? <><StopSyncStatus /><HomeArrivalNotice /></> : null}
       </View>
     </ThemeProvider>
   );

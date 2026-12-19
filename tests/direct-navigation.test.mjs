@@ -84,10 +84,10 @@ function routeExit(endExecution, overrides = {}) {
   }).outputText;
   const result = { backs: 0, errors: 0, busy: false, ending: false };
   const bindings = {
-    keptPickup: false, clearOnStart: { current: null }, ...overrides,
+    guidanceStarted: false, keptPickup: false, clearOnStart: { current: null }, ...overrides,
     savingRef: { current: false }, endingNavigation: { current: false },
     setBusy: value => { result.busy = value; }, setIsEnding: value => { result.ending = value; },
-    request: { id: 'trip' }, active: { id: 'stop' }, directDestination: null, endExecution,
+    request: { id: 'trip', preview: true, homeBase: overrides.homeBase }, active: { id: 'stop' }, directDestination: overrides.directDestination ?? null, endExecution,
     router: { back: () => result.backs++ }, Alert: { alert: () => result.errors++ },
   };
   const { endNavigation, onState } = new Function(...Object.keys(bindings),
@@ -346,4 +346,104 @@ test('ending a pickup during Keep Route leaves the original run active', async (
   await screen.endNavigation();
   assert.equal(ended, 0);
   assert.equal(screen.result.backs, 1);
+});
+
+test('either arrival signal ends only current direct Home Base guidance and preserves the route', () => {
+  for (const state of ['arrived', 'arrivedNearby']) {
+    for (const [homeBase, directDestination] of [[true, {}], [false, {}], [true, null], [false, null]]) {
+      const exits = [], arrivals = [];
+      const { onState } = routeExit(() => assert.fail('route changed'), {
+        homeBase, directDestination, setArrivedHomeTrip: id => exits.push(id),
+        setDirectArrived: () => arrivals.push('direct'),
+        arrive: async () => arrivals.push('route'),
+        clearOnStart: { current: () => assert.fail('route cleared twice') },
+      });
+      const send = (requestId, stopId) => onState({ nativeEvent: { state, stopId, requestId } });
+      send('stale', 'stop');
+      send('trip', 'other');
+      send('trip', 'stop');
+      const home = homeBase && directDestination;
+      assert.deepEqual(exits, home ? ['trip'] : []);
+      assert.deepEqual(arrivals, home ? [] : [directDestination ? 'direct' : 'route']);
+    }
+  }
+});
+
+test('ten hours of repeated progress cannot drive hidden or arrived screen updates', () => {
+  for (const mode of ['background', 'arrived', 'foreground']) {
+    let updates = 0, previous = null, now = 100000;
+    const { onState } = routeExit(() => assert.fail(), {
+      guidanceStarted: true, AppState: { currentState: mode === 'background' ? 'background' : 'active' },
+      directArrived: mode === 'arrived', route: { execution: {} }, stops: [{ id: 'stop' }],
+      Date: { now: () => now }, setChoices: () => assert.fail('reset route choices'),
+      setLiveLegs: update => {
+        const next = update(previous);
+        if (next !== previous) updates++;
+        previous = next;
+      },
+    });
+    for (let i = 0; i < 36000; i++, now += 1000) {
+      onState({ nativeEvent: { state: 'progress', requestId: 'trip', stopId: 'stop',
+        legs: [{ stopId: 'stop', seconds: 300, meters: 500 }] } });
+    }
+    assert.equal(updates, mode === 'foreground' ? 600 : 0);
+  }
+});
+
+test('Home Base guidance closes once on unlock and cannot pop a different screen or pickup', () => {
+  const start = guidance.indexOf('  useEffect(() => {', guidance.indexOf('const [arrivedHomeTrip,'));
+  const end = guidance.indexOf('  const save =', start);
+  assert.ok(start >= 0 && end > start);
+  const effect = ts.transpileModule(guidance.slice(start, end), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  for (const override of [{}, { focused: false }, { routePlanOpen: true }, { arrivedHomeTrip: 'old' },
+    { directDestination: null }, { busy: true }, { homeBase: false }]) {
+    let backs = 0, notices = 0, activate, cleanup;
+    const AppState = { currentState: 'background', addEventListener(_, callback) {
+      activate = callback;
+      return { remove() { activate = undefined; } };
+    } };
+    const context = {
+      DeviceEventEmitter: { emit(name) { assert.equal(name, 'freightiq:arrived-home'); notices++; } },
+      focused: true, routePlanOpen: false, arrivedHomeTrip: 'trip', request: { id: 'trip' },
+      directDestination: {}, busy: false, homeBase: true, endingNavigation: { current: false },
+      setIsEnding() {}, router: { back: () => backs++ }, AppState,
+      useEffect: callback => { cleanup = callback(); }, ...override,
+    };
+    new Function(...Object.keys(context), effect)(...Object.values(context));
+    assert.equal(backs, 0);
+    AppState.currentState = 'active';
+    activate?.();
+    activate?.();
+    assert.equal(backs, Object.keys(override).length ? 0 : 1);
+    assert.equal(notices, backs);
+    cleanup?.();
+    assert.equal(activate, undefined);
+  }
+});
+
+test('address preview offers compact navigation and creation, and only offers Add for eligible stops', () => {
+  const begin = source.indexOf('  const selectedAddressAdded =');
+  const actions = source.lastIndexOf('<View', source.indexOf('<AppButton onPress={navToStop}'));
+  const jsx = source.slice(actions, source.indexOf('</View>', actions) + '</View>'.length);
+  const body = ts.transpileModule(
+    source.slice(begin, source.indexOf('  const PREVIEW_COLLAPSED_Y', begin)) + '\nconst card = ' + jsx,
+    { fileName: 'preview.tsx', compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } }
+  ).outputText;
+  const render = new Function('routePreviewReturnView', 'matched', 'addPickup', `
+    const React = {createElement: (type, props, ...children) => ({props, children})};
+    const View = 'View', AppButton = 'Button', selectedStop = {id: 'temp-search-result'};
+    const todayRoute = {date:'today'}, localDateKey = () => 'today', findRouteStop = () => matched;
+    const routeInputForPin = pin => pin, styles = {stopAction:'pill'}, stopOutline = 'outline';
+    const navToStop = () => {}, startDropAtCenter = () => {}, navigationLaunching = false;
+    ${body}
+    return card.children.filter(Boolean).map(b => [b.children[0], b.props.style, b.props.size]);
+  `);
+  const existing = [['Navigate', 'pill', 'compact'], ['Create Stop', 'outline', 'compact']];
+  const available = [...existing, ['Add to Route', 'pill', 'compact']];
+  for (const origin of ['list', 'map']) assert.deepEqual(render(origin, false, false), existing);
+  assert.deepEqual(render(null, true, false), existing);
+  assert.deepEqual(render(null, false, false), available);
+  assert.deepEqual(render(null, true, true), available);
 });

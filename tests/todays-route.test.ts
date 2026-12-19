@@ -306,3 +306,28 @@ test("Home Base pickup refuses stale and full routes", () => {
   assert.equal(new Set(route.stops.map(s => s.id)).size, 50);
   assert.deepEqual(startHomeBasePickup(route, stop("B"), later), { route, status: "full" });
 });
+
+test("reopening a manifest address on the map cannot add it twice or change active guidance", () => {
+  const imported = { ...stop("manifest:1"), name: "TRAVIS MOHRMAN", freightIqStop: false,
+    address: "225 E SERAPIO DR, TELLURIDE, CO 81435" };
+  const map = { ...imported, id: "address:39,-108", name: "Travis Mohrman",
+    address: "225 East Serapio Drive, Telluride, Colorado 81435, United States" };
+  const draft = addRouteStop(addRouteStop(emptyTodayRoute(morning), stop("A"), morning).route, imported, morning).route;
+  const active = startRouteExecution(draft, morning);
+  for (const route of [draft, active, parseTodayRoute(JSON.stringify(active))!]) {
+    for (const name of [map.name, "225 E Serapio Dr"]) {
+      const result = addRouteStop(route, { ...map, name }, later);
+      assert.equal(result.status, "duplicate");
+      assert.equal(result.route, route);
+    }
+  }
+  assert.equal(navigateToRouteStop(active, map, later).execution.activeStopId, imported.id);
+  const pickup = startHomeBasePickup(active, map, later);
+  assert.equal(pickup.status, "added");
+  assert.equal(pickup.route.stops.length, 3);
+  assert.deepEqual(pickup.route.execution, active.execution);
+  for (const change of [{ name: "Other recipient" }, { address: "225 E Serapio Dr Unit C1, Telluride, CO 81435" },
+    { address: "225 W Serapio Dr, Telluride, CO 81435" }, { id: "saved", freightIqStop: true }]) {
+    assert.equal(addRouteStop(draft, { ...map, ...change }, later).status, "added");
+  }
+});

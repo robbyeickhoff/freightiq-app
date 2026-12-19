@@ -1,6 +1,7 @@
 import { Tabs, useFocusEffect } from "expo-router";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 
+import { IntelExitContext, MapPreviewContext, type MapPreview, type ExitGuard } from "@/components/intel-exit";
 import { HapticTab } from "@/components/haptic-tab";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { Borders } from "@/constants/theme";
@@ -10,6 +11,8 @@ import { supabase } from "@/utils/supabase";
 import { unreadDrivingCount, subscribeDrivingAlerts } from "@/utils/operations-driving-alerts";
 
 export default function TabLayout() {
+  const mapPreview = useRef<MapPreview | null>(null);
+  const exitGuard = useRef<ExitGuard | null>(null);
   const { colors } = useAppTheme();
   const { route } = useTodayRoute();
   const upcomingStopCount = route.stops.filter((stop) => stop.status === "upcoming").length;
@@ -35,7 +38,17 @@ export default function TabLayout() {
   );
 
   return (
+    <IntelExitContext.Provider value={exitGuard}>
+    <MapPreviewContext.Provider value={mapPreview}>
     <Tabs
+      screenListeners={({ navigation, route: tab }) => ({
+        tabPress: (event) => {
+          const guard = exitGuard.current;
+          if (!guard || tab.name === "stop" || event.defaultPrevented) return;
+          event.preventDefault();
+          guard(() => navigation.navigate(tab.name));
+        },
+      })}
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: colors.background },
@@ -108,5 +121,7 @@ export default function TabLayout() {
         }}
       />
     </Tabs>
+    </MapPreviewContext.Provider>
+    </IntelExitContext.Provider>
   );
 }

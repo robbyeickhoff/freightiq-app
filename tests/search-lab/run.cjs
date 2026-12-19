@@ -151,6 +151,7 @@ async function run() {
   await directory();
   await manifest();
   await otherPaths();
+  await require("./comparison.cjs")({ load, connect: fn => { invoke = fn; }, makeStop, signal, check });
   assert.ok(new Set(fixtures.searches.map((t) => t.id)).size >= 50);
   assert.ok(fixtures.searches.length >= 500 && fixtures.rural.length >= 10);
   assert.ok(new Set(fixtures.conflicts.map((pair) => JSON.stringify(pair))).size >= 100);
@@ -240,6 +241,8 @@ async function replay(
   expected,
   accuracy = "rooftop",
   confidence = "exact",
+  discoveryStreet,
+  alternateDirection,
 ) {
   const stop = makeStop(id, "Residential", street, city, postalCode);
   if (id === "name-review") stop.shipments[0].consigneeReviewState = "needs_review";
@@ -278,9 +281,21 @@ async function replay(
       token: "fixture-only",
       signal,
       reserve: async () => true,
-      fetch: async () => {
+      fetch: async (url) => {
         calls++;
-        return Response.json({ features: [feature] });
+        const q = url.searchParams.get("q");
+        const recovered = !discoveryStreet || q === [discoveryStreet, city, "CO", postalCode].join(", ");
+        const features = recovered ? [feature] : [];
+        if (recovered && alternateDirection) {
+          const other = structuredClone(feature);
+          const p = other.properties;
+          p.mapbox_id = "other";
+          p.name = p.context.address.name = alternateDirection;
+          p.full_address = p.full_address.replace(name, alternateDirection);
+          p.coordinates.latitude += 0.01;
+          features.unshift(other);
+        }
+        return Response.json({ features });
       },
     });
     return { data: server };
@@ -288,6 +303,10 @@ async function replay(
   const result = await resolveManifestStop(stop, signal);
   assert.ok(server && calls);
   const choices = m.manifestChoicesForStop(result);
+  if (alternateDirection) {
+    check("import/direction-order", id, "sample,other",
+      choices.map(c => c.id.replace(/^geocode:/, "")).join(","));
+  }
   const actual = result.resolution ? "auto" : choices.length ? "review" : "missing";
   check("import/" + expected, id, expected, actual, {
     calls,
@@ -454,6 +473,20 @@ async function manifest() {
     "81435",
     "auto",
   );
+  for (const [id, street, returned] of [
+    ["post", "556 Badger Trl S", "556 Badger Trail South"],
+    ["pre", "556 S Badger Trl", "556 South Badger Trail"],
+  ]) {
+    await replay("direction-" + id, street, returned, "Ridgway", "81432", "auto",
+      "rooftop", "exact", "556 badger trl");
+  }
+  for (const [id, input, matched, other] of [
+    ["trailing", "556 BADGER TRL S", "556 S Badger Trl", "556 N Badger Trl"],
+    ["leading", "556 South Badger Trail", "556 Badger Trl S", "556 Badger Trl N"],
+  ]) {
+    await replay("moved-" + id, input, matched, "Ridgway", "81432", "review",
+      "rooftop", "exact", "556 badger trl", other);
+  }
   grouping();
   identity();
 }
@@ -503,6 +536,13 @@ async function otherPaths() {
     });
     check("yard/verify", id, label, stored?.[0]?.[1] ?? "rejected");
   }
+  const town = ", Ridgway, CO 81432";
+  const recovered = await suggest("556 Badger Trl S" + town,
+    async q => q.toLowerCase() === "556 badger trail" + town.toLowerCase()
+      ? ["N", "S"].map(d => ({ mapbox_id: d, full_address: "556 Badger Trl " + d + town }))
+      : [],
+    async () => null, signal);
+  check("map/retry", "badger", "S", recovered.map(r => r.mapbox_id).join(","));
   for (const house of ["722", "726"]) {
     const town = ", Grand Junction, CO 81505";
     const list = await suggest(

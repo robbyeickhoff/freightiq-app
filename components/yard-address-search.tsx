@@ -1,5 +1,6 @@
+import { TextInput } from "@/components/ui/text-input";
 import { useEffect, useState } from "react";
-import { Keyboard, Pressable, Text, TextInput, View } from "react-native";
+import { Keyboard, Pressable, Text, View } from "react-native";
 import * as Location from "expo-location";
 
 import { AppButton } from "@/components/ui/app-button";

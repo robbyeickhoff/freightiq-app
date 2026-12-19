@@ -53,7 +53,7 @@ export async function suggestTodayRoute(
     ? stops.find(stop => stop.id === selectedFirstId)
     : startAddress ? undefined : stops[0];
   if (!token || (!fixedFirst && (selectedFirstId || !startAddress)) ||
-      stops.length < 3 || stops.length > MAX_SUGGESTION_STOPS) {
+      stops.length < 2 || stops.length > MAX_SUGGESTION_STOPS) {
     throw new Error("Route suggestion unavailable.");
   }
 
@@ -229,7 +229,7 @@ export async function suggestTodayRoute(
   const usedPersonalPreference = !sameDeliveryOrder(personalIds, sharedIds);
   let order = usedPersonalPreference ? personalIds.map(id => deliveryById.get(id)!) : sharedOrder;
   let reviewNote: string | undefined;
-  if (review && !signal.aborted && !usedPersonalPreference && !confirmed.rule) {
+  if (review && stops.length >= 3 && !signal.aborted && !usedPersonalPreference && !confirmed.rule) {
     const approach = startYard ?? fixedFirst;
     const ruleGroups = !activeStopId && approach ? preferences
       .filter(rule => inLearningBounds(approach, rule.entryBounds))

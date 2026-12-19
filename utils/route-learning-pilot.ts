@@ -23,7 +23,7 @@ export async function submitPilotCorrection(record: CorrectionReviewRecord, sign
   if (!routeLearningPilotEnabled) return false;
   const positions = new Map(record.suggestedIds.map((id, index) => [id, index + 1]));
   const chosenPositions = record.chosenIds.map(id => positions.get(id) ?? 0);
-  if (positions.size !== record.suggestedIds.length || chosenPositions.length !== positions.size ||
+  if (positions.size < 2 || positions.size > 25 || positions.size !== record.suggestedIds.length || chosenPositions.length !== positions.size ||
       new Set(chosenPositions).size !== positions.size || chosenPositions.includes(0) ||
       chosenPositions.every((position, index) => position === index + 1)) return false;
 
@@ -39,7 +39,7 @@ export async function submitPilotCorrection(record: CorrectionReviewRecord, sign
   const { error } = await supabase.from("route_learning_reports").upsert({
     report_key: `${record.routeKey}:${record.recordedAt}`,
     reason: record.reason, additional_reasons: record.additionalReasons ?? [], before_cells: before, after_cells: after,
-    ...(sameAreaOrder ? { manual_after_order: chosenPositions } : candidate && !("stopOrder" in candidate) && ("flow" in candidate
+    ...(sameAreaOrder ? { manual_after_order: chosenPositions } : positions.size >= 3 && candidate && !("stopOrder" in candidate) && ("flow" in candidate
       ? { candidate_flow: candidate.flow }
       : { candidate_cells: [...candidate.entry, ...candidate.earlier, ...candidate.later] })),
   }, { ignoreDuplicates: true }).abortSignal(signal);
