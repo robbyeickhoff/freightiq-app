@@ -1,8 +1,8 @@
 import { Redirect } from "expo-router";
 import { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 
+import { SettingsDetail, SettingsHeading } from "@/components/ui/settings-detail";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon } from "@/components/ui/app-icon";
 import { Borders, Spacing, Typography } from "@/constants/theme";
@@ -41,11 +41,9 @@ export default function NavigationAppScreen() {
   }
 
   return (
-    <SafeAreaView
-      edges={["bottom"]}
-      style={[styles.container, { backgroundColor: colors.background }]}
-    >
-      <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
+    <SettingsDetail>
+      <ScrollView contentContainerStyle={styles.content}>
+        <SettingsHeading>Navigation Preference</SettingsHeading>
         <Text style={[styles.intro, { color: colors.textSecondary }]}>
           {"Choose which external app opens for turn-by-turn directions. FreightIQ’s map and search stay the same."}
         </Text>
@@ -87,20 +85,18 @@ export default function NavigationAppScreen() {
           })}
         </AppCard>
       </ScrollView>
-    </SafeAreaView>
+    </SettingsDetail>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
   content: {
     paddingHorizontal: Spacing.md,
     paddingTop: Spacing.md,
     paddingBottom: Spacing.xl,
   },
   intro: {
+    marginTop: Spacing.md,
     ...Typography.body,
     marginBottom: Spacing.lg,
   },

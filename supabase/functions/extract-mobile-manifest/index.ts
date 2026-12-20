@@ -31,6 +31,17 @@ Deno.serve(
       const { data, error } = await client.auth.getUser();
       return error ? null : (data.user?.id ?? null);
     },
+    isPilot: async (userId, authorization) => {
+      // Use the driver's session so the same membership policy applies as in the app.
+      const client = createClient(url, anonKey, {
+        global: { headers: { Authorization: authorization } },
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data, error } = await client.from("route_learning_pilot_accounts")
+        .select("user_id").eq("user_id", userId).maybeSingle();
+      if (error) throw new Error("Membership check unavailable");
+      return data?.user_id === userId;
+    },
     reserve: async (userId, kind) => {
       if (!serviceKey || !url) return false;
       const admin = createClient(url, serviceKey, {

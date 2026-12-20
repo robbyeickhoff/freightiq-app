@@ -38,7 +38,11 @@
       "extends": "production-navigation-test",
       "env": {
         "FREIGHTIQ_STOP_RESTRICTION_TEST": "1",
-        "EXPO_PUBLIC_FREIGHTIQ_STOP_RESTRICTION_TEST": "1"
+        "EXPO_PUBLIC_FREIGHTIQ_STOP_RESTRICTION_TEST": "1",
+        "EXPO_PUBLIC_MANIFEST_INTAKE": "1",
+        "EXPO_PUBLIC_ROUTE_LEARNING_PILOT": "1",
+        "EXPO_PUBLIC_SEQUENCE_AI": "1",
+        "EXPO_PUBLIC_ROUTE_SOLVER_URL": "https://route-solver.vercel.app/sequence"
       }
     },
     "production-android-navigation": {
@@ -46,7 +50,11 @@
       "environment": "production",
       "env": {
         "FREIGHTIQ_ANDROID_EMBEDDED_NAVIGATION": "1",
-        "EXPO_PUBLIC_FREIGHTIQ_STOP_RESTRICTION_TEST": "1"
+        "EXPO_PUBLIC_FREIGHTIQ_STOP_RESTRICTION_TEST": "1",
+        "EXPO_PUBLIC_MANIFEST_INTAKE": "1",
+        "EXPO_PUBLIC_ROUTE_LEARNING_PILOT": "1",
+        "EXPO_PUBLIC_SEQUENCE_AI": "1",
+        "EXPO_PUBLIC_ROUTE_SOLVER_URL": "https://route-solver.vercel.app/sequence"
       }
     },
     "production": {
@@ -56,22 +64,10 @@
       }
     },
     "production-owner-manifest-ios": {
-      "extends": "production-road-restriction-test",
-      "env": {
-        "EXPO_PUBLIC_MANIFEST_INTAKE": "1",
-        "EXPO_PUBLIC_ROUTE_LEARNING_PILOT": "1",
-        "EXPO_PUBLIC_SEQUENCE_AI": "1",
-        "EXPO_PUBLIC_ROUTE_SOLVER_URL": "https://route-solver.vercel.app/sequence"
-      }
+      "extends": "production-road-restriction-test"
     },
     "production-owner-manifest-android": {
-      "extends": "production-android-navigation",
-      "env": {
-        "EXPO_PUBLIC_MANIFEST_INTAKE": "1",
-        "EXPO_PUBLIC_ROUTE_LEARNING_PILOT": "1",
-        "EXPO_PUBLIC_SEQUENCE_AI": "1",
-        "EXPO_PUBLIC_ROUTE_SOLVER_URL": "https://route-solver.vercel.app/sequence"
-      }
+      "extends": "production-android-navigation"
     }
   },
   "submit": {

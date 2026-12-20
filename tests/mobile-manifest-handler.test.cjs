@@ -4,8 +4,8 @@ const {createManifestHandler,validExtraction}=exportsObject;
 const row={sourceRecordIndex:1,consigneeName:'Test Dock',streetAddress:'120 Main St',city:'Test City',state:'CO',postalCode:'80000',proNumber:null,consigneeReviewState:'confident',addressReviewState:'confident'};
 const req=body=>new Request('http://local/manifest',{method:'POST',headers:{Authorization:'Bearer local-test'},body:JSON.stringify(body)});
 const photo={action:'extract',photo:{id:'page-1',dataUrl:'data:image/jpeg;base64,/9j/AAAA'}};
-function setup(extra={}){let paid=0,reservations=0;const handler=createManifestHandler({identify:async()=> 'owner',ownerIds:['owner'],reserve:async()=>{reservations++;return true},openAIKey:'test-only',model:'test-model',mapboxToken:'test-only',permanentGeocoding:true,fetch:async()=>{paid++;return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({status:'complete',shipments:[row]})}]}]})},...extra});return{handler,counts:()=>({paid,reservations})};}
-test('unauthorized and non-owner calls never reserve quota or call providers',async()=>{
+function setup(extra={}){let paid=0,reservations=0;const handler=createManifestHandler({identify:async()=> 'owner',ownerIds:['owner'],isPilot:async()=>false,reserve:async()=>{reservations++;return true},openAIKey:'test-only',model:'test-model',mapboxToken:'test-only',permanentGeocoding:true,fetch:async()=>{paid++;return Response.json({status:'completed',output:[{content:[{type:'output_text',text:JSON.stringify({status:'complete',shipments:[row]})}]}]})},...extra});return{handler,counts:()=>({paid,reservations})};}
+test('signed-out and unapproved calls never reserve quota or call providers',async()=>{
  for(const extra of [{identify:async()=>null},{ownerIds:['other']}]){const t=setup(extra);assert.ok([401,403].includes((await t.handler(req(photo))).status));assert.equal(t.counts().paid,0);assert.equal(t.counts().reservations,0)}
 });
 test('bad, oversized and quota-exhausted inputs do not make a paid request',async()=>{
@@ -32,7 +32,7 @@ test('address geocoding requires permanent mode and precise full-component ident
  }
 });
 
-test('saved-stop lookup is owner-only and independent of the geocoder', async () => {
+test('saved-stop lookup requires approval and independent of the geocoder', async () => {
   let lookups = 0;
   const body = {action: 'saved_stops', address: {street: '110 Prospect Creek', city: 'Telluride', state: 'CO', postalCode: '81435'}};
   const findSavedStops = async address => {
@@ -153,4 +153,51 @@ test('route-flow drafting sends the complete edited order without pair choices',
  }});
  assert.deepEqual((await (await t.handler(req({action:'draft_sequence_rule',input}))).json()).proposal,
   {explanation:'Serve the side road before continuing.'});
+});
+
+test('approved non-owner can check access and read a manifest within quota', async () => {
+  const t = setup({
+    identify: async () => 'driver',
+    isPilot: async (id, auth) => id === 'driver' && auth === 'Bearer local-test',
+  });
+  const access = await t.handler(req({ action: 'access' }));
+  assert.equal(access.status, 200);
+  assert.deepEqual(await access.json(), { allowed: true });
+  assert.deepEqual(t.counts(), { paid: 0, reservations: 0 });
+  assert.equal((await t.handler(req(photo))).status, 200);
+  assert.deepEqual(t.counts(), { paid: 1, reservations: 1 });
+});
+
+test('membership is checked per request and a lookup failure stops processing', async () => {
+  let member = true;
+  const t = setup({
+    identify: async () => 'driver',
+    isPilot: async () => member,
+  });
+  assert.equal((await t.handler(req({ action: 'access' }))).status, 200);
+  member = false;
+  for (const action of ['access', 'extract', 'geocode', 'saved_stops', 'review_sequence', 'draft_sequence_rule']) {
+    assert.equal((await t.handler(req({ action, userId: 'owner' }))).status, 403);
+  }
+  assert.deepEqual(t.counts(), { paid: 0, reservations: 0 });
+  const offline = setup({
+    identify: async () => 'driver',
+    isPilot: async () => { throw Error('offline'); },
+  });
+  assert.equal((await offline.handler(req(photo))).status, 503);
+  assert.deepEqual(offline.counts(), { paid: 0, reservations: 0 });
+});
+
+test('both owner profiles inherit tester feature settings', () => {
+  const { build } = require('../eas.json');
+  for (const [platform, profile] of [['ios', 'production-road-restriction-test'], ['android', 'production-android-navigation']]) {
+    const owner = build['production-owner-manifest-' + platform];
+    assert.equal(owner.extends, profile);
+    const { env } = build[profile];
+    assert.deepEqual({ ...env, ...owner.env }, env);
+    for (const key of ['MANIFEST_INTAKE', 'ROUTE_LEARNING_PILOT', 'SEQUENCE_AI']) {
+      assert.equal(env['EXPO_PUBLIC_' + key], '1');
+    }
+    assert.match(env.EXPO_PUBLIC_ROUTE_SOLVER_URL, /^https:\/\/.+\/sequence$/);
+  }
 });

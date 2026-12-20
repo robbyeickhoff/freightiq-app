@@ -10,28 +10,17 @@ export default function ProfileLayout() {
     <Stack
       screenOptions={{
         contentStyle: { backgroundColor: colors.background },
-        headerBackButtonDisplayMode: "minimal",
-        headerShadowVisible: true,
         headerShown: false,
-        headerStyle: { backgroundColor: colors.surface },
-        headerTintColor: colors.textPrimary,
-        headerTitleStyle: { fontWeight: "700" },
       }}
     >
       <Stack.Screen name="index" />
-      <Stack.Screen name="home-base" options={{ headerShown: true, title: "Home Base" }} />
+      <Stack.Screen name="home-base" />
       <Stack.Screen name="settings" />
       <Stack.Screen name="driving-alerts" />
-      <Stack.Screen
-        name="refer-a-driver"
-        options={{ headerShown: true, title: "Refer a Driver" }}
-      />
-      <Stack.Screen name="appearance" options={{ headerShown: true, title: "Appearance" }} />
+      <Stack.Screen name="refer-a-driver" />
+      <Stack.Screen name="appearance" />
       <Stack.Screen name="app-lock" />
-      <Stack.Screen
-        name="navigation-app"
-        options={{ headerShown: true, title: "Navigation Preference" }}
-      />
+      <Stack.Screen name="navigation-app" />
       <Stack.Screen name="help" />
       <Stack.Screen name="contact-support" />
       <Stack.Screen name="community-guidelines" />

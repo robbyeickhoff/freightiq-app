@@ -1,9 +1,12 @@
+import { router } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import QRCode from "react-native-qrcode-svg";
 
 import { AppButton } from "@/components/ui/app-button";
 import { AppCard } from "@/components/ui/app-card";
+import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { Spacing, Typography } from "@/constants/theme";
 import { useAppTheme } from "@/context/theme-context";
 import { supabase } from "@/utils/supabase";
@@ -67,58 +70,64 @@ export default function ReferADriverScreen() {
   }
 
   return (
-    <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.content}>
-      <Text style={[styles.eyebrow, { color: colors.accentStrong }]}>FreightIQ Programs</Text>
-      <Text style={[styles.title, { color: colors.textPrimary }]}>Refer a Driver</Text>
-      <Text style={[styles.body, { color: colors.textSecondary }]}>
-        Invite a new driver. When they complete 5 active days and 5 qualifying stops within 30 days,
-        you each earn $5.
-      </Text>
+    <SafeAreaView edges={["top", "bottom"]} style={{ flex: 1, backgroundColor: colors.background }}>
+      <DestinationBackButton
+        label="Back to Profile"
+        onPress={() => router.canGoBack() ? router.back() : router.replace("/(tabs)/profile")}
+      />
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={[styles.eyebrow, { color: colors.accentStrong }]}>FreightIQ Programs</Text>
+        <Text style={[styles.title, { color: colors.textPrimary }]}>Refer a Driver</Text>
+        <Text style={[styles.body, { color: colors.textSecondary }]}>
+          Invite a new driver. When they complete 5 active days and 5 qualifying stops within 30 days,
+          you each earn $5.
+        </Text>
 
-      <AppCard contentStyle={styles.qrCard}>
-        {code ? (
-          <>
-            <View style={styles.qrSurface}>
-              <QRCode value={referralUrl} size={210} backgroundColor="#ffffff" color="#090c0f" />
-            </View>
-            <Text style={[styles.scanLabel, { color: colors.textPrimary }]}>Have another driver scan your code</Text>
-            <Text selectable style={[styles.code, { color: colors.accentStrong }]}>{code}</Text>
-            <AppButton fullWidth onPress={() => void shareReferral()}>Share Referral Link</AppButton>
-          </>
-        ) : (
-          <Text style={[styles.body, { color: colors.textSecondary }]}>
-            {loading ? "Loading your referral code…" : "Your referral code is not available yet."}
-          </Text>
-        )}
-      </AppCard>
-
-      <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>Your referrals</Text>
-      {referrals.length ? referrals.map((referral) => {
-        const isReferrer = referral.referrer_user_id === userId;
-        const name = isReferrer ? (referral.referred_username ?? "New driver") : referral.referrer_username;
-        const rewardStatus = isReferrer ? referral.referrer_reward_status : referral.referred_reward_status;
-        return (
-          <AppCard key={referral.referral_id} contentStyle={styles.referralCard}>
-            <View style={styles.row}>
-              <Text style={[styles.driverName, { color: colors.textPrimary }]}>{name}</Text>
-              <Text style={[styles.status, { color: colors.accentStrong }]}>{statusLabel(referral.status)}</Text>
-            </View>
-            <Text style={[styles.progress, { color: colors.textSecondary }]}>
-              {referral.active_days}/5 active days · {referral.qualifying_stops}/5 qualifying stops
+        <AppCard contentStyle={styles.qrCard}>
+          {code ? (
+            <>
+              <View style={styles.qrSurface}>
+                <QRCode value={referralUrl} size={210} backgroundColor="#ffffff" color="#090c0f" />
+              </View>
+              <Text style={[styles.scanLabel, { color: colors.textPrimary }]}>Have another driver scan your code</Text>
+              <Text selectable style={[styles.code, { color: colors.accentStrong }]}>{code}</Text>
+              <AppButton fullWidth onPress={() => void shareReferral()}>Share Referral Link</AppButton>
+            </>
+          ) : (
+            <Text style={[styles.body, { color: colors.textSecondary }]}>
+              {loading ? "Loading your referral code…" : "Your referral code is not available yet."}
             </Text>
-            {rewardStatus ? (
-              <Text style={[styles.reward, { color: colors.textPrimary }]}>
-                $5 {rewardStatus === "paid" ? "paid" : "earned"}
-              </Text>
-            ) : null}
-          </AppCard>
-        );
-      }) : (
-        <AppCard contentStyle={styles.referralCard}>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>No referrals yet. Share your link when you meet another driver who could use FreightIQ.</Text>
+          )}
         </AppCard>
-      )}
-    </ScrollView>
+
+        <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>Your referrals</Text>
+        {referrals.length ? referrals.map((referral) => {
+          const isReferrer = referral.referrer_user_id === userId;
+          const name = isReferrer ? (referral.referred_username ?? "New driver") : referral.referrer_username;
+          const rewardStatus = isReferrer ? referral.referrer_reward_status : referral.referred_reward_status;
+          return (
+            <AppCard key={referral.referral_id} contentStyle={styles.referralCard}>
+              <View style={styles.row}>
+                <Text style={[styles.driverName, { color: colors.textPrimary }]}>{name}</Text>
+                <Text style={[styles.status, { color: colors.accentStrong }]}>{statusLabel(referral.status)}</Text>
+              </View>
+              <Text style={[styles.progress, { color: colors.textSecondary }]}>
+                {referral.active_days}/5 active days · {referral.qualifying_stops}/5 qualifying stops
+              </Text>
+              {rewardStatus ? (
+                <Text style={[styles.reward, { color: colors.textPrimary }]}>
+                  $5 {rewardStatus === "paid" ? "paid" : "earned"}
+                </Text>
+              ) : null}
+            </AppCard>
+          );
+        }) : (
+          <AppCard contentStyle={styles.referralCard}>
+            <Text style={[styles.body, { color: colors.textSecondary }]}>No referrals yet. Share your link when you meet another driver who could use FreightIQ.</Text>
+          </AppCard>
+        )}
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
 
+import { SettingsDetail, SettingsHeading } from "@/components/ui/settings-detail";
 import { AppCard } from "@/components/ui/app-card";
 import { AppIcon } from "@/components/ui/app-icon";
 import { Borders, Spacing, Typography } from "@/constants/theme";
@@ -50,14 +50,9 @@ export default function AppearanceScreen() {
   }
 
   return (
-    <SafeAreaView
-      edges={["bottom"]}
-      style={[styles.container, { backgroundColor: colors.background }]}
-    >
-      <ScrollView
-        contentContainerStyle={styles.content}
-        contentInsetAdjustmentBehavior="automatic"
-      >
+    <SettingsDetail>
+      <ScrollView contentContainerStyle={styles.content}>
+        <SettingsHeading>Appearance</SettingsHeading>
         <Text style={[styles.intro, { color: colors.textSecondary }]}>
           Choose the appearance that works best in your cab. Changes apply immediately.
         </Text>
@@ -104,20 +99,18 @@ export default function AppearanceScreen() {
           })}
         </AppCard>
       </ScrollView>
-    </SafeAreaView>
+    </SettingsDetail>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
   content: {
     paddingHorizontal: Spacing.md,
     paddingTop: Spacing.md,
     paddingBottom: Spacing.xl,
   },
   intro: {
+    marginTop: Spacing.md,
     ...Typography.body,
     marginBottom: Spacing.lg,
   },

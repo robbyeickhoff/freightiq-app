@@ -1,19 +1,22 @@
-import { SafeAreaView } from "react-native-safe-area-context";
+import { View } from "react-native";
 
 import { HomeBaseForm } from "@/components/home-base-form";
-import { useAppTheme } from "@/context/theme-context";
+import { SettingsDetail, SettingsHeading } from "@/components/ui/settings-detail";
+import { Spacing } from "@/constants/theme";
 import { useTodayRoute } from "@/context/todays-route-context";
 import { useRouteLearningPilotAccess } from "@/utils/use-route-learning-pilot-access";
 
 export default function HomeBaseScreen() {
-  const { colors } = useAppTheme();
   const { userId } = useTodayRoute();
   const canUseLearningPilot = useRouteLearningPilotAccess(userId);
 
   if (!__DEV__ && !canUseLearningPilot) return null;
   return (
-    <SafeAreaView edges={["bottom"]} style={{ flex: 1, backgroundColor: colors.background }}>
+    <SettingsDetail>
+      <View style={{ paddingHorizontal: Spacing.md, paddingTop: Spacing.md }}>
+        <SettingsHeading>Home Base</SettingsHeading>
+      </View>
       <HomeBaseForm userId={userId} />
-    </SafeAreaView>
+    </SettingsDetail>
   );
 }

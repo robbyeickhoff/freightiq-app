@@ -8,6 +8,7 @@ export type ManifestDependencies = {
   findSavedStops: (address: ManifestLookupAddress, signal: AbortSignal) => Promise<unknown[]>;
   identify: (authorization: string) => Promise<string | null>;
   ownerIds: string[];
+  isPilot: (userId: string, authorization: string) => Promise<boolean>;
   reserve: (userId: string, kind: "extract" | "geocode" | "sequence_ai") => Promise<boolean>;
   sequenceAIModel?: string;
   sequenceAIExtraSeconds?: number;
@@ -128,8 +129,14 @@ export function createManifestHandler(deps: ManifestDependencies) {
       /* fail closed */
     }
     if (!userId) return fail("Sign in to import a manifest.", 401);
-    if (!deps.ownerIds.includes(userId))
-      return fail("Manifest intake is restricted to the owner trial.", 403);
+    if (!deps.ownerIds.includes(userId)) {
+      try {
+        if (!(await deps.isPilot(userId, req.headers.get("Authorization") ?? "")))
+          return fail("This account does not have early access.", 403);
+      } catch {
+        return fail("Could not check early access. Try again.", 503);
+      }
+    }
     let body: unknown;
     try {
       body = await readBody(req);
