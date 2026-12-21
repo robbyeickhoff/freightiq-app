@@ -16,7 +16,7 @@ export default function HomeBaseScreen() {
       <View style={{ paddingHorizontal: Spacing.md, paddingTop: Spacing.md }}>
         <SettingsHeading>Home Base</SettingsHeading>
       </View>
-      <HomeBaseForm userId={userId} />
+      <HomeBaseForm key={userId} userId={userId} showSummaryFirst />
     </SettingsDetail>
   );
 }
