@@ -1,16 +1,11 @@
-import HelpCenterContent from "@/components/help/HelpCenterContent";
 import { Stack } from "expo-router";
-import type { ComponentProps } from "react";
+import { HelpGuide } from "@/components/help/HelpGuide";
 
-type HelpScreenProps = {
-  navigationHandlers?: ComponentProps<typeof HelpCenterContent>["navigationHandlers"];
-};
-
-export default function HelpScreen({ navigationHandlers }: HelpScreenProps) {
+export default function HelpScreen({ fromSettings = false }: { fromSettings?: boolean }) {
   return (
     <>
       <Stack.Screen options={{ headerShown: false }} />
-      <HelpCenterContent navigationHandlers={navigationHandlers} />
+      <HelpGuide fromSettings={fromSettings} />
     </>
   );
 }
