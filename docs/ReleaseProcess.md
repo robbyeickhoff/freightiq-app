@@ -28,6 +28,16 @@ Every release should have a clear purpose. Avoid bundling unrelated changes simp
 
 Each release provides feedback about the product, the process, and the development workflow. Improve the next release using what was learned from the last.
 
+## Tester Distribution
+
+The Product Owner’s requested audience determines the release path on each requested platform.
+Equivalent wording counts. No second approval is needed for the named audience.
+
+- **Owner-only test groups** — Assign only to the owner groups. Stop there until the Product Owner explicitly requests wider distribution.
+- **Early tester groups** — After the usual development-device, regression and production build checks pass, submit directly to the existing early tester groups. Skip owner-only distribution and a separate owner install or sign-off, even if an owner build already exists.
+
+If the audience is unclear, clarify it before distributing. Neither instruction authorizes a public release.
+
 ## Release Workflow
 
 1. Complete development for the planned scope.
@@ -39,7 +49,7 @@ Each release provides feedback about the product, the process, and the developme
 7. Verify on Android when applicable.
 8. Confirm only intended files are staged and committed.
 9. Create the production builds.
-10. Verify the production builds on physical devices before distributing them to testers or submitting them to the stores.
+10. Verify the production artifacts and follow the requested tester distribution path. Public releases still require physical verification of the production builds before submission.
 11. Monitor tester feedback after release and address important issues before expanding distribution.
 
 ## Release Checklist
@@ -54,7 +64,7 @@ Before every release, confirm:
 - iOS verification completed.
 - Android verification completed when applicable.
 - Regression testing completed for every feature modified in this release.
-- Production build verified before distribution.
+- Production build, target groups and required checks verified for the requested release path.
 - Tester release notes prepared.
 - Release notes accurately describe the changes.
 - Rollback path is understood if needed.
@@ -73,15 +83,15 @@ The Apple audit supplements this document. It does not replace physical-device v
 
 ### TestFlight
 
-Verify new functionality personally before inviting additional testers.
+For owner-only testing, assign the build only to the internal owner group. For early testing, assign the verified build directly to the existing external early tester groups and submit for beta review when required.
 
 ### Google Play Closed Testing
 
-Validate Android behavior before expanding distribution.
+For early testers, use **Closed testing → Alpha** directly. If a verified Owner Field Test bundle matches the intended code and production settings, reuse it by default and go directly to step 3. Otherwise create a new standard build.
 
 1. From the repository root, use **`npm run build:android`** for approved owner-only production
-   builds (`production-owner-manifest-android`). For an explicitly approved standard navigation
-   candidate use `npm run build:android -- --standard` (`production-android-navigation`).
+   builds (`production-owner-manifest-android`). For a new early tester
+   build use `npm run build:android -- --standard` (`production-android-navigation`).
    Use this command instead of launching Android directly with EAS.
    - Add `--check` after the npm separator for a free local check, for example
      `npm run build:android -- --check`. The command loads only the public Mapbox token from the
@@ -93,15 +103,16 @@ Validate Android behavior before expanding distribution.
 2. Wait for the command to verify the exact project's build ID, profile, finished archive and
    embedded Mapbox key. Match the reported commit and version to the approved release. Use only
    the verified AAB path it prints. Stop on any failure. This command never submits to Google Play.
-3. For owner builds, verify **Closed testing → Owner Field Test** has only the one-person owner
-   list selected. Never put an owner build on Alpha. Use Closed testing → Alpha only for a
-   separately approved Alpha candidate. Create the release on the approved track.
-4. Upload the new AAB manually; do not include the preceding bundle in the new release.
+3. Create the release on the requested track. For owner testing, verify **Closed testing → Owner Field Test** has only the one-person
+   owner list selected.
+4. Verify the selected tester list on the approved track. For reuse, choose **Add from library**
+   and match the version code to the verified bundle. For a new upload, manually upload the
+   verified AAB from step 2. Include only the intended bundle in the new release.
 5. Add accurate release notes, preview the release, and resolve any blocking validation errors.
 6. Use 100% only within the approved track. Save, verify only the intended change in Publishing
    overview, and submit it for review.
-7. Wait for Google Play processing, then install and validate the candidate from the closed-test
-   track before considering any broader rollout.
+7. Wait for Google Play processing, then verify availability on the requested track.
+   Install and validate the production build before any public release.
 
 EAS Submit for Android is not currently configured. Do not start a service-account or automated-
 submission setup unless the Product Owner separately approves changing this established manual
