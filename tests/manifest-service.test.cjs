@@ -507,3 +507,16 @@ test('Overland matches across word spacing at Unit A on import, recheck and draf
     { ...saved, name: 'Overland Sheep Skin' },
   ])?.id, saved.id);
 });
+
+test('mobile accepts the verified town correction while retaining the original manifest spelling', async () => {
+  const address = '555 Chipeta Dr, Ridgway, CO 81432';
+  const pin = { id: 'geocode:example', address, name: address, street: '555 Chipeta Dr',
+    city: 'Ridgway', state_code: 'CO', postal_code: '81432', lat: 38, lng: -108,
+    localityVerified: true, freightIqStop: false };
+  const t = service({ candidates: [pin], precise: true, autoCandidateId: pin.id });
+  const stop = { ...t.stop, name: 'Example', street: '555 CHIPETA DR', city: 'RIDGEWAY', postalCode: '81432' };
+  const result = await t.out.resolveManifestStop(stop, new AbortController().signal);
+  assert.equal(result.resolution?.id, pin.id);
+  assert.equal(result.city, stop.city);
+  assert.equal(t.intake.manifestNeedsReview(result), false);
+});

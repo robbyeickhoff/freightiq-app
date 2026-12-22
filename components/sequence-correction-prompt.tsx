@@ -1,5 +1,6 @@
 import { TextInput } from "@/components/ui/text-input";
-import { useRef, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useEffect, useRef, useState } from "react";
 import { randomUUID } from "expo-crypto";
 import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, type TextInput as NativeTextInput, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -76,6 +77,16 @@ function ReasonGrid({ reasons, disabled, onToggle }: {
   );
 }
 
+const explanations = {
+  "Save for Me": "Remember this preference on this phone for future routes with similar stops. It stays private.",
+  "Send for Review": "Suggest this order to FreightIQ. Other drivers can benefit if it’s approved. Sending it won’t change anyone else’s route today.",
+  "Today Only": "Keep this order for today. This won’t save a preference or send anything for review.",
+  "Send Reasons for Review": "Send your order and reasons to FreightIQ for review. There’s no rule to save on this phone.",
+};
+type Choice = keyof typeof explanations;
+type Panel = Choice | "What do these choices mean?" | "Sent for Review";
+const hintKey = (user: string, choice: Choice) => `freightiq:sequence-hint:v1:${user}:${choice}`;
+
 export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canShare, allowStopEditing = false, onBackToSequence, onClose }: {
   stops: TodayRouteStop[];
   moves: Map<string, SequenceSection>;
@@ -108,6 +119,18 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
   const showEditingBar = Boolean(draft && editingDraft);
   const [reviewReasonsOnly, setReviewReasonsOnly] = useState(false);
   const [message, setMessage] = useState("");
+  const [panel, setPanel] = useState<Panel>();
+  const [alsoSave, setAlsoSave] = useState(true);
+  const seen = useRef(new Set<string>());
+  const submitting = useRef(false);
+  useEffect(() => {
+    for (const choice of Object.keys(explanations) as Choice[]) {
+      const key = hintKey(userId, choice);
+      void AsyncStorage.getItem(key).then(value => {
+        if (value === "1") seen.current.add(key);
+      }).catch(() => {}); // Show the explanation again if storage is unavailable.
+    }
+  }, [userId]);
   const reviews = [...moves.entries()];
   const name = (id: string) => displayStopName(stops.find(stop => stop.id === id)?.name || "Unnamed stop");
   const hasPendingStops = reviews.some(([key]) => !statusByMove[key]);
@@ -202,6 +225,7 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
         if (!matchesSection(move, lessonStops, rule)) return setMessage(mismatch);
         positionDraftPreview.current = true;
         const edited = picker && draft && draft.text !== generatedText.current;
+        if (!picker) setAlsoSave(true);
         generatedText.current = rule.text;
         setDraft(edited ? { ...rule, text: draft.text } : rule);
       } else {
@@ -250,11 +274,63 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
     }
   }
 
+  function choose(choice: Choice) {
+    if (!selected || saving || submitting.current) return;
+    Keyboard.dismiss();
+    setMessage("");
+    // A draft always needs a chance to opt out of the personal copy.
+    if (choice === "Send for Review" || !seen.current.has(hintKey(userId, choice))) {
+      setPanel(choice);
+    } else {
+      applyChoice(choice);
+    }
+  }
+
+  function applyChoice(choice: Choice) {
+    if (!selected || saving || submitting.current) return;
+    const key = hintKey(userId, choice);
+    if (!seen.current.has(key)) {
+      seen.current.add(key);
+      void AsyncStorage.setItem(key, "1").catch(() => {});
+    }
+    setPanel(undefined);
+    if (choice === "Today Only") finishMove(selected, choice);
+    else if (choice === "Save for Me") void confirmRule();
+    else void sendForReview(choice === "Send for Review" ? draft : undefined);
+  }
+
+  async function saveAfterReview(key: string, rule: ConfirmedSequenceRule) {
+    try {
+      const { duplicate, saved } = await saveConfirmedSequenceRule(userId, rule);
+      const personal = duplicate ?? saved;
+      if (!personal) throw new Error("Missing personal rule");
+      setSavedRuleTextByMove(current => ({ ...current, [key]: personal.text }));
+      finishMove(key, !personal.enabled ? "Sent for Review · Existing rule is off"
+        : duplicate ? "Sent for Review · Already saved" : "Sent for Review · Saved for me");
+      setPanel(undefined);
+    } catch {
+      setPanel("Sent for Review");
+    }
+  }
+
+  async function retryPersonalSave() {
+    if (!selected || !draft || submitting.current) return;
+    submitting.current = true;
+    setPendingAction("save");
+    try {
+      await saveAfterReview(selected, draft);
+    } finally {
+      submitting.current = false;
+      setPendingAction(null);
+    }
+  }
+
   async function sendForReview(candidate?: ConfirmedSequenceRule) {
-    if (!selected || !move || saving || !shareable) return;
+    if (!selected || !move || saving || submitting.current || !shareable) return;
     if (!matchesSection(move, lessonStops, candidate)) return setMessage(mismatch);
     const [reason, ...additionalReasons] = reasonsByMove[selected] ?? [];
     if (!reason) return;
+    submitting.current = true;
     setPendingAction("save");
     setMessage("");
     const record: CorrectionReviewRecord = {
@@ -277,10 +353,14 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
       } finally {
         clearTimeout(timeout);
       }
-      finishMove(selected, "Sent for Review");
+      if (candidate && alsoSave) await saveAfterReview(selected, candidate);
+      else finishMove(selected, "Sent for Review");
     } catch {
-      setMessage("Couldn’t send this section for review. Your route order is saved. Try again or skip.");
+      setMessage(candidate && alsoSave
+        ? "Couldn’t confirm the submission. Your order is kept for today. Retry or use Save for Me to save it on this phone."
+        : "Couldn’t confirm the submission. Your order is kept for today. Try again or skip.");
     } finally {
+      submitting.current = false;
       setPendingAction(null);
     }
   }
@@ -297,14 +377,60 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
     onBackToSequence(Object.keys(statusByMove));
   }
 
+  function closePanel() {
+    if (saving) return;
+    if (panel === "Sent for Review" && selected) finishMove(selected, "Sent for Review");
+    setPanel(undefined);
+  }
+
+  const help = "What do these choices mean?";
+  const choices: Choice[] = ["Today Only"];
+  if (draft || (sequenceAIEnabled && !reviewReasonsOnly)) choices.unshift("Save for Me");
+  if (shareable) choices.push(reviewReasonsOnly || !sequenceAIEnabled ? "Send Reasons for Review" : "Send for Review");
+
   return (
     <Modal visible animationType="slide" onRequestClose={() => {
-      if (copyTargets) setCopyTargets(null);
+      if (panel) closePanel();
+      else if (copyTargets) setCopyTargets(null);
       else backToSequence();
     }}>
       <SafeAreaProvider>
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-          <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          {panel ? (
+            <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: Spacing.md }}>
+              <AppCard contentStyle={{ padding: Spacing.md, gap: Spacing.md }}>
+                <Text accessibilityRole="header" style={[Typography.sectionTitle, { color: colors.textPrimary }]}>{panel}</Text>
+                {panel === help ? choices.map(choice => (
+                  <View key={choice} style={{ gap: Spacing.xs }}>
+                    <Text style={[Typography.buttonLabel, { color: colors.accentStrong }]}>{choice}</Text>
+                    <Text style={text}>{explanations[choice]}{choice === "Send for Review"
+                      ? " Uncheck the box if you don’t want to save a personal copy." : ""}</Text>
+                  </View>
+                )) : panel === "Sent for Review" ? (
+                  <>
+                    <Text style={text}>Your suggestion was sent, but this phone couldn’t save your preference. Retrying only saves your copy.</Text>
+                    <AppButton loading={saving} disabled={saving} onPress={() => void retryPersonalSave()}>Retry Personal Save</AppButton>
+                  </>
+                ) : (
+                  <>
+                    <Text style={text}>{explanations[panel]}</Text>
+                    {panel === "Send for Review" ? (
+                      <SequenceChoiceRow label="Also save this preference for me" checked={alsoSave}
+                        detail="Remember it on this phone even if it’s still under review."
+                        onPress={() => setAlsoSave(value => !value)} />
+                    ) : null}
+                    <AppButton onPress={() => applyChoice(panel)}>
+                      {panel === "Today Only" ? "Keep for Today" : panel === "Save for Me" ? "Save Preference" : "Send Now"}
+                    </AppButton>
+                  </>
+                )}
+                <AppButton variant="tertiary" disabled={saving} onPress={closePanel}>
+                  {panel === help || panel === "Sent for Review" ? "Done" : "Cancel"}
+                </AppButton>
+              </AppCard>
+            </ScrollView>
+          ) : null}
+          <KeyboardAvoidingView style={{ flex: 1, display: panel ? "none" : "flex" }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
             <View style={styles.header}>
               <DestinationBackButton label={picker ? "Back to Review" : "Back to Sequence"} onPress={backToSequence} />
               <Text accessibilityRole="header" style={{ ...Typography.screenTitle, color: colors.textPrimary }}>
@@ -327,7 +453,7 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
                 const orderText = (ids: string[]) => ids.filter(id => !omitted.includes(id)).map(name).join(" → ") || "None";
                 const reasons = reasonsByMove[key] ?? [];
                 const status = statusByMove[key];
-                const canReopen = status === "Sent for Review" || status === "Routing rule saved"
+                const canReopen = status?.startsWith("Sent for Review") || status === "Routing rule saved"
                   || status === "Routing rule already saved";
                 const savedRuleText = savedRuleTextByMove[key];
                 const expanded = !copyTargets && (!status || canReopen) && selected === key;
@@ -363,6 +489,10 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
                         }} />
                     {expanded && !picker ? (
                       <View style={styles.comparison}>
+                        {!status ? (
+                          <AppButton size="compact" variant="tertiary" onPress={() => { Keyboard.dismiss(); setPanel(help); }}
+                            disabled={saving}>{help}</AppButton>
+                        ) : null}
                         <Text style={{ ...Typography.operationalLabel, color: colors.textSecondary }}>SUGGESTED ORDER</Text>
                         <Text style={{ ...text, color: colors.textSecondary }}>{orderText(change.before)}</Text>
                         <Text style={{ ...Typography.operationalLabel, color: colors.accentStrong, marginTop: Spacing.xxs }}>YOUR ORDER</Text>
@@ -435,19 +565,19 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
                                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: Spacing.sm }}>
                                   <AppButton size="compact" variant="secondary"
                                     style={{ borderColor: saving || !draft.text.trim() ? colors.border : colors.accentStrong }}
-                                    disabled={saving || !draft.text.trim()} onPress={() => void confirmRule()}>
+                                    disabled={saving || !draft.text.trim()} onPress={() => choose("Save for Me")}>
                                     Save for Me
                                   </AppButton>
                                   {shareable ? (
                                     <AppButton size="compact" variant="secondary"
                                       style={{ borderColor: saving || !draft.text.trim() ? colors.border : colors.accentStrong }}
-                                      disabled={saving || !draft.text.trim()} onPress={() => void sendForReview(draft)}>Send for Review</AppButton>
+                                      disabled={saving || !draft.text.trim()} onPress={() => choose("Send for Review")}>Send for Review</AppButton>
                                   ) : null}
                                   <AppButton size="compact" variant="secondary" disabled={saving}
                                     onPress={() => { setDraft(undefined); setMessage(""); }}>Edit Reasons</AppButton>
                                   <AppButton size="compact" variant="secondary"
                                     style={{ borderColor: saving ? colors.border : colors.accentStrong }}
-                                    disabled={saving} onPress={() => finishMove(key, "Today Only")}>
+                                    disabled={saving} onPress={() => choose("Today Only")}>
                                     Today Only
                                   </AppButton>
                                 </View>
@@ -471,10 +601,10 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
                                   ) : null}
                                   {shareable ? (
                                     <AppButton size="compact" variant="secondary" disabled={saving}
-                                      onPress={() => void sendForReview()}>Send Reasons for Review</AppButton>
+                                      onPress={() => choose("Send Reasons for Review")}>Send Reasons for Review</AppButton>
                                   ) : null}
                                   <AppButton size="compact" variant="secondary" disabled={saving}
-                                    onPress={() => finishMove(key, "Today Only")}>Today Only</AppButton>
+                                    onPress={() => choose("Today Only")}>Today Only</AppButton>
                                   <AppButton size="compact" variant="secondary" disabled={saving}
                                     onPress={() => { setReviewReasonsOnly(false); setMessage(""); }}>Edit Reasons</AppButton>
                                 </View>
@@ -543,7 +673,7 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
                       ) : null}
                       <AppButton size="compact" variant="secondary" disabled={saving}
                         style={[styles.pill, { borderColor: saving ? colors.border : colors.accentStrong }]}
-                        onPress={() => finishMove(selected, "Today Only")}>Today Only</AppButton>
+                        onPress={() => choose("Today Only")}>Today Only</AppButton>
                     </View>
                   ) : null}
                   <AppButton size="compact" variant="tertiary"

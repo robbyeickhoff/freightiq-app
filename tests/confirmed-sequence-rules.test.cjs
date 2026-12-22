@@ -495,6 +495,7 @@ test('two-stop route and filtered pair can be reported without directional evide
 // Exercise the real prompt handlers with local-only storage and review doubles.
 function reviewPrompt(order, ai = true, options = {}) {
   const slots = [], calls = [], exports = {};
+  const hints = options.hints ?? new Map();
   let cursor;
   function useState(initial) {
     const i = cursor++;
@@ -503,7 +504,10 @@ function reviewPrompt(order, ai = true, options = {}) {
   }
   const jsx = (type, props) => typeof type === 'function' ? type(props) : props;
   const modules = {
-    react: { useState, useRef: value => useState({ current: value })[0] },
+    react: { useState, useRef: value => useState({ current: value })[0], useEffect: fn => useState(() => fn()) },
+    '@react-native-async-storage/async-storage': { __esModule: true, default: {
+      getItem: async key => hints.get(key), setItem: async (key, value) => hints.set(key, value),
+    } },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native': { Platform: {}, StyleSheet: { create: x => x }, Keyboard: { dismiss() {} },
       useWindowDimensions: () => ({ width: 360, fontScale: 1 }) },
@@ -513,9 +517,9 @@ function reviewPrompt(order, ai = true, options = {}) {
     '@/utils/address-display': { displayStopName: x => x },
     '@/utils/sequence-ai-client': { sequenceAIEnabled: ai, requestSequenceRule: async () => undefined },
     '@/utils/confirmed-sequence-rule-storage': { saveConfirmedSequenceRule: async (_, rule) => {
-      calls.push(rule); return { saved: true };
+      calls.push(rule); return options.save ? options.save(rule) : { saved: rule };
     } },
-    '@/utils/route-learning-pilot': { submitPilotCorrection: async record => { calls.push(record); return true; } },
+    '@/utils/route-learning-pilot': { submitPilotCorrection: async record => { calls.push(record); return options.submit ? options.submit(record) : true; } },
   };
   const file = 'components/sequence-correction-prompt.tsx';
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
@@ -530,7 +534,8 @@ function reviewPrompt(order, ai = true, options = {}) {
     while (queue.length) {
       const item = queue.shift();
       if (!item || typeof item !== 'object') continue;
-      if ([item.label, item.children, item.accessibilityLabel].includes(label)) return item;
+      if (item.style?.display === "none") continue;
+      if ([item.label, item.children, item.accessibilityLabel, item.detail].includes(label)) return item;
       queue.push(...[item.children].flat(Infinity));
     }
   }
@@ -565,9 +570,13 @@ test('default review keeps the full changed sequence without a stop picker', asy
     assert.equal(calls.length, 0);
     if (ai) {
       await press('Save for Me');
+      await press('Save Preference');
       assert.deepEqual([...calls[0].stopOrder.preferred], ['stop:B','stop:C','stop:A']);
     } else {
       await press('Send Reasons for Review');
+      assert.ok(!find('Also save this preference for me'));
+      await press('Send Now');
+      assert.equal(calls.length, 1);
       assert.equal(calls[0].chosenIds.join(''), 'BCA');
     }
   }
@@ -597,6 +606,7 @@ test('review edits are reversible, preserve wording and only save the remaining 
   assert.equal(find('C').checked, false);
   await press('Cancel');
   await press('Save for Me');
+  await press('Save Preference');
   assert.deepEqual([...calls[0].stopOrder.preferred], ['stop:B','stop:A']);
   assert.equal(stops.map(s => s.id).join(''), 'BCA');
 });
@@ -605,9 +615,115 @@ test('review submissions use only checked stops with or without AI drafting', as
   for (const ai of [true, false]) {
     const { press, calls } = reviewPrompt('CBA', ai, { allowStopEditing: true });
     for (const action of ['Stops 1–3','Better road flow', ai ? 'Draft a Rule' : 'Review Reasons',
-      'Edit Stops','B','Update Review',ai ? 'Send for Review' : 'Send Reasons for Review']) await press(action);
+      'Edit Stops','B','Update Review',ai ? 'Send for Review' : 'Send Reasons for Review','Send Now']) await press(action);
     assert.equal(calls[0].chosenIds.join(''), 'CA');
     assert.equal(calls[0].suggestedIds.join(''), 'AC');
     assert.equal(calls[0].stops.map(s => s.id).join(''), 'CA');
   }
+});
+
+async function openDraft(options = {}) {
+  const prompt = reviewPrompt('BCA', true, options);
+  for (const action of ['Stops 1–3', 'Better road flow', 'Draft a Rule']) await prompt.press(action);
+  return prompt;
+}
+
+const copyLabel = 'Also save this preference for me';
+test('cancel keeps the draft, help remains available and Today Only never saves or sends', async () => {
+  const hints = new Map();
+  const { press, find, calls } = await openDraft({ hints });
+  find('Why you changed the order').onChangeText('Keep my wording');
+  for (const choice of ['Save for Me', 'Send for Review', 'Today Only']) {
+    await press(choice);
+    await press('Cancel');
+    assert.equal(find('Why you changed the order').value, 'Keep my wording');
+  }
+  assert.equal(hints.size, 0);
+  await press('What do these choices mean?');
+  assert.ok(find('Today Only') && find('Save for Me') && find('Send for Review'));
+  await press('Done');
+  await press('Today Only');
+  await press('Keep for Today');
+  assert.equal(calls.length, 0);
+  assert.equal(hints.size, 1);
+  const next = reviewPrompt('BCA', true, { hints });
+  await next.press('Stops 1–3');
+  await next.press('Today Only');
+  assert.ok(next.find('Done') && !next.find('Keep for Today'));
+  assert.equal(next.calls.length, 0);
+});
+
+test('personal save is remembered per driver and never submits a report', async () => {
+  const hints = new Map();
+  for (const [userId, first] of [['one', true], ['one', false], ['two', true]]) {
+    const { press, calls } = await openDraft({ hints, userId });
+    await press('Save for Me');
+    if (first) await press('Save Preference');
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].stopOrder);
+  }
+});
+
+test('review always offers the default personal copy and honors opt-out', async () => {
+  const hints = new Map();
+  for (const save of [true, false]) {
+    const { press, find, calls } = await openDraft({ hints });
+    find('Why you changed the order').onChangeText('Edited order');
+    await press('Send for Review');
+    assert.equal(find(copyLabel).checked, true);
+    if (!save) await press(copyLabel);
+    assert.equal(find(copyLabel).checked, save);
+    const send = find('Send Now');
+    send.onPress();
+    send.onPress();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, save ? 2 : 1);
+    assert.ok(calls[0].chosenIds);
+    if (save) assert.equal(calls[1].text, 'Edited order');
+  }
+});
+
+test('failed review preserves draft and retry uses the same report key', async () => {
+  let attempts = 0;
+  const { press, calls } = await openDraft({ submit: () => {
+    if (!attempts++) throw new Error('offline');
+    return true;
+  } });
+  for (let i = 0; i < 2; i++) {
+    await press('Send for Review');
+    await press('Send Now');
+  }
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].recordedAt, calls[1].recordedAt);
+  assert.ok(calls[2].stopOrder);
+});
+
+test('retry after partial failure only saves locally and keeps an existing disabled rule', async () => {
+  let attempts = 0;
+  const { press, find, calls } = await openDraft({ save: rule => {
+    if (!attempts++) throw new Error('storage');
+    return { duplicate: { ...rule, enabled: false, text: 'Original wording' } };
+  } });
+  await press('Send for Review');
+  await press('Send Now');
+  assert.ok(!find('Send Now'));
+  await press('Retry Personal Save');
+  assert.equal(calls.filter(x => x.chosenIds).length, 1);
+  assert.equal(calls.length, 3);
+  assert.ok(find('Sent for Review · Existing rule is off'));
+  await press('Stops 1–3');
+  assert.ok(find('Original wording'));
+});
+
+test('retrying a failed submission preserves the opt-out', async () => {
+  let attempts = 0;
+  const { press, find, calls } = await openDraft({ submit: () => ++attempts > 1 });
+  await press('Send for Review');
+  await press(copyLabel);
+  await press('Send Now');
+  await press('Send for Review');
+  assert.equal(find(copyLabel).checked, false);
+  await press('Send Now');
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(x => x.chosenIds));
 });

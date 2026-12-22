@@ -1,4 +1,4 @@
-import { alternateNumberedStreet, cleanLocationSearchQuery, directionalSearchStreet, differsOnlyByStreetType, normalizeStreet, omittedStreetType, sameGeocodedStreet, sameStreetAddress, savedAddressReview, streetDirectionChange, streetTypeParts } from "../_shared/address-identity.ts";
+import { alternateNumberedStreet, cleanLocationSearchQuery, directionalSearchStreet, differsOnlyByStreetType, normalizeStreet, omittedStreetType, sameGeocodedStreet, sameStreetAddress, savedAddressReview, slightWordTypo, streetDirectionChange, streetTypeParts } from "../_shared/address-identity.ts";
 
 type Address = { street: string; city: string; state: string; postalCode: string };
 type Dependencies = { fetch: typeof fetch; token: string; signal: AbortSignal; reserve: () => Promise<boolean> };
@@ -12,6 +12,15 @@ export type GeocodedCandidate = {
   numberReviewRequired?: true;
 };
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+// Only one word may differ by one edit. Preserve distinct town qualifiers.
+function minorTownSpelling(input: string, result: string): boolean {
+  const words = (value: string) => value.trim().toLowerCase().split(/\s+/);
+  const left = words(input), right = words(result);
+  if (left.length !== right.length) return false;
+  const changes = left.filter((word, index) => word !== right[index]);
+  return changes.length === 1 && left.every((word, index) => slightWordTypo(word, right[index]));
+}
+
 const coordinate = (f: Feature) => {
   const c = f.properties?.coordinates;
   return typeof c?.latitude === "number" && Number.isFinite(c.latitude) && Math.abs(c.latitude) <= 90 &&
@@ -84,7 +93,8 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
   const alternateStreetType = streetType
     ? streetType[1] + (streetType[2] ? "ave" : "st") + (streetType[4] ?? "")
     : undefined;
-  let features = await request(structured);
+  const initialFeatures = await request(structured);
+  let features = initialFeatures;
   let postalCenter: { lat: number; lng: number } | undefined;
   function sameLocalityLabel(p: Record<string, any>) {
     const zip = text(p.context?.postcode?.name).toUpperCase().replace(/\s/g, "");
@@ -248,10 +258,23 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
     Number(streetDirectionChange(a.street, bHit.street) === "missing"));
   for (const c of hits) {
     const { p, point, street, identityStreet } = c;
-    // A conflicting locality needs a choice even if another component agrees.
-    const localityReviewRequired = p.match_code?.place === "unmatched" ||
-      (!!postal && p.match_code?.postcode === "unmatched") ||
-      (!!postal && p.match_code?.place !== "matched" && p.match_code?.postcode !== "matched");
+    // Only relax the town flag for one precise, otherwise exact US address.
+    // Keep all fallback searches, street corrections and directional changes reviewable.
+    const match = p.match_code;
+    const precisePoint = ["rooftop", "parcel", "point"].includes(p.coordinates?.accuracy) &&
+      ["exact", "high", "medium"].includes(match?.confidence);
+    const townTypo = match?.place === "unmatched" && hits.length === 1 &&
+      !correction && !textRecovery && !highway && country === "US" && precisePoint &&
+      initialFeatures.some(f => f.properties === p) &&
+      /^\d{5}$/.test(lookupPostal) && match.postcode === "matched" &&
+      text(p.context?.postcode?.name).replace(/^(\d{5})-\d{4}$/, "$1") === lookupPostal &&
+      regionLabelMatches(p) && match.region !== "unmatched" && match.country !== "unmatched" &&
+      match.address_number === "matched" && match.street === "matched" &&
+      /^\d/.test(requestedStreet) && requestedStreet === normalizeStreet(street) &&
+      minorTownSpelling(a.city, text(p.context?.place?.name));
+    const localityReviewRequired = (match?.place === "unmatched" && !townTypo) ||
+      (!!postal && match?.postcode === "unmatched") ||
+      (!!postal && match?.place !== "matched" && match?.postcode !== "matched");
     const streetKey = normalizeStreet(identityStreet);
     if (candidates.some((prior, index) => candidateStreets[index] === streetKey && distance(prior, point) < 20)) continue;
     if (candidates.length >= 5) break;
@@ -283,8 +306,7 @@ export async function geocodeManifestAddress(a: Address, deps: Dependencies) {
     const streetChange = !highway && savedAddressReview({ ...locality, street: a.street }, { ...locality, street });
     const streetTypo = sameStreetAddress(a.street, street, true) && !sameStreetAddress(a.street, street);
     const compatible = c.highwayAlias || c.suffixAlias ? verifiedAlias : (!streetChange || c.buildingOnly) && !streetTypo;
-    if (!correction && !localityReviewRequired && compatible && c.qualifiersAgree && ["rooftop", "parcel", "point"].includes(p.coordinates?.accuracy) &&
-      ["exact", "high", "medium"].includes(p.match_code?.confidence)) preciseIds.push(id);
+    if (!correction && !localityReviewRequired && compatible && c.qualifiersAgree && precisePoint) preciseIds.push(id);
   }
   if (candidates.length !== 1) preciseIds.length = 0;
   return { candidates, ...(!candidates.length && postalCenter ? { searchCenter: postalCenter } : {}), precise: preciseIds.length === 1, autoCandidateId: preciseIds.length === 1 ? preciseIds[0] : null };

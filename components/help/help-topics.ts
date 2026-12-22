@@ -138,7 +138,7 @@ export const topics = {
         ? [
             [
               "Remember a preference",
-              "Choose the reasons that apply and tap Draft a Rule. Check the order and wording. Save for Me keeps a personal preference. Send for Review submits it for consideration.",
+              "Choose the reasons that apply and tap Draft a Rule. Check the order and wording. Save for Me remembers it on this phone. Send for Review suggests it for other drivers and saves a personal copy by default. Uncheck the box to send it without saving a copy.",
             ] as [string, string],
           ]
         : []),
@@ -171,8 +171,12 @@ export const topics = {
         "With other deliveries remaining, tap Skip for Now to move this delivery behind them. It stays on Today’s Route.",
       ],
       [
-        "Edit and resume",
-        "Tap End Navigation to leave guidance and keep your route. Make changes on Today’s Route, then tap Resume.",
+        "Edit your route",
+        "Tap End Navigation to leave guidance and keep your route. Make changes on Today’s Route, then tap Start Route when you’re ready to continue.",
+      ],
+      [
+        "Resume after an interruption",
+        "If navigation is interrupted while your route is still active, tap Resume to continue where you left off.",
       ],
       [
         "Spot a map problem?",

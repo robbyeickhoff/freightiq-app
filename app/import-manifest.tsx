@@ -836,7 +836,7 @@ export default function ImportManifest() {
                   <View style={styles.cardSummaryCopy}>
                     <Text style={[styles.name, text]}>{index + 1}. {manifestDisplayName(s) || "Unreadable delivery"}</Text>
                     <Text style={muted}>{manifestStreetSummary(s.street) || "Street address missing"}</Text>
-                    {s.shipments.length > 1 ? <Text style={[styles.summaryStatus, { color: colors.accentStrong }]}>{s.shipments.length} shipments combined · 1 stop</Text> : null}
+                    {s.shipments.length > 1 ? <Text style={[styles.summaryStatus, { color: colors.info }]}>{s.shipments.length} shipments combined · 1 stop</Text> : null}
                     <Text style={[styles.summaryStatus, { color: pendingMatchIds.has(s.id) ? colors.textSecondary : !s.excluded && (!s.resolution || manifestNeedsReview(s)) ? colors.accentStrong : s.resolution?.freightIqStop ? colors.success : colors.textSecondary }]}>
                       {s.excluded ? "Removed" : pendingMatchIds.has(s.id) ? "Looking for a match…" : s.resolution?.freightIqStop ? "Saved FreightIQ stop" : !s.resolution && hasSavedChoice ? "Needs attention · Possible saved stop match"
                         : !s.resolution && choices.some(c => manifestStreetTypeDiffers(s, c))

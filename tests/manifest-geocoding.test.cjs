@@ -387,3 +387,55 @@ test('a building pin must preserve the direction and highway identity', async ()
     assert.equal(result.precise, precise, mapped);
   }
 });
+
+test('one precise Chipeta result allows a single town spelling edit with a verified ZIP', async () => {
+  for (const city of ['RIDGEWAY', 'Ridgawy', 'Ridgwey', 'Ridway']) {
+    const c = badger('555 Chipeta Drive');
+    Object.assign(c.properties.match_code, { place: 'unmatched', confidence: 'medium' });
+    const { result, requests } = await run({ ...delivery, street: '555 CHIPETA DR', city }, () => [c]);
+    assert.equal(result.autoCandidateId, 'geocode:555 Chipeta Drive');
+    assert.equal(result.precise, true);
+    assert.equal(result.candidates[0].localityReviewRequired, undefined);
+    assert.equal(requests, 1);
+  }
+});
+
+test('town typo cannot override a second discrepancy, weak evidence or competing result', async () => {
+  for (const [reason, change] of Object.entries({
+    zip: (a,p) => p.context.postcode.name = '81433',
+    unverifiedZip: (a,p) => p.match_code.postcode = 'unmatched',
+    missingZip: a => a.postalCode = '',
+    state: (a,p) => p.context.region.region_code = 'UT',
+    town: a => a.city = 'Ridgewood',
+    qualifier: a => a.city = 'North Ridgway',
+    street: (a,p) => p.match_code.street = 'unmatched',
+    unit: a => a.street += ' Unit A',
+    number: (a,p) => p.match_code.address_number = 'inferred',
+    missingDirection: a => a.street = '555 N Chipeta Dr',
+    oppositeDirection: a => a.street = '555 S Chipeta Dr',
+    approximate: (a,p) => p.coordinates.accuracy = 'interpolated',
+    low: (a,p) => p.match_code.confidence = 'low',
+    multiple: () => {},
+  })) {
+    const a = { ...delivery, street: '555 CHIPETA DR', city: 'RIDGEWAY' };
+    const c = badger(reason === 'oppositeDirection' ? '555 N Chipeta Dr' : '555 Chipeta Dr');
+    c.properties.match_code.place = 'unmatched';
+    change(a,c.properties);
+    const other = structuredClone(c);
+    other.properties.mapbox_id = 'other';
+    other.properties.coordinates.latitude += 0.01;
+    const { result } = await run(a, url => url.searchParams.get('types') === 'postcode' ? [] :
+      reason === 'multiple' ? [c, other] : [c]);
+    assert.equal(result.autoCandidateId, null, reason);
+    assert.equal(result.precise, false, reason);
+  }
+});
+
+test('a town spelling fix is not applied to a fallback search', async () => {
+  const c = badger('555 Chipeta Dr');
+  c.properties.match_code.place = 'unmatched';
+  const { result } = await run({ ...delivery, street: '555 Chipeta Dr', city: 'Ridgeway' },
+    (_, attempt) => attempt === 1 ? [] : [c]);
+  assert.equal(result.candidates[0].localityReviewRequired, true);
+  assert.equal(result.autoCandidateId, null);
+});

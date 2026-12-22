@@ -1,5 +1,6 @@
 import { IntelExitContext, IntelExitPrompt, MapPreviewContext } from "@/components/intel-exit";
 import { TextInput } from "@/components/ui/text-input";
+import { intelInputBounds, intelInputScrollTarget } from "@/utils/intel-input-scroll";
 import { useDisclosureScroll } from "@/hooks/use-disclosure-scroll";
 import { stopReportTargets } from "@/utils/stop-report-targets";
 import { StatusBar } from "expo-status-bar";
@@ -707,6 +708,49 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
 
   const fieldTops = useRef<Partial<Record<IntelField, number>>>({});
   const cardTop = useRef<number | null>(null);
+  type WritingField = "approachHint" | "notes";
+  const [intelViewport, setIntelViewport] = useState(0);
+  const writing = useRef({
+    field: null as WritingField | null, offset: 0, viewport: 0,
+    heights: { approachHint: 0, notes: 0 }, manual: false, frame: 0,
+  });
+  function revealWritingField() {
+    const state = writing.current;
+    if (!state.field || state.manual || state.frame) return;
+    state.frame = requestAnimationFrame(() => {
+      state.frame = 0;
+      const field = state.field;
+      if (!field || state.manual || cardTop.current === null) return;
+      const top = fieldTops.current[field];
+      if (top === undefined) return;
+      const y = intelInputScrollTarget(state.offset, state.viewport, cardTop.current + top, state.heights[field]);
+      if (y !== null) additionalIntelScrollRef.current?.scrollTo({ y, animated: false });
+    });
+  }
+  function writingEvents(field: WritingField, update: (text: string) => void) {
+    return {
+      onFocus: () => {
+        writing.current.field = field;
+        writing.current.manual = false;
+        revealWritingField();
+      },
+      onBlur: () => {
+        if (writing.current.field === field) writing.current.field = null;
+      },
+      onChangeText: (text: string) => {
+        update(text);
+        if (writing.current.field === field && writing.current.manual) {
+          writing.current.manual = false;
+          revealWritingField();
+        }
+      },
+      onLayout: (event: LayoutChangeEvent) => {
+        measureField(field)(event);
+        writing.current.heights[field] = event.nativeEvent.layout.height;
+        if (writing.current.field === field) revealWritingField();
+      },
+    };
+  }
   const scrollTarget = useRef<IntelField | undefined>(undefined);
   const [reviewing, setReviewing] = useState(false);
   const [highlighted, setHighlighted] = useState<IntelField[]>([]);
@@ -744,6 +788,8 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   }
   useEffect(() => {
     if (!additionalIntelOpen) {
+      writing.current.field = null;
+      writing.current.offset = 0;
       scrollTarget.current = undefined;
       setReviewing(false);
       setHighlighted(previous => previous.length ? [] : previous);
@@ -1894,6 +1940,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
 
   function keepAdditionalIntelInputVisible(nodeHandle: number, additionalOffset = 96) {
     setTimeout(() => {
+      if (writing.current.field) return;
       additionalIntelScrollRef.current?.scrollResponderScrollNativeHandleToKeyboard(
         nodeHandle,
         additionalOffset,
@@ -1902,11 +1949,40 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
     }, 250);
   }
 
+  const checkInInput = useRef<NativeTextInput>(null);
+  const [checkInViewport, setCheckInViewport] = useState(0);
+  const checkInScroll = useRef({ manual: false, revision: 0 });
+
+  // Contact rows above this field can expand. Measure the actual input and
+  // scroll view in the same window after the keyboard or text resizes.
+  function revealCheckIn() {
+    const input = checkInInput.current;
+    const scroll = scrollViewRef.current;
+    const viewport = scroll?.getNativeScrollRef();
+    const state = checkInScroll.current;
+    if (!input?.isFocused() || !scroll || !viewport || state.manual) return;
+    const revision = ++state.revision;
+    const current = () => state.revision === revision && !state.manual &&
+      checkInInput.current === input && input.isFocused() && scrollViewRef.current === scroll;
+    requestAnimationFrame(() => {
+      if (!current()) return;
+      viewport.measureInWindow((_, top, _width, height) => {
+        if (!current()) return;
+        input.measureInWindow((_, y, _width, size) => {
+          if (!current()) return;
+          const offset = stopScrollY.current;
+          const target = intelInputScrollTarget(offset, height, offset + y - top, size);
+          if (target !== null) scroll.scrollTo({ y: target, animated: false });
+        });
+      });
+    });
+  }
+
   function keepContactFieldVisible(nodeHandle: number) {
     const offset = Platform.OS === "android" ? (usesAccessibilityLayout ? 460 : 280) : 120;
     const draft = originalContact.current;
     setTimeout(() => {
-      if (draft && originalContact.current === draft) {
+      if (draft && originalContact.current === draft && !checkInInput.current?.isFocused()) {
         scrollViewRef.current?.scrollResponderScrollNativeHandleToKeyboard(nodeHandle, offset, true);
       }
     }, 250);
@@ -3086,12 +3162,26 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
               <TextInput
                 placeholderTextColor={colors.textSecondary}
                 keyboardAppearance={colorScheme}
+                ref={checkInInput}
                 value={checkInNotes}
                 maxLength={500}
-                onChangeText={setCheckInNotes}
-                onFocus={(event) => keepContactFieldVisible(event.nativeEvent.target)}
+                scrollEnabled
+                onChangeText={text => {
+                  setCheckInNotes(text);
+                  if (checkInScroll.current.manual) {
+                    checkInScroll.current.manual = false;
+                    revealCheckIn();
+                  }
+                }}
+                onFocus={() => {
+                  reveal.cancel();
+                  checkInScroll.current.manual = false;
+                  revealCheckIn();
+                }}
+                onBlur={() => { checkInScroll.current.revision++; }}
+                onLayout={revealCheckIn}
                 placeholder="e.g. Ring the buzzer at the blue man door on the east side, or call receiving before backing into the dock"
-                style={[intelStyles.input, styles.checkInNotesInput]}
+                style={[intelStyles.input, intelInputBounds(checkInViewport, 88)]}
                 multiline
               />
             </View>
@@ -3218,9 +3308,15 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
             ref={scrollViewRef}
             onLayout={(event) => {
               reveal.onLayout(event);
-              stopViewportHeight.current = event.nativeEvent.layout.height;
+              const height = event.nativeEvent.layout.height;
+              if (height < stopViewportHeight.current) checkInScroll.current.manual = false;
+              stopViewportHeight.current = height;
+              setCheckInViewport(height);
+              revealCheckIn();
             }}
             onScrollBeginDrag={() => {
+              checkInScroll.current.manual = true;
+              checkInScroll.current.revision++;
               reveal.cancel();
               pendingReportReveal.current = false;
               beforeReportReveal.current = null;
@@ -3877,6 +3973,16 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                 />
                 <ScrollView
                   ref={additionalIntelScrollRef}
+                  onLayout={({ nativeEvent: { layout } }) => {
+                    // Android can reopen the keyboard without a new focus event.
+                    if (layout.height < writing.current.viewport) writing.current.manual = false;
+                    writing.current.viewport = layout.height;
+                    setIntelViewport(layout.height);
+                    revealWritingField();
+                  }}
+                  scrollEventThrottle={16}
+                  onScroll={event => { writing.current.offset = event.nativeEvent.contentOffset.y; }}
+                  onScrollBeginDrag={() => { writing.current.manual = true; }}
                   contentContainerStyle={styles.additionalIntelContainer}
                   keyboardShouldPersistTaps="handled"
                   keyboardDismissMode="on-drag"
@@ -4047,12 +4153,11 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                     <TextInput
                       placeholderTextColor={colors.textSecondary}
                       keyboardAppearance={colorScheme}
-                      onLayout={measureField("approachHint")}
+                      {...writingEvents("approachHint", setApproachHint)}
                       value={approachHint}
-                      onChangeText={setApproachHint}
-                      onFocus={(event) => keepAdditionalIntelInputVisible(event.nativeEvent.target)}
+                      scrollEnabled
                       placeholder='Approach details (e.g. "come from south")'
-                      style={[intelStyles.input, highlight("approachHint")]}
+                      style={[intelStyles.input, intelInputBounds(intelViewport, 48), highlight("approachHint")]}
                       multiline
                     />
 
@@ -4069,12 +4174,11 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
                     <TextInput
                       placeholderTextColor={colors.textSecondary}
                       keyboardAppearance={colorScheme}
-                      onLayout={measureField("notes")}
+                      {...writingEvents("notes", setNotes)}
                       value={notes}
-                      onChangeText={setNotes}
-                      onFocus={(event) => keepAdditionalIntelInputVisible(event.nativeEvent.target)}
+                      scrollEnabled
                       placeholder="Construction, weather or temporary issues"
-                      style={[intelStyles.input, styles.driverNotesInput, highlight("notes")]}
+                      style={[intelStyles.input, intelInputBounds(intelViewport, 120), highlight("notes")]}
                       multiline
                     />
 
@@ -4734,9 +4838,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     marginRight: 8,
   },
-  driverNotesInput: {
-    minHeight: 120,
-  },
 
   operationalZoneSummary: {
     borderTopWidth: 1,
@@ -5052,9 +5153,6 @@ const styles = StyleSheet.create({
     color: "#6b7280",
     fontSize: 13,
     textAlign: "center",
-  },
-  checkInNotesInput: {
-    minHeight: 88,
   },
 
   input: {
