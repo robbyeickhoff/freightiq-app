@@ -9,6 +9,7 @@ const { pendingReportSnapshot } = compile("utils/stop-sync-queue.ts")({
 });
 function harness() {
   const values = new Map();
+  let disconnected = false;
   let user = "owner",
     changes = [];
   const exports = {};
@@ -27,9 +28,7 @@ function harness() {
           ? { withIntelStorage: (_user, work) => work(storage) }
           : n === "./supabase"
             ? {
-                supabase: {
-                  auth: { getSession: async () => ({ data: { session: { user: { id: user } } } }) },
-                },
+                startupRecovery: { localDriver: () => user, offline: () => disconnected },
               }
             : n === "./stop-sync-queue"
               ? { pendingReportSnapshot, loadStopChanges: async (u) => changes.filter((x) => x.userId === u) }
@@ -40,6 +39,7 @@ function harness() {
   );
   return {
     read: exports.localStopRead,
+    disconnect: () => { disconnected = true; },
     setUser: (v) => (user = v),
     setChanges: (v) => (changes = v),
   };
@@ -92,4 +92,28 @@ test("a response arriving after account change cannot expose the old account cac
     }),
     /Account changed/,
   );
+});
+
+test("restored offline account reads cached values immediately but reconnect requires live data", async () => {
+  const h = harness();
+  await h.read("stop", "s", async () => ({ name: "Saved" }));
+  h.disconnect();
+  let requests = 0;
+  const read = async () => { requests++; throw Error("no connection"); };
+  assert.equal((await h.read("stop", "s", read)).name, "Saved");
+  assert.equal(requests, 0);
+  await assert.rejects(h.read("stop", "s", read, {requireLive:true}), /no connection/);
+  assert.equal(requests, 1);
+});
+
+test("an edit cannot move to a new account during a switch", async () => {
+  let driver = "owner";
+  const writes = [];
+  const { saveStopChange } = compile("utils/stop-sync.ts")({
+    "./supabase": { startupRecovery: { localDriver: () => driver } },
+    "./stop-sync-queue": { queueStopChange: async item => { writes.push(item.userId); driver = "other"; } },
+  });
+  await assert.rejects(saveStopChange("owner", "zone", "s", "Stop", {}), /retained/);
+  await assert.rejects(saveStopChange("owner", "zone", "s", "Stop", {}), /Sign in/);
+  assert.deepEqual(writes, ["owner"]);
 });

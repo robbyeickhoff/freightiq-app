@@ -16,7 +16,7 @@ import { routeLearningPilotEnabled } from "@/utils/route-learning-pilot";
 import { archiveCorrectionReview } from "@/utils/route-correction-review";
 import { clearManifestDraft } from "@/utils/manifest-storage";
 import { clearStoredTodayRoute, readStoredTodayRoute, writeStoredTodayRoute } from "@/utils/todays-route-storage";
-import { supabase } from "@/utils/supabase";
+import { startupRecovery, supabase } from "@/utils/supabase";
 import { stopRouteDrivingAlerts } from "@/utils/operations-driving-alerts";
 import {
   addRouteStop,
@@ -142,13 +142,19 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
     // INITIAL_SESSION supplies startup state without a competing getSession read.
     const generation = loadIdRef;
     let initialized = false;
-    const { data } = supabase.auth.onAuthStateChange((event, session) => {
-      if (initialized && event === "INITIAL_SESSION") return;
-      const nextUserId = session?.user.id ?? null;
+    function load(nextUserId: string | null) {
       if (!initialized || nextUserId !== userIdRef.current) void applyLoadedUser(nextUserId);
       initialized = true;
+    }
+    const unsubscribe = startupRecovery.subscribe(load);
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (initialized && event === "INITIAL_SESSION") return;
+      const id = session?.user.id ?? null;
+      startupRecovery.observe(event, id);
+      load(id);
     });
     return () => {
+      unsubscribe();
       generation.current++;
       data.subscription.unsubscribe();
     };

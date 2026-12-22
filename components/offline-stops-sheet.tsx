@@ -15,7 +15,7 @@ import {
   clearOfflineStopSnapshots, listOfflineStopSummaries, MAX_OFFLINE_STOPS,
   removeOfflineStopSnapshot, saveOfflineStopSnapshots, type OfflineStopSummary,
 } from "@/utils/offline-stop-snapshots";
-import { supabase } from "@/utils/supabase";
+import { startupRecovery, supabase } from "@/utils/supabase";
 
 const savedTime = new Intl.DateTimeFormat(undefined, {
   month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
@@ -60,12 +60,14 @@ export function OfflineStopsSheet({ userId, stops, onChange, onClose, onSaveView
   async function update(action: "refresh" | "remove", stop?: OfflineStopSummary) {
     if (!userId || busy || !mounted.current) return;
     setPending(action);
-    const sameAccount = async () => (await supabase.auth.getSession()).data.session?.user.id === userId && mounted.current;
+    const sameAccount = () => startupRecovery.localDriver() === userId && mounted.current;
     try {
-      if (!await sameAccount()) return;
+      if (!sameAccount()) return;
       if (action === "refresh") {
+        const { data } = await supabase.auth.getUser();
+        if (data.user?.id !== userId || !sameAccount()) throw new Error("Connect to refresh saved stops.");
         const copies = await readFreightIqOfflineSnapshots(stops.map(item => item.stopId));
-        if (!await sameAccount()) return;
+        if (!sameAccount()) return;
         await saveOfflineStopSnapshots(userId, copies);
       } else if (stop) {
         await removeOfflineStopSnapshot(userId, stop.stopId);
@@ -73,7 +75,7 @@ export function OfflineStopsSheet({ userId, stops, onChange, onClose, onSaveView
         await clearOfflineStopSnapshots(userId);
       }
       const saved = await listOfflineStopSummaries(userId);
-      if (!await sameAccount()) return;
+      if (!sameAccount()) return;
       onChange(saved);
       if (action === "refresh") Alert.alert("Offline stops refreshed", "Your saved stop Intel is up to date.");
     } catch (error) {

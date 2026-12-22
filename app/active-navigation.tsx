@@ -24,6 +24,7 @@ import { RoutePlanSheet } from "@/components/route-plan-sheet";
 import type { RouteStopInput, TodayRouteStop } from "@/utils/todays-route";
 import { navigationSpeedLimits } from "@/utils/verified-speed-limits";
 import { readDirectNavigation } from "@/utils/direct-navigation";
+import { startupRecovery } from "@/utils/supabase";
 import { readNavigationRoadRestriction } from "@/utils/stop-road-restriction";
 import { orderedNavigationStops, routePlanSignature, type PlannedLeg, type RouteCoordinate } from "@/utils/route-plan";
 
@@ -138,7 +139,7 @@ export default function ActiveNavigationScreen() {
         if (!userId) throw new Error("Sign in before starting navigation so saved road restrictions can be checked.");
         const { restriction, warning } = !intelTarget || intelTarget.freightIqStop === false
           ? { restriction: null, warning: "" }
-          : await readNavigationRoadRestriction(userId, intelTarget.id);
+          : await readNavigationRoadRestriction(userId, intelTarget.id, startupRecovery.offline());
         const speedLimits = await navigationSpeedLimits(userId);
         if (!current) return;
         setMessage("Calculating directions…");

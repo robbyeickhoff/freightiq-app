@@ -1,5 +1,5 @@
 import { withIntelStorage } from "./stop-intel-storage";
-import { supabase } from "./supabase";
+import { startupRecovery } from "./supabase";
 import { loadStopChanges, pendingReportSnapshot } from "./stop-sync-queue";
 
 // Account-scoped last confirmed values allow editing a previously opened stop offline.
@@ -10,20 +10,22 @@ export async function localStopRead<T>(
   read: () => Promise<T>,
   options?: { requireLive?: boolean },
 ): Promise<T> {
-  const user = (await supabase.auth.getSession()).data.session?.user.id;
+  const user = startupRecovery.localDriver();
   if (!user) return read();
   const key = `freightiq:stop-edit-base:v1:${user}:${stopId}:${kind}`;
   const changes = (await loadStopChanges(user)).filter((x) => x.stopId === stopId);
   let base: any;
   try {
+    if (startupRecovery.localDriver() !== user) throw new Error("Account changed.");
+    if (!options?.requireLive && startupRecovery.offline()) throw new Error("Offline");
     base = await read();
-    if ((await supabase.auth.getSession()).data.session?.user.id !== user)
+    if (startupRecovery.localDriver() !== user)
       throw new Error("Account changed.");
     await withIntelStorage(user, store => store.setItem(key, JSON.stringify(base))).catch(() => undefined);
   } catch (error) {
     // Reconnecting must confirm a live baseline before applying queued changes.
     if (options?.requireLive) throw error;
-    if ((await supabase.auth.getSession()).data.session?.user.id !== user) throw error;
+    if (startupRecovery.localDriver() !== user) throw error;
     const raw = await withIntelStorage(user, store => store.getItem(key));
     if (raw === null && !changes.some((x) => x.kind === "create")) throw error;
     base = raw === null ? null : JSON.parse(raw);
@@ -46,7 +48,7 @@ export async function localStopRead<T>(
         base = { ...base, entrance_lat: item.payload.lat, entrance_lng: item.payload.lng };
     }
   }
-  if ((await supabase.auth.getSession()).data.session?.user.id !== user)
+  if (startupRecovery.localDriver() !== user)
     throw new Error("Account changed.");
   return base;
 }

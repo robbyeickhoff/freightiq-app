@@ -102,10 +102,8 @@ export default function SettingsScreen() {
     themeMode === "system" ? "System" : themeMode === "light" ? "Light" : "Dark";
 
   async function logOut() {
-    const { data } = await supabase.auth.getSession();
-    const userId = data.session?.user.id;
-    if (userId) await stopDrivingAlerts(userId);
-    if (userId) await clearOfflineStopSnapshots(userId).catch(() => undefined);
+    // Keep downloads intact if the server can't complete logout while offline.
+    const userId = routeUserId;
     const { error } = await supabase.auth.signOut();
 
     if (error) {
@@ -115,6 +113,8 @@ export default function SettingsScreen() {
 
     if (userId) {
       await Promise.all([
+        stopDrivingAlerts(userId).catch(() => undefined),
+        clearOfflineStopSnapshots(userId).catch(() => undefined),
         clearAppLockPreference(userId).catch(() => undefined),
         clearStoredTodayRoute(userId).catch(() => undefined),
       ]);

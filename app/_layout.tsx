@@ -29,7 +29,8 @@ import {
   subscribeToAppLockPreference,
   type AppLockBackgroundTimeout,
 } from "@/utils/app-lock";
-import { supabase } from "@/utils/supabase";
+import { temporaryServerStatus } from "@/utils/offline-session";
+import { readProtectedDriverId, startupRecovery, supabase } from "@/utils/supabase";
 import { clearOfflinePrivateNotes, clearOfflinePrivateNotesForOtherAccount } from "@/utils/offline-private-notes";
 import {
   installDevDrivingAlertCleanup,
@@ -56,6 +57,18 @@ Notifications.setNotificationHandler({
 });
 
 const completedProfileKey = (userId: string) => `freightiq:verified-profile:v1:${userId}`;
+
+function rejectedAccount(error: import("@supabase/supabase-js").AuthError | null) {
+  return error && !isAuthRetryableFetchError(error) && (
+    isInvalidStoredSessionError(error) || error.status === 401 || error.status === 403 ||
+    error.code === "user_not_found" || error.code === "session_not_found"
+  );
+}
+
+function profileAccessDenied(error: unknown) {
+  return !!error && typeof error === "object" && "status" in error &&
+    (error.status === 401 || error.status === 403);
+}
 
 const ONBOARDING_SEEN_KEY = "freightiq:onboarding-seen:v1";
 
@@ -101,6 +114,7 @@ function RootNavigator() {
   const [isAppContentCovered, setIsAppContentCovered] = useState(false);
   const [pendingAlert, setPendingAlert] = useState<{ conditionId?: string } | null>(null);
   const offlineStartupUserIdRef = useRef<string | null>(null);
+  const authRevision = useRef(0);
   const appLockUserIdRef = useRef<string | null>(null);
   const isAppLockEnabledRef = useRef(false);
   const appLockBackgroundTimeoutRef = useRef<AppLockBackgroundTimeout>(
@@ -125,14 +139,18 @@ function RootNavigator() {
   }, [colorScheme, colors]);
 
   const routeSignedInUser = useCallback(
-    async (userId: string, replace = true): Promise<"(tabs)" | "setup-profile"> => {
-      const { data: profile, error } = await supabase
+    async (userId: string): Promise<"(tabs)" | "setup-profile"> => {
+      const { data: profile, error, status } = await supabase
         .from("profiles")
         .select("username, tractor_type")
         .eq("id", userId)
         .maybeSingle();
 
-      if (error) throw error;
+      if (error) {
+        if (status === 401 || status === 403)
+          await AsyncStorage.removeItem(completedProfileKey(userId)).catch(() => {});
+        throw Object.assign(error, { status });
+      }
 
       const hasCompleteProfile = Boolean(
         profile?.username?.trim() && profile?.tractor_type?.trim(),
@@ -144,13 +162,10 @@ function RootNavigator() {
         ? AsyncStorage.setItem(profileKey, "true")
         : AsyncStorage.removeItem(profileKey);
       await saveProfileStatus.catch(() => undefined);
-      if (replace) {
-        router.replace(route === "(tabs)" ? "/(tabs)/(map)" : "/setup-profile");
-      }
 
       return route;
     },
-    [router],
+    [],
   );
 
   useEffect(() => {
@@ -158,9 +173,12 @@ function RootNavigator() {
 
     async function resolveInitialRoute() {
       try {
+        // Share one budget across all three network reads. Local storage and
+        // App Lock must still complete, regardless of connection speed.
+        const deadline = Date.now() + 3000;
         const [onboardingValue, sessionResult, initialUrl] = await Promise.all([
           AsyncStorage.getItem(ONBOARDING_SEEN_KEY),
-          supabase.auth.getSession(),
+          startupRecovery.withinDeadline(startupRecovery.wait(supabase.auth.getSession()), deadline),
           Platform.OS === "android" ? Linking.getInitialURL() : Promise.resolve(null),
         ]);
 
@@ -180,64 +198,77 @@ function RootNavigator() {
           }
         }
 
-        if (sessionResult.error) {
-          if (isInvalidStoredSessionError(sessionResult.error)) {
-            await clearInvalidStoredSession();
+        const renewalOffline = !sessionResult || isAuthRetryableFetchError(sessionResult.error);
+        if (sessionResult?.error && !renewalOffline) {
+          if (!isInvalidStoredSessionError(sessionResult.error)) throw sessionResult.error;
+          await clearInvalidStoredSession();
+        }
+
+        const userId = renewalOffline
+          ? await readProtectedDriverId()
+          : sessionResult?.data.session?.user.id;
+        if (!userId) {
+          if (!renewalOffline) {
             void clearOfflinePrivateNotesForOtherAccount(null).catch(() => {});
             await stopPriorDrivingAccount(null);
-            if (mounted) {
-              setInitialRouteName(onboardingValue === "true" ? "auth" : "onboarding");
+          }
+          if (mounted) setInitialRouteName(onboardingValue === "true" ? "auth" : "onboarding");
+          return;
+        }
+
+        const userRequest = renewalOffline ? null : supabase.auth.getUser();
+        const verification = userRequest
+          ? await startupRecovery.withinDeadline(userRequest, deadline)
+          : null;
+        if (!mounted) return;
+        let pendingProfile: ReturnType<typeof routeSignedInUser> | null = null;
+        let offline = !verification || isAuthRetryableFetchError(verification.error) ||
+          (temporaryServerStatus(verification.error?.status) && !rejectedAccount(verification.error));
+        let signedInRoute: "(tabs)" | "setup-profile" = "(tabs)";
+        if (verification && !offline) {
+          if (verification.error || verification.data.user?.id !== userId) {
+            if (rejectedAccount(verification.error)) {
+              await AsyncStorage.removeItem(completedProfileKey(userId)).catch(() => {});
+              await clearInvalidStoredSession();
+              void clearOfflinePrivateNotesForOtherAccount(null).catch(() => {});
             }
+            await stopPriorDrivingAccount(null);
+            if (mounted) setInitialRouteName(onboardingValue === "true" ? "auth" : "onboarding");
             return;
           }
-
-          throw sessionResult.error;
-        }
-
-        if (!sessionResult.data.session) {
-          void clearOfflinePrivateNotesForOtherAccount(null).catch(() => {});
-          await stopPriorDrivingAccount(null);
-          setInitialRouteName(onboardingValue === "true" ? "auth" : "onboarding");
-          return;
-        }
-
-        const storedUserId = sessionResult.data.session.user.id;
-        void clearOfflinePrivateNotesForOtherAccount(storedUserId).catch(() => {});
-        const userResult = await supabase.auth.getUser();
-        let signedInRoute: "(tabs)" | "setup-profile";
-        let userId = storedUserId;
-        if (isAuthRetryableFetchError(userResult.error) &&
-            await AsyncStorage.getItem(completedProfileKey(storedUserId)) === "true") {
-          offlineStartupUserIdRef.current = storedUserId;
-          signedInRoute = "(tabs)";
-        } else if (userResult.error || !userResult.data.user) {
-          await stopPriorDrivingAccount(null);
-          if (isInvalidStoredSessionError(userResult.error)) {
-            await clearInvalidStoredSession();
-            void clearOfflinePrivateNotesForOtherAccount(null).catch(() => {});
-          }
-          if (mounted) {
-            setInitialRouteName(onboardingValue === "true" ? "auth" : "onboarding");
-          }
-          return;
-        } else {
-          userId = userResult.data.user.id;
           try {
-            signedInRoute = await routeSignedInUser(userId, false);
+            const profileRequest = routeSignedInUser(userId);
+            const profileRoute = await startupRecovery.withinDeadline(profileRequest, deadline);
+            if (profileRoute) signedInRoute = profileRoute;
+            else {
+              offline = true;
+              pendingProfile = profileRequest;
+            }
           } catch (error) {
-            // PostgREST uses an empty code for transport failures. Server errors
-            // and incomplete profiles still go through normal account checks.
-            if (!(error && typeof error === "object" && "code" in error && error.code === "") ||
-                await AsyncStorage.getItem(completedProfileKey(userId)) !== "true") throw error;
-            offlineStartupUserIdRef.current = userId;
-            signedInRoute = "(tabs)";
+            // An empty PostgREST code alone cannot establish a transport failure.
+            if (!error || typeof error !== "object") throw error;
+            const status = "status" in error && typeof error.status === "number" ? error.status : undefined;
+            const transport = !status && "code" in error && error.code === "";
+            if (!transport && !temporaryServerStatus(status)) throw error;
+            offline = true;
           }
+        }
+        if (offline && (await AsyncStorage.getItem(completedProfileKey(userId)) !== "true"
+            || await readProtectedDriverId() !== userId)) {
+          if (mounted) setInitialRouteName("auth");
+          return;
         }
         const [appLockEnabled, appLockBackgroundTimeout] = await Promise.all([
           getAppLockEnabled(userId),
           getAppLockBackgroundTimeout(userId),
         ]);
         if (mounted) {
+          if (offline && !startupRecovery.restore(userId)) {
+            setInitialRouteName("auth");
+            return;
+          }
+          offlineStartupUserIdRef.current = offline ? userId : null;
+          void clearOfflinePrivateNotesForOtherAccount(userId).catch(() => {});
           appLockUserIdRef.current = userId;
           isAppLockEnabledRef.current = appLockEnabled;
           appLockBackgroundTimeoutRef.current = appLockBackgroundTimeout;
@@ -245,6 +276,37 @@ function RootNavigator() {
           setIsAppLockEnabled(appLockEnabled);
           setIsAppLocked(appLockEnabled);
           setInitialRouteName(signedInRoute);
+
+          // A late refusal still ends local access. Never let an earlier
+          // request redirect a different login or undo a newer recheck.
+          if (offline && ((userRequest && !verification) || pendingProfile)) {
+            const revision = authRevision.current;
+            const stillWaiting = () => mounted && revision === authRevision.current &&
+              offlineStartupUserIdRef.current === userId && startupRecovery.allowsLocalOwner(userId);
+            if (userRequest && !verification) {
+              void userRequest.then(async ({ data, error }) => {
+                if (!stillWaiting()) return;
+                if (error ? !rejectedAccount(error) : data.user?.id === userId) return;
+                offlineStartupUserIdRef.current = null;
+                setInitialRouteName("auth");
+                if (rejectedAccount(error)) {
+                  void AsyncStorage.removeItem(completedProfileKey(userId)).catch(() => {});
+                  await clearInvalidStoredSession();
+                }
+              }).catch(() => {});
+            }
+            if (pendingProfile) {
+              void pendingProfile.then(route => {
+                if (!stillWaiting()) return;
+                offlineStartupUserIdRef.current = null;
+                if (route === "setup-profile") setInitialRouteName(route);
+              }).catch(error => {
+                if (!stillWaiting() || !profileAccessDenied(error)) return;
+                offlineStartupUserIdRef.current = null;
+                setInitialRouteName("auth");
+              });
+            }
+          }
         }
       } catch {
         if (mounted) {
@@ -445,6 +507,7 @@ function RootNavigator() {
         void clearOfflinePrivateNotesForOtherAccount(session.user.id).catch(() => {});
       }
       if (event === "SIGNED_OUT") {
+        authRevision.current++;
         void clearOfflinePrivateNotes().catch(() => {});
         offlineStartupUserIdRef.current = null;
         void stopPriorDrivingAccount(null);
@@ -459,19 +522,24 @@ function RootNavigator() {
         return;
       }
 
-      if (event === "SIGNED_IN" && session?.user.id === offlineStartupUserIdRef.current) return;
-
       if (
         (event === "SIGNED_IN" || event === "USER_UPDATED") &&
         session &&
         pathname !== "/update-password"
       ) {
+        // A renewal or account edit for the active driver is not a new login.
+        // Keep guidance, App Lock and any pending offline verification intact.
+        if (pathname !== "/auth" && session.user.id === appLockUserIdRef.current) return;
+
+        const revision = ++authRevision.current;
+        offlineStartupUserIdRef.current = null;
         setTimeout(() => {
           void (async () => {
             const [enabled, backgroundTimeout] = await Promise.all([
               getAppLockEnabled(session.user.id),
               getAppLockBackgroundTimeout(session.user.id),
             ]);
+            if (revision !== authRevision.current) return;
             appLockUserIdRef.current = session.user.id;
             isAppLockEnabledRef.current = enabled;
             appLockBackgroundTimeoutRef.current = backgroundTimeout;
@@ -479,8 +547,12 @@ function RootNavigator() {
             setIsAppLockEnabled(enabled);
             setIsAppLocked(false);
             void stopPriorDrivingAccount(session.user.id);
-            await routeSignedInUser(session.user.id);
-          })().catch(() => router.replace("/auth"));
+            const route = await routeSignedInUser(session.user.id);
+            if (revision === authRevision.current)
+              router.replace(route === "(tabs)" ? "/(tabs)/(map)" : "/setup-profile");
+          })().catch(() => {
+            if (revision === authRevision.current) router.replace("/auth");
+          });
         }, 0);
       }
     });
@@ -489,6 +561,53 @@ function RootNavigator() {
       authSubscription.subscription.unsubscribe();
     };
   }, [initialRouteName, pathname, routeSignedInUser, router]);
+
+  useEffect(() => {
+    const id = offlineStartupUserIdRef.current;
+    if (!id || id !== appLockUserId) return;
+    let disposed = false;
+    let busy = false;
+    const current = () => !disposed && offlineStartupUserIdRef.current === id;
+    const recheck = async () => {
+      if (!current() || busy || AppState.currentState !== "active") return;
+      busy = true;
+      try {
+        const { data, error } = await supabase.auth.getUser();
+        if (!current() || isAuthRetryableFetchError(error)) return;
+        if (error) {
+          if (rejectedAccount(error)) {
+            offlineStartupUserIdRef.current = null;
+            void AsyncStorage.removeItem(completedProfileKey(id)).catch(() => {});
+            router.replace("/auth");
+            await clearInvalidStoredSession();
+          }
+          return;
+        }
+        if (data.user?.id !== id) return;
+        const route = await routeSignedInUser(id);
+        if (!current()) return;
+        offlineStartupUserIdRef.current = null;
+        if (route === "setup-profile") router.replace("/setup-profile");
+      } catch (error) {
+        if (current() && profileAccessDenied(error)) {
+          offlineStartupUserIdRef.current = null;
+          router.replace("/auth");
+        }
+        // Keep temporary failures pending for the next foreground check.
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = setInterval(() => void recheck(), 30_000);
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "active") void recheck();
+    });
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [appLockUserId, routeSignedInUser, router]);
 
   if (!initialRouteName || !isThemeReady || !isNavigationPreferenceReady) {
     return null;

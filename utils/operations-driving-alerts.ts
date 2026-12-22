@@ -11,7 +11,9 @@ import {
   type OperationsCategory,
   type OperationsUpdate,
 } from "./operations-board";
-import { supabase } from "./supabase";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
+import { withinDeadline } from "./offline-session";
+import { readProtectedDriverId, startupRecovery, supabase } from "./supabase";
 import { readActiveOperations } from "./operations-reads";
 import {
   evaluateNearby,
@@ -525,16 +527,36 @@ export async function stopRouteDrivingAlerts(id: string) {
   if (state.session?.origin === "route") await stopDrivingAlerts(id, null, state.session.startedAt);
 }
 
+// Multiple background locations can arrive while the SDK retries one renewal.
+// Never start a new alert session from a saved identity.
+type AlertAccess = "online" | "offline" | "stop";
+let pendingSession: { owner: string; startedAt: number; request: Promise<AlertAccess> } | undefined;
+function alertSession(owner: string, startedAt: number) {
+  if (pendingSession?.owner === owner && pendingSession.startedAt === startedAt)
+    return pendingSession.request;
+  const request = supabase.auth.getSession().then(async ({ data, error }): Promise<AlertAccess> => {
+    if (isAuthRetryableFetchError(error)) return "offline";
+    if (!error && data.session?.user.id === owner) return "online";
+    // A refusal can arrive after the location task has used its time budget.
+    await stopDrivingAlerts(owner, null, startedAt);
+    return "stop";
+  }).finally(() => {
+    if (pendingSession?.request === request) pendingSession = undefined;
+  });
+  pendingSession = { owner, startedAt, request };
+  return request;
+}
+
+async function stillOwnsAlerts(owner: string) {
+  return (await AsyncStorage.getItem(POINTER)) === owner &&
+    (await readProtectedDriverId()) === owner && startupRecovery.allowsLocalOwner(owner);
+}
+
 export async function handleDrivingLocation(point: AlertCoordinate) {
   const epoch = operationsReadEpoch();
   const owner = await AsyncStorage.getItem(POINTER);
   if (!owner) return;
-  const { data: auth } = await supabase.auth.getSession();
-  if (auth.session?.user.id !== owner) {
-    await stopDrivingAlerts(owner);
-    return;
-  }
-  let state = await readDrivingAlerts(owner);
+  const state = await readDrivingAlerts(owner);
   if (!state.session || state.session.startedAt > Date.now()) {
     await stopDrivingAlerts(owner, null, state.session?.startedAt);
     return;
@@ -567,15 +589,22 @@ export async function handleDrivingLocation(point: AlertCoordinate) {
       return;
     }
   }
-  if (await refreshDrivingSnapshot(owner)) state = await readDrivingAlerts(owner);
-  if (!snapshotCurrent(state.snapshot?.refreshedAt ?? null, Date.now())) return;
-  const now = Date.now();
+  const startedAt = state.session.startedAt;
+  const deadline = Date.now() + 1500;
+  const access = await withinDeadline(alertSession(owner, startedAt), deadline);
+  if (access === "stop") return;
+  if (!(await stillOwnsAlerts(owner))) {
+    await stopDrivingAlerts(owner, null, startedAt);
+    return;
+  }
+  if (access === "online") await withinDeadline(refreshDrivingSnapshot(owner), deadline);
   const result = await serialized(async () => {
     const current = await read(owner);
+    if (current.session?.startedAt !== startedAt || !(await stillOwnsAlerts(owner))) return [];
+    const now = Date.now();
     if (
       epoch !== operationsReadEpoch() ||
-      !current.session ||
-      now >= drivingAlertEndTime(current.session.startedAt, current.session.durationHours) ||
+      now >= drivingAlertEndTime(startedAt, current.session.durationHours) ||
       !current.snapshot ||
       !snapshotCurrent(current.snapshot.refreshedAt, now)
     )
@@ -615,9 +644,17 @@ export async function handleDrivingLocation(point: AlertCoordinate) {
     await write(owner, current);
     return evaluated.eligible;
   });
-  const batch = notificationBatch(result);
+  const canNotify = async () => {
+    const current = await readDrivingAlerts(owner);
+    if (current.session?.startedAt !== startedAt || !(await stillOwnsAlerts(owner))) return false;
+    const now = Date.now();
+    return epoch === operationsReadEpoch() &&
+      now < drivingAlertEndTime(startedAt, current.session.durationHours) &&
+      snapshotCurrent(current.snapshot?.refreshedAt ?? null, now);
+  };
+  const batch = notificationBatch(result.filter(condition => condition.expiresAt > Date.now()));
   for (const condition of batch.individual) {
-    if (epoch !== operationsReadEpoch()) return;
+    if (!(await canNotify())) return;
     const notificationId = await Notifications.scheduleNotificationAsync({
       content: {
         title: `${OPERATIONS_CATEGORIES.find((item) => item.value === condition.category)?.label ?? "Condition"} nearby`,
@@ -627,11 +664,11 @@ export async function handleDrivingLocation(point: AlertCoordinate) {
       },
       trigger: null,
     });
-    if (epoch !== operationsReadEpoch())
+    if (!(await canNotify()))
       await Notifications.dismissNotificationAsync(notificationId);
   }
   if (batch.additionalCount > 0) {
-    if (epoch !== operationsReadEpoch()) return;
+    if (!(await canNotify())) return;
     const notificationId = await Notifications.scheduleNotificationAsync({
       content: {
         title: "More nearby conditions",
@@ -641,7 +678,7 @@ export async function handleDrivingLocation(point: AlertCoordinate) {
       },
       trigger: null,
     });
-    if (epoch !== operationsReadEpoch())
+    if (!(await canNotify()))
       await Notifications.dismissNotificationAsync(notificationId);
   }
 }

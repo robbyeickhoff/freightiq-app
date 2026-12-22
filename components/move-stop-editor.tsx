@@ -16,6 +16,7 @@ import {
 import MapView, { Marker, type Region } from "react-native-maps";
 import { useAppTheme } from "@/context/theme-context";
 import { readFreightIqStop, readOwnedFreightIqStopEditor } from "@/utils/freightiq-stop-reads";
+import { useTodayRoute } from "@/context/todays-route-context";
 import { saveStopChange } from "@/utils/stop-sync";
 import { canMoveFreightIqStop } from "@/utils/freightiq-stop-writes";
 import { readMapboxCoordinateLocality } from "@/utils/mapbox-stop-locality";
@@ -66,6 +67,7 @@ function MoveAction({
 }
 
 export function MoveStopEditor({ stopId, name, onCancel, onBusyChange, onSaved }: Props) {
+  const { userId } = useTodayRoute();
   const { colors } = useAppTheme();
   const [expected, setExpected] = useState<StopPosition | null>(null);
   const [busy, setBusy] = useState(true);
@@ -221,7 +223,7 @@ export function MoveStopEditor({ stopId, name, onCancel, onBusyChange, onSaved }
     let committed = saved;
     try {
       if (!committed) {
-        await saveStopChange('move', stopId, name, destination, expected);
+        await saveStopChange(userId, 'move', stopId, name, destination, expected);
         committed = true;
         setSaved(true);
       }

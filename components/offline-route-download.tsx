@@ -1,3 +1,4 @@
+import { beginDownload, clearDownloadStatus, downloadWarning, interrupted, missingDownloadParts } from "@/utils/offline-download-status";
 import Constants from "expo-constants";
 import { useIsFocused } from "expo-router/react-navigation";
 import { requireOptionalNativeModule } from "expo";
@@ -48,13 +49,12 @@ const navigation = (Platform.OS === "ios" || Platform.OS === "android")
   ? requireOptionalNativeModule<OfflineNavigation>(Platform.OS === "android" ? "FreightIQAndroidRouteModule" : "FreightIQNavigation")
   : null;
 
-export async function isOfflineRouteReady(userId: string, stops: TodayRouteStop[]) {
+export async function isOfflineRouteReady(userId: string, stops: TodayRouteStop[], routeId: string) {
   if (!navigation || !stops.length) return false;
-  const [coverage, snapshots] = await Promise.all([
-    navigation.offlineRouteCoverage(),
-    listOfflineStopSummaries(userId),
+  const [coverage, snapshots, warning] = await Promise.all([
+    navigation.offlineRouteCoverage(), listOfflineStopSummaries(userId), downloadWarning(userId, routeId),
   ]);
-  return Boolean(coverage && stops.every((stop) => containsOfflinePoint(coverage, { latitude: stop.lat, longitude: stop.lng })) &&
+  return Boolean(!warning && coverage && stops.every((stop) => containsOfflinePoint(coverage, { latitude: stop.lat, longitude: stop.lng })) &&
     routeIntelStops(stops).every((stop) => snapshots.some((snapshot) => snapshot.stopId === stop.id)));
 }
 
@@ -67,16 +67,16 @@ type OfflineRouteDownloadProps = {
 };
 
 export function OfflineRouteDownload(props: OfflineRouteDownloadProps) {
-  const { userId } = useTodayRoute();
+  const { userId, route: { createdAt: routeId } } = useTodayRoute();
   if (!navigation?.offlineRouteCoverage) return <>{props.children(null, null)}</>;
-  return <OfflineRouteControl key={userId ?? "signed-out"} native={navigation} {...props} />;
+  return <OfflineRouteControl key={JSON.stringify([userId, routeId])} native={navigation} {...props} />;
 }
 
 function OfflineRouteControl({ native, stops, enabled, showRemoveAction, completed, children }: OfflineRouteDownloadProps & {
   native: OfflineNavigation;
 }) {
   const { colors } = useAppTheme();
-  const { userId } = useTodayRoute();
+  const { userId, route: { createdAt: routeId } } = useTodayRoute();
   const focused = useIsFocused();
   const currentUser = useRef(userId);
   useEffect(() => { currentUser.current = userId; }, [userId]);
@@ -85,7 +85,9 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
   const snapshots = new Set(savedStops.map(item => item.stopId));
   const [savingIntel, setSavingIntel] = useState(false);
   const [savingZones, setSavingZones] = useState(false);
-  const [downloadIncomplete, setDownloadIncomplete] = useState(false);
+  const [warning, setWarning] = useState<string | null>(null);
+  const downloadIncomplete = warning !== "";
+  const revision = useRef(0);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [coverage, setCoverage] = useState<OfflineCoverage | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -127,18 +129,23 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
 
   useEffect(() => {
     let mounted = true;
-    setDownloadIncomplete(false);
+    setWarning(null);
     setProgress(null);
     setSavingIntel(false);
     setCancelling(false);
     setDetailsOpen(false);
     setMessage("");
     const refresh = () => {
-      void native.offlineRouteCoverage().then((value) => {
-        if (mounted && !operation.current) setCoverage(value);
-      }).catch(() => {
-        if (mounted && !operation.current) setCoverage(null);
-      });
+      if (operation.current) return;
+      const version = ++revision.current;
+      void Promise.all([native.offlineRouteCoverage(), userId ? downloadWarning(userId, routeId) : null])
+        .then(([value, issue]) => {
+          if (!mounted || version !== revision.current) return;
+          setWarning(issue);
+          setCoverage(value);
+        }).catch(() => {
+          if (mounted && version === revision.current) setCoverage(null);
+        });
     };
     refresh();
     const appState = AppState.addEventListener("change", (state) => { if (state === "active") refresh(); });
@@ -154,7 +161,7 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
         if (downloadStarted.current) void native.cancelOfflineRouteDownload().catch(() => {});
       }
     };
-  }, [native, userId]);
+  }, [native, userId, routeId]);
 
   useEffect(() => {
     if (message !== downloadCancelledMessage) return;
@@ -234,14 +241,22 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
       clearTimeout(timeout);
       controller.signal.removeEventListener("abort", onAbort);
       assertCurrent();
-      downloadStarted.current = true;
-      await native.downloadOfflineRoute(corridor.bounds, corridor.geometryJSON);
+      revision.current++;
+      const status = await beginDownload(owner, routeId);
+      try {
+        assertCurrent();
+        downloadStarted.current = true;
+        await native.downloadOfflineRoute(corridor.bounds, corridor.geometryJSON);
+      } catch (error) {
+        await status.rollback();
+        throw error;
+      }
+      setWarning(interrupted);
       const installed = await native.offlineRouteCoverage();
       await check();
       setCoverage(installed);
       if (!installed || !stops.every((stop) => containsOfflinePoint(installed, { latitude: stop.lat, longitude: stop.lng }))) throw new Error("Offline download could not be verified. Please try again.");
       setSavingIntel(true);
-      setDownloadIncomplete(true);
       await saveOfflineSpeedLimits(owner, installed, check);
       const pendingChanges = await loadStopChanges(owner);
       const pendingCreateIds = new Set(pendingChanges.filter(change => change.kind === "create").map(change => change.stopId));
@@ -293,7 +308,10 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
       await check();
       const overLimit = result.error instanceof OfflineStopLimitError;
       if (overLimit) showOfflineStopLimit(() => setManageOpen(true));
-      setDownloadIncomplete(result.failed.length > 0 || result.deferred.length > 0 || zonesFailed || privateNotesFailed);
+      const issue = missingDownloadParts(result.failed.length > 0 || result.deferred.length > 0, zonesFailed, privateNotesFailed);
+      await status.finish(issue);
+      assertCurrent();
+      setWarning(issue);
       setMessage([
         result.deferred.length ? `Stop Intel will be available to download after these stops sync: ${result.deferred.join(", ")}.` : "",
         overLimit ? "Make room in Offline Stops, then update your download." :
@@ -350,9 +368,13 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
     setBusy(true);
     setMessage("");
     try {
+      revision.current++;
+      await clearDownloadStatus();
+      setWarning(null);
       await clearOfflinePrivateNotes();
       if (userId) await removeOfflineSpeedLimits(userId);
       await native.removeOfflineRoute();
+      revision.current++;
       setCoverage(null);
     } catch {
       setMessage("Could not remove the download. Please try again.");
@@ -466,6 +488,9 @@ function OfflineRouteControl({ native, stops, enabled, showRemoveAction, complet
                 : "Maps, directions and available stop Intel."}
             </Text>
           </View>
+          {warning && coverage && !message ? <Text accessibilityRole="alert" style={{ color: colors.textSecondary }}>
+            {warning}
+          </Text> : null}
           {!ready && canDownload ? (
             <AppButton
               size="compact"

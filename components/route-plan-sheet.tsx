@@ -46,11 +46,11 @@ export function RoutePlanSheet({ visible, onClose, onPickupAdded, liveLegs, duri
     setOfflineReadyFor(null);
     if (!visible || !duringGuidance || !userId || mode !== "route") return;
     let active = true;
-    void isOfflineRouteReady(userId, stops).then((ready) => {
+    void isOfflineRouteReady(userId, stops, route.createdAt).then((ready) => {
       if (active && ready) setOfflineReadyFor({ userId, stops });
     }).catch(() => {});
     return () => { active = false; };
-  }, [duringGuidance, mode, stops, userId, visible]);
+  }, [duringGuidance, mode, route.createdAt, stops, userId, visible]);
   const pinnedStop = editing ? stops.find((stop) => stop.id === route.execution.activeStopId) : undefined;
   const draggableStops = pinnedStop ? stops.filter((stop) => stop.id !== pinnedStop.id) : stops;
   const completed = route.stops.filter((stop) => stop.status === "completed");

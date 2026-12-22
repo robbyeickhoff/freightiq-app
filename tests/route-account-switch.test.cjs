@@ -16,12 +16,14 @@ const route = id => ({ stops: id ? [{ id, status: "upcoming" }] : [] });
 
 // Exercise the actual provider without a native renderer, phone storage or Supabase.
 function setup({ read = async id => route(id), cleanup = async () => {}, write = async () => {} } = {}) {
+  const { createStartupRecovery } = require("../utils/offline-session.ts");
+  const recovery = createStartupRecovery("https://offline.invalid");
   let listener;
   const saved = [];
   const cleaned = [];
   const reads = [];
   const dependencies = {
-    "@/utils/supabase": { supabase: { auth: {
+    "@/utils/supabase": { startupRecovery: recovery, supabase: { auth: {
       onAuthStateChange(fn) {
         listener = fn;
         return { data: { subscription: { unsubscribe() { listener = null; } } } };
@@ -69,7 +71,7 @@ function setup({ read = async id => route(id), cleanup = async () => {}, write =
   view();
   const emit = (id, event = id ? "SIGNED_IN" : "SIGNED_OUT") =>
     listener(event, id ? { user: { id } } : null);
-  return { view, emit, changes, saved, cleaned, reads, dispose };
+  return { recovery, view, emit, changes, saved, cleaned, reads, dispose };
 }
 
 function checkIsolation(app) {
@@ -212,4 +214,45 @@ test("Home Base cannot clear a replaced route or another driver's stops", async 
   await flush();
   await assert.rejects(original.clearRoute(original.route), /unavailable/);
   assert.equal(app.view().route.stops[0].id, "B");
+});
+
+test("offline restoration survives late empty startup and renewal, never sign-out or switch", async () => {
+  for (const late of [false, true]) {
+    const saved = { stops: [{ id: "A", status: "completed" }, { id: "A", status: "upcoming" }], activeStopId: "next" };
+    const app = setup({ read: id => id === "A" ? saved : route(id) });
+    if (!late) app.emit(null, "INITIAL_SESSION");
+    assert.ok(app.recovery.restore("A"));
+    if (late) app.emit(null, "INITIAL_SESSION");
+    await flush();
+    app.emit("A", "TOKEN_REFRESHED");
+    app.emit("A");
+    assert.equal(app.view().route, saved);
+    assert.deepEqual(app.reads, ["A"]);
+    app.emit(null);
+    assert.equal(app.recovery.restore("A"), false);
+    assert.equal(app.view().userId, null);
+    app.emit("B");
+    assert.equal(app.recovery.restore("A"), false);
+    await flush();
+    checkIsolation(app);
+    app.dispose();
+    assert.equal(app.recovery.restore("B"), false);
+  }
+});
+
+test("restored driver owns local reads only until switch, logout or unmount", () => {
+  const app = setup();
+  app.emit(null, "INITIAL_SESSION");
+  assert.equal(app.recovery.localDriver(), null);
+  app.recovery.restore("A");
+  const owner = app.recovery.localDriver();
+  assert.equal(owner, "A");
+  assert.ok(app.recovery.offline());
+  app.emit("B");
+  assert.notEqual(app.recovery.localDriver(), owner);
+  app.emit(null);
+  assert.equal(app.recovery.localDriver(), null);
+  app.emit("B");
+  app.dispose();
+  assert.equal(app.recovery.localDriver(), null);
 });

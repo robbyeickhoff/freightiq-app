@@ -1,3 +1,4 @@
+import ts from "typescript";
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { combineRoadSections } from '../utils/shared-road-section-data.ts';
 const source = readFileSync(new URL('../utils/stop-road-restriction.ts', import.meta.url), 'utf8');
 const start = source.indexOf('export async function readNavigationRoadRestriction(');
 const end = source.indexOf('\ntype RoadIdentity', start);
-const loader = source.slice(start, end).replace('export ', '').replace('userId: string, stopId: string', 'userId, stopId');
+const loader = ts.transpile(source.slice(start, end).replace('export ', ''), { target: ts.ScriptTarget.ES2022 });
 const makeLoader = (local, remote, cache) => new Function('AsyncStorage', 'key', 'roadRestrictionForNavigation',
   'listSharedRoadSections', 'cachedSharedRoadSections', 'combineRoadSections', `${loader}; return readNavigationRoadRestriction;`)(
   { getItem: async () => { if (local instanceof Error) throw local; return local; } }, () => 'test-key',
@@ -38,4 +39,14 @@ test('loaded shared, cached and local markings retain their real startup warning
     assert.match(result.warning, /previously flagged as restricted/);
     assert.doesNotMatch(result.warning, /could not|unavailable|refreshed/);
   }
+});
+
+test('offline skips the network and a stalled lookup falls back to saved markings', async () => {
+  let contacted = false;
+  const remote = { then() { contacted = true; } };
+  const load = makeLoader(null, remote, [section]);
+  assert.equal((await load('user', 'stop', true)).restriction.road, section.road);
+  assert.equal(contacted, false);
+  assert.equal((await load('user', 'stop', false, 5)).restriction.road, section.road);
+  assert.equal(contacted, true);
 });

@@ -15,14 +15,21 @@ export async function readStopRoadRestriction(userId: string, stopId: string): P
   return parseSavedRoadRestriction(raw);
 }
 
-export async function readNavigationRoadRestriction(userId: string, stopId: string) {
+export async function readNavigationRoadRestriction(userId: string, stopId: string, offline = false, waitMs = 1500) {
   const local = await AsyncStorage.getItem(key(userId, stopId)).then(roadRestrictionForNavigation)
     .catch(() => ({ restriction: null, warning: "The local road marking could not be checked." }));
+  const cached = cachedSharedRoadSections(userId, stopId).catch(() => null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let shared;
   try {
-    shared = await listSharedRoadSections(userId, stopId);
-  } catch {
-    shared = await cachedSharedRoadSections(userId, stopId).catch(() => null);
+    shared = offline ? await cached : await Promise.race([
+      listSharedRoadSections(userId, stopId).catch(() => cached),
+      new Promise<Awaited<typeof cached>>(resolve => {
+        timer = setTimeout(() => resolve(cached), waitMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
   const restriction = combineRoadSections([...(shared ?? []), ...(local.restriction ? [local.restriction] : [])]);
   const notices = [

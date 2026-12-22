@@ -422,7 +422,7 @@ function readWhilePending(h, base) {
   const { localStopRead } = localRead({
     "./stop-sync-queue": h.q,
     "./stop-intel-storage": { withIntelStorage: (_id, run) => run(h.storage) },
-    "./supabase": { supabase: { auth: { getSession: async () => ({data:{session:{user:{id:"owner"}}}}) } } },
+    "./supabase": { startupRecovery: { localDriver: () => "owner", offline: () => false } },
   });
   return localStopRead("report", "stop", async () => base);
 }

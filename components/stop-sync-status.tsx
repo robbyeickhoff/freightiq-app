@@ -8,7 +8,8 @@ import { useAppTheme } from "@/context/theme-context";
 import { invalidateStopLocations } from "@/utils/stop-relocation";
 import { recordFoundingDriverActivity } from "@/utils/founding-driver-activity";
 import { composeLegacyContact, readStructuredContact } from "@/utils/contact-check-in";
-import { supabase } from "@/utils/supabase";
+import { useTodayRoute } from "@/context/todays-route-context";
+import { startupRecovery, supabase } from "@/utils/supabase";
 import {
   discardStopChangeChain,
   drainStopChanges,
@@ -25,10 +26,21 @@ export function reopenSyncReview() {
   DeviceEventEmitter.emit(syncReviewReturnEvent);
 }
 
+async function verifiedDriver(user: string) {
+  if (startupRecovery.localDriver() !== user) return false;
+  const { data, error } = await supabase.auth.getUser();
+  return !error && data.user?.id === user && startupRecovery.localDriver() === user;
+}
+
 export function StopSyncStatus() {
+  const { userId } = useTodayRoute();
+  return userId ? <DriverSyncStatus key={userId} user={userId} /> : null;
+}
+
+function DriverSyncStatus({ user }: { user: string }) {
   const { colors } = useAppTheme();
   const router = useRouter();
-  const [user, setUser] = useState<string | null>(null);
+
   const [items, setItems] = useState<StopChange[]>([]);
   const [retry, setRetry] = useState(0);
   const [notice, setNotice] = useState("");
@@ -45,30 +57,6 @@ export function StopSyncStatus() {
   const [hiddenQueue, setHiddenQueue] = useState<string | null>(null);
   useEffect(() => {
     let active = true;
-    let authChanged = false;
-    void supabase.auth.getSession().then(({ data }) => {
-      if (active && !authChanged) setUser(data.session?.user.id ?? null);
-    });
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      authChanged = true;
-      setUser((previous) => {
-        const next = session?.user.id ?? null;
-        if (previous !== next) {
-          setItems([]);
-          setNotice("");
-          setOpen(false);
-          setHiddenQueue(null);
-        }
-        return next;
-      });
-    });
-    return () => {
-      active = false;
-      data.subscription.unsubscribe();
-    };
-  }, []);
-  useEffect(() => {
-    let active = true;
     const refresh = async () => {
       if (!user) {
         setItems([]);
@@ -83,11 +71,15 @@ export function StopSyncStatus() {
     };
     const run = async () => {
       if (!user || AppState.currentState !== "active") return;
+      // Verify once per nonempty batch. Recheck local ownership before each
+      // upload and before acknowledging its receipt, even after a slow request.
+      let verified = false;
       await drainStopChanges(user, {
-        currentUser: async () =>
-          AppState.currentState === "active"
-            ? ((await supabase.auth.getSession()).data.session?.user.id ?? null)
-            : null,
+        currentUser: async () => {
+          if (!verified) verified = await verifiedDriver(user);
+          return active && verified && AppState.currentState === "active" &&
+            startupRecovery.localDriver() === user ? user : null;
+        },
         apply: async (item) => {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 12000);
@@ -331,8 +323,10 @@ export function StopSyncStatus() {
                                 style: "destructive",
                                 onPress: () => {
                                   void (async () => {
-                                    if ((await supabase.auth.getSession()).data.session?.user.id !== user)
+                                    if (!await verifiedDriver(user)) {
+                                      Alert.alert("Connect to review changes", "Your edits are still saved.");
                                       return;
+                                    }
                                     await discardStopChangeChain(user, discardIds);
                                     if (discardIds.length === items.length) setOpen(false);
                                   })().catch(() =>
@@ -417,12 +411,18 @@ export function StopSyncStatus() {
                                           {
                                             text: applyLabel,
                                             onPress: () => {
-                                              void updateStopChange(user, item.id, {
-                                                expected: item.conflict!,
-                                                afterId: null,
-                                                conflict: undefined,
-                                                state: "waiting",
-                                                message: undefined,
+                                              void verifiedDriver(user).then(verified => {
+                                                if (!verified) {
+                                                  setNotice("Connect to apply changes. Your edit is still saved.");
+                                                  return;
+                                                }
+                                                return updateStopChange(user, item.id, {
+                                                  expected: item.conflict!,
+                                                  afterId: null,
+                                                  conflict: undefined,
+                                                  state: "waiting",
+                                                  message: undefined,
+                                                });
                                               })
                                                 .then(() => setRetry((n) => n + 1))
                                                 .catch(() =>
@@ -541,6 +541,7 @@ function changedFields(item: StopChange, server: Record<string, any>) {
 
 export function PendingStopStatus({ stopId }: { stopId: string }) {
   const { colors } = useAppTheme();
+  const { userId: user } = useTodayRoute();
   const [status, setStatus] = useState("");
   useEffect(() => {
     let active = true;
@@ -548,9 +549,9 @@ export function PendingStopStatus({ stopId }: { stopId: string }) {
     const refresh = async () => {
       const request = ++version;
       try {
-        const user = (await supabase.auth.getSession()).data.session?.user.id;
+
         const items = user ? (await loadStopChanges(user)).filter((x) => x.stopId === stopId) : [];
-        const current = (await supabase.auth.getSession()).data.session?.user.id;
+        const current = startupRecovery.localDriver();
         if (active && request === version && current === user)
           setStatus(
             items.length
@@ -563,18 +564,14 @@ export function PendingStopStatus({ stopId }: { stopId: string }) {
         if (active && request === version) setStatus("Could not read sync status");
       }
     };
+    setStatus("");
     void refresh();
     const unsubscribe = subscribeStopChanges(() => void refresh());
-    const { data } = supabase.auth.onAuthStateChange(() => {
-      setStatus("");
-      void refresh();
-    });
     return () => {
       active = false;
       unsubscribe();
-      data.subscription.unsubscribe();
     };
-  }, [stopId]);
+  }, [stopId, user]);
   return status ? (
     <Text
       accessibilityLiveRegion="polite"

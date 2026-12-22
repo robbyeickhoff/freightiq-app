@@ -106,7 +106,7 @@ import {
   type NavigationDestination,
   type NavigationProvider,
 } from "@/utils/navigation-apps";
-import { supabase } from "../../../utils/supabase";
+import { startupRecovery, supabase } from "../../../utils/supabase";
 import { readActiveOperations } from "@/utils/operations-reads";
 import { stopNamePrefill } from "@/utils/stop-name-prefill";
 import { reportStatsPreview } from "@/utils/report-stats-preview";
@@ -389,8 +389,9 @@ async function loadSavedPinsFromStorage() {
     const savedPins = sanitizePins(rawPins ? JSON.parse(rawPins) : []);
     const savedViewPins = sanitizePins(rawViewPins ? JSON.parse(rawViewPins) : []);
 
-    const user=(await supabase.auth.getSession()).data.session?.user.id;
+    const user = startupRecovery.localDriver();
     const pending=user?await loadStopChanges(user):[];
+    if (user !== startupRecovery.localDriver()) return [];
     const localPins=pending.filter(x=>x.kind==='create').map(x=>({id:x.stopId,name:x.name,
       address:x.payload.address??undefined,lat:x.payload.lat,lng:x.payload.lng}));
     return mergePinsById(mergePinsById(savedPins, savedViewPins),localPins);
@@ -844,45 +845,35 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
 
   const [offlineSaving, setOfflineSaving] = useState(false);
 
+  const refreshEntranceOnFocus = useRef(loadSelectedEntranceForStop);
+  refreshEntranceOnFocus.current = loadSelectedEntranceForStop;
+  const previousDriver = useRef(userId);
   useEffect(() => {
-    let account: string | null | undefined;
-    let active = true;
-    void supabase.auth.getSession().then(({data}) => {
-      if (active && account === undefined) account = data.session?.user.id ?? null;
-    });
-    const {data} = supabase.auth.onAuthStateChange((_event, session) => {
-      const next = session?.user.id ?? null;
-      if (account !== undefined && account !== next) {
-        // Local pending pins are private to the account that created them.
-        stopLayerRequestIdRef.current += 1;
-        stopLayerLoadingRef.current = false;
-        setStopLayerLoading(false);
-        selectedReportStatsRequestIdRef.current += 1;
-        setPinStatuses(new Map());
-        setOfflineStops([]);
-        setMapToolsPage(null);
-        setRouteCollection(null);
-        setCollectionIntel(null);
-        setCollectionYardOpen(false);
-        confirmedDeliveryZoneStopIdsRef.current.clear();
-        resetSelectedEntranceState();
-        setReportStatsByStopId({});
-        setPins([]);
-        setSelectedStop(null);
-        setSelectedStopId(null);
-        setPreviewVisible(false);
-      }
-      account = next;
-    });
-    return () => { active = false; data.subscription.unsubscribe(); };
-  }, []);
-
+    if (previousDriver.current !== userId) {
+      // Local pending pins are private to the account that created them.
+      stopLayerRequestIdRef.current += 1;
+      stopLayerLoadingRef.current = false;
+      setStopLayerLoading(false);
+      selectedReportStatsRequestIdRef.current += 1;
+      setPinStatuses(new Map());
+      setOfflineStops([]);
+      setMapToolsPage(null);
+      setRouteCollection(null);
+      setCollectionIntel(null);
+      setCollectionYardOpen(false);
+      confirmedDeliveryZoneStopIdsRef.current.clear();
+      resetSelectedEntranceState();
+      setReportStatsByStopId({});
+      setPins([]);
+      setSelectedStop(null);
+      setSelectedStopId(null);
+      setPreviewVisible(false);
+    }
+    previousDriver.current = userId;
+  }, [userId]);
 
   async function requireSignedIn() {
-    const { data } = await supabase.auth.getSession();
-    const userId = data.session?.user?.id ?? null;
-
-    if (userId) {
+    if (userId && userId === startupRecovery.localDriver()) {
       return userId;
     }
 
@@ -934,10 +925,9 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
 
   async function refreshOfflineStops() {
     try {
-      const { data } = await supabase.auth.getSession();
-      const userId = data.session?.user.id;
+      const userId = startupRecovery.localDriver();
       const saved = userId ? await listOfflineStopSummaries(userId) : [];
-      if ((await supabase.auth.getSession()).data.session?.user.id === userId) setOfflineStops(saved);
+      if (startupRecovery.localDriver() === userId) setOfflineStops(saved);
     } catch {
       setOfflineStops([]);
     }
@@ -945,10 +935,9 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
 
   async function loadSavedOfflineStop(stopId: string) {
     try {
-      const { data } = await supabase.auth.getSession();
-      const userId = data.session?.user.id;
+      const userId = startupRecovery.localDriver();
       const saved = userId ? await getOfflineStopSnapshot(userId, stopId) : null;
-      return (await supabase.auth.getSession()).data.session?.user.id === userId ? saved : null;
+      return startupRecovery.localDriver() === userId ? saved : null;
     } catch {
       return null;
     }
@@ -1020,9 +1009,8 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
         await AsyncStorage.setItem(PINS_KEY, JSON.stringify(safePins));
         await AsyncStorage.setItem(VIEW_CACHE_KEY, JSON.stringify(safeViewPins));
         await workingIntel(userId).removeItem(deletedStopId);
-        const { data } = await supabase.auth.getSession();
-        if (data.session?.user.id) {
-          await removeOfflineStopSnapshot(data.session.user.id, deletedStopId);
+        if (userId && userId === startupRecovery.localDriver()) {
+          await removeOfflineStopSnapshot(userId, deletedStopId);
         }
         await refreshOfflineStops();
       } catch {}
@@ -1035,7 +1023,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
 
       (async () => {
         const savedPins = await loadSavedPinsFromStorage();
-        if (!active) return;
+        if (!active || userId !== startupRecovery.localDriver()) return;
 
         if (savedPins.length) {
           const savedPinsById = new Map(savedPins.map((pin) => [pin.id, pin]));
@@ -1057,7 +1045,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
 
         const stopToRefresh = selectedStopRef.current;
         if (active && stopToRefresh) {
-          await loadSelectedEntranceForStop(stopToRefresh, undefined, true);
+          await refreshEntranceOnFocus.current(stopToRefresh, undefined, true);
           if (active) void refreshPreviewAfterSyncRef.current(false).catch(() => {});
         }
       })();
@@ -1065,7 +1053,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
       return () => {
         active = false;
       };
-    }, []),
+    }, [userId]),
   );
 
   useFocusEffect(
@@ -1804,8 +1792,9 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
         })),
       );
 
-      const user=(await supabase.auth.getSession()).data.session?.user.id;
+      const user = startupRecovery.localDriver();
       const pending=user?await loadStopChanges(user):[];
+      if (user !== startupRecovery.localDriver()) return;
       visiblePins=mergePinsById(visiblePins,pending.filter(x=>x.kind==='create').map(x=>({
         id:x.stopId,name:x.name,address:x.payload.address??undefined,lat:x.payload.lat,lng:x.payload.lng,
       })));
@@ -1965,7 +1954,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
 
     try {
       const owner = cachedOwner === undefined
-        ? (await supabase.auth.getSession()).data.session?.user.id ?? null
+        ? startupRecovery.localDriver()
         : cachedOwner;
       if (requestId !== selectedEntranceRequestIdRef.current) return;
       const cache = workingIntel(owner);
@@ -2431,7 +2420,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
 
     try {
       // The durable account-scoped queue must succeed before the form can close.
-      await saveStopChange('create', pin.id, pin.name, {
+      await saveStopChange(userId, 'create', pin.id, pin.name, {
         name: pin.name, address: pin.address ?? null, lat: pin.lat, lng: pin.lng,
         city: locality?.city ?? null, stateCode: locality?.stateCode ?? null,
         countryCode: locality?.countryCode ?? null,

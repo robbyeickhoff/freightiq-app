@@ -13,6 +13,12 @@ answer one question:
 
 ## Current Objective
 
+### December 22 — Offline reliability on both phones
+
+[Build spec and checklist](build-specs/FreightIQOfflineReliabilityV1BuildSpec.md) · Phases 1 and 2 implemented locally. Phase 3 confirmed that sign-in appeared while build 111 was still running offline, before the 5:02 PM manual restart. The exact redirect remains unresolved. Same-driver updates, weak-signal startup and active Driving Alerts have local fixes on both platforms. The December 22 server error fixes passed local checks on both platforms. All 260 tests passed, including 48 temporary recoveries, 24 rejection controls and simulated 12-hour shifts. Next, test guidance through renewal, lock and resume before cold start on both phones. Physical profiling, background alert checks and owner acceptance remain open. No release.
+
+## Previous objective
+
 ### December 12 — Encrypt cached stop Intel on mobile
 
 [Mobile cache protection](build-specs/FreightIQOfflineStopSnapshotsV1BuildSpec.md#mobile-cache-encryption)

@@ -53,7 +53,7 @@ function phone(platform) {
     const deps = { "./stop-intel-storage": api };
     return { ...api, ...snapshots(deps), ...local({
       ...deps, "./stop-sync-queue": { loadStopChanges: async () => [] },
-      "./supabase": { supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: "a" } } } }) } } },
+      "./supabase": { startupRecovery: { localDriver: () => "a", offline: () => false } },
     }) };
   };
   return { storage, keys, disk, secure, restart, ...restart() };

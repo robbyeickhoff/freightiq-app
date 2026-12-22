@@ -84,7 +84,7 @@ import {
   phoneTypeLabel,
   readStructuredContact,
 } from "../../utils/contact-check-in";
-import { supabase } from "../../utils/supabase";
+import { startupRecovery, supabase } from "../../utils/supabase";
 import { hasOfflinePrivateNote, invalidateOfflinePrivateNote, unlockOfflinePrivateNote } from "@/utils/offline-private-notes";
 import { NavigationDeliveryZone, OfflineDeliveryZoneMap } from "@/components/navigation-delivery-zone";
 import { freightIqReadMessage, isFreightIqReadThrottled } from "../../utils/freightiq-read-protocol";
@@ -376,9 +376,10 @@ export default function StopScreen(props: StopScreenProps = {}) {
   const routeParams = useLocalSearchParams();
   // A reused tab can still have the previous stop's loaded report and zone.
   // Start each direct Core Intel request with its own editor and loading state.
+  const accountKey = useTodayRoute().userId ?? "signed-out";
   const directCoreRequest = !props.embeddedStop && routeParams.quickIntel === "1";
   const key = directCoreRequest ? JSON.stringify([routeParams.id, routeParams.openedAt]) : JSON.stringify(["stop-intel", props.embeddedStop?.id ?? routeParams.id]);
-  return <StopScreenContent key={key} {...props} routeParams={routeParams} />;
+  return <StopScreenContent key={accountKey + key} {...props} routeParams={routeParams} />;
 }
 
 function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, standaloneZone3D = false, routeParams }: StopScreenProps & {
@@ -475,7 +476,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   const openedAt = String(params.openedAt ?? "");
   const fromSyncReview = params.fromSyncReview === "1";
   const returnToPreviewRequested = String(params.returnToPreview ?? "") === "1";
-  const [sessionUserId, setSessionUserId] = useState<string | null>(null);
+  const { userId: sessionUserId } = useTodayRoute();
 
   const ownReportBaseline = useRef<{ report: FreightIqOwnedReport | null } | null>(null);
   const [myReportId, setMyReportId] = useState<string | null>(null);
@@ -1023,18 +1024,6 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   }, [manageStopView, showManageStop]);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      setSessionUserId(data.session?.user?.id ?? null);
-    });
-
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSessionUserId(session?.user?.id ?? null);
-    });
-
-    return () => sub.subscription.unsubscribe();
-  }, []);
-
-  useEffect(() => {
     if (isFocused && params.lat != null && params.lng != null) {
       rememberRecentStop(sessionUserId, { id: stopId, name, address, lat, lng });
     }
@@ -1158,7 +1147,15 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
     setPrivateNoteDownloaded(false);
     const downloaded = hasOfflinePrivateNote(sessionUserId, stopId).catch(() => false);
     void downloaded.then((exists) => { if (active) setPrivateNoteDownloaded(exists); });
-    if (offlineSavedAt) return () => { active = false; };
+    if (offlineSavedAt || startupRecovery.offline()) {
+      void downloaded.then(exists => {
+        if (active && sessionUserId === startupRecovery.localDriver()) {
+          setPrivateNoteOffline(exists);
+          setPrivateNoteExists(exists);
+        }
+      });
+      return () => { active = false; };
+    }
     void supabase
       .from("mfi_private_stop_notes")
       .select("id")
@@ -1199,17 +1196,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
   }, [privateNoteOpen]);
 
   async function requireSignedIn() {
-    if (sessionUserId) {
-      return sessionUserId;
-    }
-
-    const { data } = await supabase.auth.getSession();
-    const userId = data.session?.user?.id ?? null;
-
-    if (userId) {
-      setSessionUserId(userId);
-      return userId;
-    }
+    if (sessionUserId && sessionUserId === startupRecovery.localDriver()) return sessionUserId;
 
     Alert.alert("Sign in required", "You must be signed in to contribute to FreightIQ.", [
       { text: "Cancel", style: "cancel" },
@@ -1234,7 +1221,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
 
     setPrivateNoteBusy(true);
     const request = ++privateNoteRequest.current;
-    const canReveal = () => request === privateNoteRequest.current && AppState.currentState === "active";
+    const canReveal = () => userId === startupRecovery.localDriver() && request === privateNoteRequest.current && AppState.currentState === "active";
     async function waitForUnlockForeground() {
       // iOS can finish biometric authentication before the app is active again.
       if (request === privateNoteRequest.current && AppState.currentState === "inactive") {
@@ -1287,7 +1274,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
         setPrivateNoteOpen(true);
         return true;
       };
-      if ((offlineSavedAt || privateNoteOffline) && !transferMatches.length) {
+      if ((offlineSavedAt || privateNoteOffline || startupRecovery.offline()) && !transferMatches.length) {
         if (!(await openOffline()) && canReveal()) {
           Alert.alert("Offline note unavailable", "Update your route download when you have a connection.");
         }
@@ -1534,7 +1521,8 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
       if (liveReports?.some((row) => row.stop_id !== stopId)) return;
       const [owned, shared] = await Promise.allSettled([
         readOwnedFreightIqReport(stopId, reconnect ? { requireLive: true, signal: reconnect } : undefined),
-        liveReports ?? readFreightIqStopReports(stopId),
+        liveReports ?? (startupRecovery.offline() ? Promise.reject(new Error("Offline"))
+          : readFreightIqStopReports(stopId)),
       ]);
       if (request !== reportLoadRequestRef.current || reconnect?.aborted) return;
       if (reconnect) {
@@ -1545,7 +1533,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
         shared.status === "rejected" && ownerUserId
           ? await getOfflineStopSnapshot(ownerUserId, stopId).catch(() => null)
           : null;
-      if (request !== reportLoadRequestRef.current) return;
+      if (request !== reportLoadRequestRef.current || ownerUserId !== startupRecovery.localDriver()) return;
       const data = shared.status === "fulfilled" ? shared.value : (offlineSnapshot?.reports ?? []);
       const hydrated = data.map((report) => ({
         ...report,
@@ -2150,7 +2138,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
       };
       try {
         if (!ownReportBaseline.current) throw new Error("Load your report before editing.");
-        const queued = await saveStopChange('report', stopId, title, reportFields, ownReportBaseline.current);
+        const queued = await saveStopChange(sessionUserId, 'report', stopId, title, reportFields, ownReportBaseline.current);
         // Preserve the queue receipt so the next draft save follows this edit even
         // if the contact sync completes while the driver is still typing.
         const pending = pendingReportSnapshot(existing ?? null, queued) as FreightIqOwnedReport;
@@ -2312,7 +2300,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
 
   async function persistDeliveryZone(nextLat: number | null, nextLng: number | null) {
     try {
-      await saveStopChange('zone', stopId, title, {lat: nextLat, lng: nextLng},
+      await saveStopChange(sessionUserId, 'zone', stopId, title, {lat: nextLat, lng: nextLng},
         {entrance_lat: entranceLat, entrance_lng: entranceLng});
       return {saved: true, error: null};
     } catch {
@@ -2593,7 +2581,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
       setSavingName(true);
       Keyboard.dismiss();
 
-      const updated = await saveStopChange('details', stopId, trimmed, {name: trimmed}, {name: currentStopName});
+      const updated = await saveStopChange(sessionUserId, 'details', stopId, trimmed, {name: trimmed}, {name: currentStopName});
       if (!updated) {
         Alert.alert("Save failed", "You do not have permission to update this stop.");
         return;
@@ -2627,7 +2615,7 @@ function StopScreenContent({ embeddedStop, embeddedEntry, onEmbeddedClose, stand
       setSavingAddress(true);
       Keyboard.dismiss();
 
-      const updated = await saveStopChange('details', stopId, title, {address: trimmed}, {address: currentStopAddress || null});
+      const updated = await saveStopChange(sessionUserId, 'details', stopId, title, {address: trimmed}, {address: currentStopAddress || null});
       if (!updated) {
         Alert.alert("Save failed", "You do not have permission to update this stop.");
         return;
