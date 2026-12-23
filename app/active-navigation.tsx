@@ -1,11 +1,13 @@
+import { foregroundLocation } from "@/utils/foreground-location";
+import { traceNavigation } from "@/utils/navigation-trace";
 import { arrivalWaypoint } from "@/utils/navigation-arrival";
 import { preserveFocusedNavigation } from "./+native-intent";
-import { abbreviateAddress, displayPreviewInstruction, displayRouteStreet, displayStopName } from "@/utils/address-display";
+import { displayPreviewInstruction, displayRouteStreet, displayStopName } from "@/utils/address-display";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { requireNativeView } from "expo";
 import * as Location from "expo-location";
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import { useIsFocused } from "expo-router/react-navigation";
+import { useIsFocused, useNavigation, usePreventRemove } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppState, DeviceEventEmitter, ActionSheetIOS, Platform, ActivityIndicator, Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View, type ViewProps } from "react-native";
 import MapView, { Marker, Polyline } from "react-native-maps";
@@ -113,7 +115,7 @@ export default function ActiveNavigationScreen() {
   const askAboutRoute = returnTo === "route" && homeBase && route.stops.length > 0 && homeDecision !== route &&
     !guidanceStarted && !routeChoice && choices.length > 0 && !failed;
   const stops = useMemo(() => directStop ? [directStop] : orderedNavigationStops(route), [route, directStop]);
-  const activeStreetAddress = active?.address.split(/[,\n]/, 1)[0].trim() ?? "";
+  const activeStreetAddress = displayRouteStreet(active?.address ?? "");
   const activeKey = `${routePlanSignature(stops.slice(0, 24))}:${active?.address}:${active?.name}:${retry}`;
 
   useEffect(() => {
@@ -133,9 +135,10 @@ export default function ActiveNavigationScreen() {
     setPanelOpen(false);
     void (async () => {
       try {
-        const permission = await Location.requestForegroundPermissionsAsync();
-        if (!permission.granted) throw new Error("Allow location access to start navigation.");
-        const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        const location = await foregroundLocation({
+          signal: lookup.signal, accuracy: Location.Accuracy.High, prompt: true,
+        });
+        if (!current) return;
         if (!userId) throw new Error("Sign in before starting navigation so saved road restrictions can be checked.");
         const { restriction, warning } = !intelTarget || intelTarget.freightIqStop === false
           ? { restriction: null, warning: "" }
@@ -162,7 +165,7 @@ export default function ActiveNavigationScreen() {
           stops: stops.slice(0, 24).map((stop) => ({
             id: stop.id,
             name: stop.name,
-            street: displayRouteStreet(abbreviateAddress(stop.address)),
+            street: displayRouteStreet(stop.address),
             latitude: stop.lat,
             longitude: stop.lng,
             ...(stop.id === active.id && waypoint ? waypoint : {}),
@@ -185,6 +188,54 @@ export default function ActiveNavigationScreen() {
   // Native guidance stops immediately, even with the screen locked. Wait for
   // this screen to be visible before popping it so another screen is never lost.
   const focused = useIsFocused();
+  const navigation = useNavigation();
+  const askingToLeave = useRef(false);
+  const openingBoard = useRef(false);
+  useEffect(() => {
+    traceNavigation("screen-open");
+    const remove = navigation.addListener("beforeRemove", ({ data }) => {
+      const type = data.action.type;
+      traceNavigation(type === "GO_BACK" || type === "POP" ? "stack-back"
+        : type === "REPLACE" ? "stack-replace" : "stack-other");
+    });
+    return () => { remove(); traceNavigation("screen-removed"); };
+  }, [navigation]);
+  useEffect(() => {
+    traceNavigation(focused ? "focused" : "covered");
+    if (focused) openingBoard.current = false;
+  }, [focused]);
+  useEffect(() => {
+    if (guidanceStarted) traceNavigation("guidance-started");
+  }, [guidanceStarted]);
+  useEffect(() => {
+    if (isEnding || !isReady) return;
+    if (openedByStaleActivity) traceNavigation("stale-link");
+    else if (direct === undefined && !active) traceNavigation("no-active-stop");
+  }, [isEnding, isReady, openedByStaleActivity, direct, active]);
+
+  // Protect active guidance only. Never hold an auth replacement or a route reset.
+  usePreventRemove(guidanceStarted && !!active && !isEnding, ({ data }) => {
+    const action = data.action;
+    if (endingNavigation.current || (action.type !== "GO_BACK" && action.type !== "POP")) {
+      navigation.dispatch(action);
+      return;
+    }
+    traceNavigation("back-blocked");
+    if (askingToLeave.current || !navigation.isFocused() || savingRef.current) return;
+    askingToLeave.current = true;
+    const cancel = () => { askingToLeave.current = false; };
+    Alert.alert("Leave navigation?", directDestination
+      ? "This will close guidance to this destination."
+      : "Your route will stay active. Tap Resume in Today’s Route to return.", [
+      { text: "Keep Navigating", style: "cancel", onPress: cancel },
+      { text: "Leave", onPress: () => {
+        cancel();
+        if (!navigation.isFocused() || endingNavigation.current) return;
+        traceNavigation("back-confirmed");
+        navigation.dispatch(action);
+      } },
+    ], { cancelable: true, onDismiss: cancel });
+  });
   const [arrivedHomeTrip, setArrivedHomeTrip] = useState<string | null>(null);
   useEffect(() => {
     if (!arrivedHomeTrip || arrivedHomeTrip !== request?.id || !focused || routePlanOpen ||
@@ -193,6 +244,7 @@ export default function ActiveNavigationScreen() {
       if (AppState.currentState !== "active" || endingNavigation.current) return;
       endingNavigation.current = true;
       setIsEnding(true);
+      traceNavigation("home-arrival");
       router.back();
       DeviceEventEmitter.emit("freightiq:arrived-home");
     };
@@ -214,6 +266,7 @@ export default function ActiveNavigationScreen() {
     endingNavigation.current = true;
     setIsEnding(true);
     try {
+      traceNavigation("user-end");
       if (!directDestination && !keptPickup) await endExecution();
       router.back();
     } catch (error) {
@@ -246,7 +299,19 @@ export default function ActiveNavigationScreen() {
       }
       return;
     }
-    if (event.state === "closed") { clearOnStart.current = null; router.back(); return; }
+    if (event.state === "closed") {
+      traceNavigation("native-close");
+      clearOnStart.current = null;
+      // A native cancellation has already stopped the controller. Do not pop
+      // a board presented above it or leave a stopped controller underneath.
+      if (!navigation.isFocused()) {
+        setRetry(value => value + 1);
+        return;
+      }
+      endingNavigation.current = true;
+      router.back();
+      return;
+    }
     if (event.state === "loading" && guidanceStarted) {
       setFailed(false);
       setMessage("Restoring navigation…");
@@ -287,6 +352,7 @@ export default function ActiveNavigationScreen() {
         return { legs, updatedAt, requestId };
       });
     }
+    if (event.state === "error") traceNavigation("native-error");
     // If the SDK cannot preview the adjusted route, retry once with the original pin.
     if (event.state === "error" && request && !guidanceStarted && !routeChoice &&
         (request.stops[0]?.latitude !== request.latitude || request.stops[0]?.longitude !== request.longitude)) {
@@ -425,7 +491,7 @@ export default function ActiveNavigationScreen() {
             </View>}
           </Pressable>
           {activeStreetAddress ? <Text style={[styles.streetAddress, { color: colors.textSecondary }]}>
-            {abbreviateAddress(activeStreetAddress)}
+            {activeStreetAddress}
           </Text> : null}
           {canAddPickup && (
             <View style={[styles.group, { backgroundColor: colors.background }]}>
@@ -443,7 +509,12 @@ export default function ActiveNavigationScreen() {
             <AppButton size="compact" variant="tertiary" onPress={() => { setPlanMode("route"); setRoutePlanOpen(true); }}>View Route</AppButton>
           </View>}
           <View style={[styles.group, { backgroundColor: colors.background }]}>
-            <NavigationAction icon="operations" label="Operations Board" onPress={() => router.push("/navigation-operations" as never)} />
+            <NavigationAction icon="operations" label="Operations Board" onPress={() => {
+              if (openingBoard.current || !navigation.isFocused()) return;
+              openingBoard.current = true;
+              traceNavigation("board-open");
+              router.push("/navigation-operations" as never);
+            }} />
             <OperationsDrivingAlertControl origin="route" navigationRow />
           </View>
           {!directDestination && (

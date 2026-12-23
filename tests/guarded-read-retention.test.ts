@@ -76,6 +76,7 @@ for (const cancelled of [false, true]) {
       reject = r;
     });
     const context = vm.createContext({
+      AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
       routeDetailsFocused: true,
       routeStopIdsKey: JSON.stringify(["first", "second"]),
       userId: "driver",

@@ -1,3 +1,4 @@
+import { foregroundLocation, LocationIssue } from "@/utils/foreground-location";
 import { TextInput } from "@/components/ui/text-input";
 import { OfflineStopsSheet, showOfflineStopLimit } from "@/components/offline-stops-sheet";
 import { MapPreviewContext } from "@/components/intel-exit";
@@ -632,7 +633,8 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
   const stopLayerLoadingRef = useRef(false);
   const stopLayerRequestIdRef = useRef(0);
   const [tempSearchPin, setTempSearchPin] = useState<Pin | null>(null);
-  const [didSetInitialLocation, setDidSetInitialLocation] = useState(false);
+  const locationRequest = useRef<AbortController | null>(null);
+  const needsInitialFix = useRef(!initialPreview);
   const hasUserInteractedRef = useRef(false);
   const [locationGranted, setLocationGranted] = useState<boolean | null>(null);
   const [appIsActive, setAppIsActive] = useState(AppState.currentState === "active");
@@ -1356,6 +1358,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
             longitudeDelta: 0.01,
           };
 
+          hasUserInteractedRef.current = true;
           setRegion(next);
           mapRef.current?.animateToRegion(next, 300);
           recomputeClusters(next);
@@ -1386,6 +1389,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
           longitudeDelta: 0.01,
         };
 
+        hasUserInteractedRef.current = true;
         setRegion(next);
         mapRef.current?.animateToRegion(next, 300);
       }
@@ -1648,102 +1652,74 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     regionRef.current = region;
   }, [region]);
 
-  useEffect(() => {
-    if (didSetInitialLocation) return;
-
-    (async () => {
-      try {
-        const { status } = await Location.requestForegroundPermissionsAsync();
-        const granted = status === "granted";
+  const locate = useCallback(async (manual: boolean) => {
+    locationRequest.current?.abort();
+    const controller = new AbortController();
+    locationRequest.current = controller;
+    const { signal } = controller;
+    let cacheChecked = false;
+    const options = {
+      signal,
+      accuracy: Location.Accuracy.Balanced,
+      prompt: manual,
+      onPermission: (granted: boolean) => {
         setLocationGranted(granted);
-
-        // A city or driver result owns this map's opening camera, even with a late GPS fix.
-        if (initialPreview || !granted) {
-          setMapInitialRegion(regionRef.current);
-          setDidSetInitialLocation(true);
-          return;
-        }
-
-        const lastKnown = await Location.getLastKnownPositionAsync();
-
-        if (lastKnown) {
-          const cachedRegion = {
-            latitude: lastKnown.coords.latitude,
-            longitude: lastKnown.coords.longitude,
-            latitudeDelta: 0.12,
-            longitudeDelta: 0.12,
-          };
-
-          if (!hasUserInteractedRef.current) {
-            setRegion(cachedRegion);
-          }
-
-          setMapInitialRegion(cachedRegion);
-          setDidSetInitialLocation(true);
-          recomputeClusters(cachedRegion);
-          return;
-        }
-
-        const loc = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced,
-        });
-
-        const next = {
-          latitude: loc.coords.latitude,
-          longitude: loc.coords.longitude,
-          latitudeDelta: 0.12,
-          longitudeDelta: 0.12,
-        };
-
-        if (!hasUserInteractedRef.current) {
-          setRegion(next);
-          mapRef.current?.animateToRegion(next, 300);
-        }
-
-        setMapInitialRegion(next);
-        setDidSetInitialLocation(true);
-        recomputeClusters(next);
-      } catch {
-        setLocationGranted(false);
-        setMapInitialRegion(regionRef.current);
-        setDidSetInitialLocation(true);
-      }
-    })();
-  }, [didSetInitialLocation, initialPreview]);
-
-  async function centerOnMe() {
+        if (!granted || manual || !needsInitialFix.current || hasUserInteractedRef.current || cacheChecked) return;
+        cacheChecked = true;
+        // A recent approximation may open the map while GPS warms up. Never route from it.
+        void Location.getLastKnownPositionAsync({ maxAge: 60000, requiredAccuracy: 200 })
+          .then(cached => {
+            if (!cached || signal.aborted || !needsInitialFix.current || hasUserInteractedRef.current) return;
+            const next = {
+              latitude: cached.coords.latitude, longitude: cached.coords.longitude,
+              latitudeDelta: 0.12, longitudeDelta: 0.12,
+            };
+            setMapInitialRegion(current => current ?? next);
+          })
+          .catch(() => {});
+      },
+    };
+    const showMap = () => {
+      if (!signal.aborted) setMapInitialRegion(current => current ?? regionRef.current);
+    };
+    // Keep the map usable even while waiting for a cold GPS fix.
+    const fallback = setTimeout(showMap, 1500);
     try {
-      if (locationGranted === false) {
-        Alert.alert("Location disabled", "Enable location permission for MFI in iPhone Settings.");
+      if (!manual && (!needsInitialFix.current || hasUserInteractedRef.current)) {
+        await foregroundLocation({ ...options, permissionOnly: true });
         return;
       }
-
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      const granted = status === "granted";
-      setLocationGranted(granted);
-
-      if (!granted) {
-        Alert.alert("Permission denied", "Location permission is required.");
-        return;
-      }
-
-      const loc = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
-      });
-
+      if (manual) hasUserInteractedRef.current = false;
+      const fix = await foregroundLocation(options);
+      if (signal.aborted || hasUserInteractedRef.current) return;
       const next = {
-        ...region,
-        latitude: loc.coords.latitude,
-        longitude: loc.coords.longitude,
+        latitude: fix.coords.latitude,
+        longitude: fix.coords.longitude,
+        latitudeDelta: manual ? regionRef.current.latitudeDelta : 0.12,
+        longitudeDelta: manual ? regionRef.current.longitudeDelta : 0.12,
       };
-
+      needsInitialFix.current = false;
+      regionRef.current = next;
       setRegion(next);
+      setMapInitialRegion(next);
       mapRef.current?.animateToRegion(next, 300);
       recomputeClusters(next);
-    } catch {
-      Alert.alert("Location error", "Could not get your current location.");
+    } catch (error) {
+      if (manual && !signal.aborted) {
+        const issue = error instanceof LocationIssue ? error : new LocationIssue("temporary");
+        Alert.alert(issue.reason === "denied" ? "Location permission needed" : "Location unavailable", issue.message);
+      }
+    } finally {
+      clearTimeout(fallback);
+      showMap();
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!mapFocused || !appIsActive || mapSuspended) return;
+    void locate(false);
+    return () => locationRequest.current?.abort();
+  }, [appIsActive, locate, mapFocused, mapSuspended]);
 
   async function refreshStopsInView() {
     if (stopLayerLoadingRef.current) return;
@@ -2042,6 +2018,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
       latitudeDelta: Math.max(Math.abs(stop.lat - entrance.lat) * 2.8, 0.0035),
       longitudeDelta: Math.max(Math.abs(stop.lng - entrance.lng) * 2.8, 0.0035),
     };
+    hasUserInteractedRef.current = true;
     setRegion(nextRegion);
     recomputeClusters(nextRegion);
 
@@ -2255,6 +2232,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
       latitudeDelta: Math.max(region.latitudeDelta * 0.35, 0.01),
       longitudeDelta: Math.max(region.longitudeDelta * 0.35, 0.01),
     };
+    hasUserInteractedRef.current = true;
     setRegion(next);
     mapRef.current?.animateToRegion(next, options?.routeOrigin ? 0 : 300);
     recomputeClusters(next);
@@ -2934,6 +2912,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
         longitude: lng,
       };
 
+      hasUserInteractedRef.current = true;
       setRegion(next);
       mapRef.current?.animateToRegion(next, 300);
       setQuery("");
@@ -3212,6 +3191,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
       longitudeDelta: Math.max(region.longitudeDelta * 0.2, 0.0008),
     };
 
+    hasUserInteractedRef.current = true;
     setRegion(next);
     mapRef.current?.animateToRegion(next, 300);
     recomputeClusters(next);
@@ -3757,7 +3737,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
               recomputeClusters(r);
             }, 120);
           }}
-          showsUserLocation={mapFocused && appIsActive}
+          showsUserLocation={mapFocused && appIsActive && locationGranted === true}
           onPress={(e) => {
             Keyboard.dismiss();
 
@@ -4690,7 +4670,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
               <>
                 <AppButton
                   accessibilityLabel="Center map on my location"
-                  onPress={centerOnMe}
+                  onPress={() => void locate(true)}
                   size="icon"
                   style={styles.mapControlIconButton}
                   variant="tertiary"

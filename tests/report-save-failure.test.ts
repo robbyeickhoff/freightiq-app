@@ -86,7 +86,7 @@ function harness() {
     Keyboard: { dismiss() {} },
     Alert: { alert: (...args: string[]) => alerts.push(args) },
     setLoading: (value: boolean) => busy.push(value),
-    saveStopChange: async (_kind: string, _stopId: string, _title: string, fields: Record<string, unknown>) => {
+    saveStopChange: async (_userId: string, _kind: string, _stopId: string, _title: string, fields: Record<string, unknown>) => {
       writes++;
       queuedReport = fields;
       if (state.missing || state.writeFailure) throw new Error("Local save failed.");

@@ -1,3 +1,4 @@
+import { traceNavigation } from "@/utils/navigation-trace";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import * as Linking from "expo-linking";
@@ -99,6 +100,16 @@ function HomeArrivalNotice() {
 }
 
 function RootNavigator() {
+  useEffect(() => {
+    traceNavigation("startup");
+    const state = AppState.addEventListener("change", value => {
+      if (value === "active") traceNavigation("foreground");
+      else if (value === "inactive" || value === "background") traceNavigation(value);
+    });
+    const warning = AppState.addEventListener("memoryWarning", () => traceNavigation("memory-warning"));
+    return () => { state.remove(); warning.remove(); };
+  }, []);
+
   const pathname = usePathname();
   const startupPathnameRef = useRef(pathname);
   const router = useRouter();
@@ -503,6 +514,9 @@ function RootNavigator() {
     if (!initialRouteName) return;
 
     const { data: authSubscription } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT") traceNavigation("signed-out");
+      if (event === "TOKEN_REFRESHED") traceNavigation("session-renewed");
+      if (event === "SIGNED_IN" || event === "USER_UPDATED") traceNavigation("account-event");
       if (event === "SIGNED_IN" && session) {
         void clearOfflinePrivateNotesForOtherAccount(session.user.id).catch(() => {});
       }

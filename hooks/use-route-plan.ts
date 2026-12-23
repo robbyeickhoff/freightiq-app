@@ -1,3 +1,4 @@
+import { foregroundLocation } from "@/utils/foreground-location";
 import Constants from "expo-constants";
 import * as Location from "expo-location";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -30,9 +31,9 @@ export function useRoutePlan(stops: TodayRouteStop[], enabled = true) {
     }, 30000);
     void (async () => {
       try {
-        const permission = await Location.requestForegroundPermissionsAsync();
-        if (!permission.granted) throw new Error("Allow location access to calculate your route.");
-        const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+        const location = await foregroundLocation({
+          signal: controller.signal, accuracy: Location.Accuracy.High, prompt: true,
+        });
         if (!current || controller.signal.aborted) return;
         const plan = await calculateRoutePlan(location.coords, latest.current, Constants.expoConfig?.extra?.mapboxPublicToken ?? "", controller.signal);
         if (current) setResult({ signature, plan });

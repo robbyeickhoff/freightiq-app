@@ -1,3 +1,6 @@
+import { useTodayRoute } from "@/context/todays-route-context";
+import { withinDeadline } from "@/utils/offline-session";
+import { traceNavigation } from "@/utils/navigation-trace";
 import { useDisclosureScroll } from "@/hooks/use-disclosure-scroll";
 import { displayStopName } from "@/utils/address-display";
 import { operationsScreenPaths } from "@/utils/operations-screen-paths";
@@ -101,6 +104,13 @@ function officialSourceShortLabel(source: "cotrip" | "udot" | "mdt") {
 }
 
 export default function OperationsBoardScreen() {
+  // Use the same protected account as Today’s Route, even during offline recovery.
+  // Remount on account change so another driver never inherits the visible list.
+  const { userId } = useTodayRoute();
+  return <DriverBoard key={userId ?? "none"} userId={userId ?? ""} />;
+}
+
+function DriverBoard({ userId }: { userId: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const paths = operationsScreenPaths(pathname);
@@ -109,7 +119,18 @@ export default function OperationsBoardScreen() {
   const { fontScale, height: windowHeight } = useWindowDimensions();
   const largeText = fontScale >= 1.5;
   const params = useLocalSearchParams<{ area?: string }>();
-  const [userId, setUserId] = useState("");
+  const returning = useRef(false);
+  const loadGeneration = useRef(0);
+  useFocusEffect(useCallback(() => {
+    returning.current = false;
+    return () => { ++loadGeneration.current; };
+  }, []));
+  function returnToNavigation() {
+    if (returning.current) return;
+    returning.current = true;
+    traceNavigation("board-back");
+    router.back();
+  }
   const areaChosenManually = useRef(false);
   const [area, setArea] = useState(() => legacyAreaToScope(params.area ?? ""));
   const [directory, setDirectory] = useState<OperationsAreaDirectory | null>(null);
@@ -189,22 +210,21 @@ export default function OperationsBoardScreen() {
   const officialHealthMessage = officialFeedHealthNotice(officialHealth, source);
 
   useEffect(() => {
-    void supabase.auth.getUser().then(async ({ data }) => {
-      const id = data.user?.id ?? "";
-      setUserId(id);
-      if (id) {
-        const [preference, recent] = await Promise.all([
-          params.area ? Promise.resolve(null) : readOperationsPreference(id),
-          readRecentOperationsAreas(id),
-        ]);
-        if (!params.area && !areaChosenManually.current) {
-          const savedArea = legacyAreaToScope(preference ?? "");
-          setArea((current) => paths.overNavigation ? current || savedArea : savedArea);
-        }
-        setRecentAreaIds(recent);
+    if (!userId) return;
+    let current = true;
+    void Promise.all([
+      params.area ? Promise.resolve(null) : readOperationsPreference(userId),
+      readRecentOperationsAreas(userId),
+    ]).then(([preference, recent]) => {
+      if (!current) return;
+      if (!params.area && !areaChosenManually.current) {
+        const saved = legacyAreaToScope(preference ?? "");
+        setArea(previous => paths.overNavigation ? previous || saved : saved);
       }
-    });
-  }, [params.area, paths.overNavigation]);
+      setRecentAreaIds(recent);
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [userId, params.area, paths.overNavigation]);
   useEffect(() => {
     let active = true;
     void readOperationsAreaDirectory().then((result) => {
@@ -250,8 +270,14 @@ export default function OperationsBoardScreen() {
   const load = useCallback(
     async (silent = false, mayPublish: () => boolean = () => true) => {
       const epoch = operationsReadEpoch();
-      const isCurrent = () => mayPublish() && epoch === operationsReadEpoch();
+      const generation = ++loadGeneration.current;
+      const isCurrent = () => generation === loadGeneration.current && mayPublish() && epoch === operationsReadEpoch();
       if (!userId || !area) {
+        if (!userId) traceNavigation("board-no-driver");
+        setLoadError(true);
+        setLoadErrorMessage(userId ? "Choose an area to see conditions." : "Waiting for your driver account. Conditions unavailable.");
+        setOfflineAt(null);
+        setCanPost(false);
         setUpdates([]);
         setOfficial([]);
         setLoading(false);
@@ -259,44 +285,52 @@ export default function OperationsBoardScreen() {
         return;
       }
       if (!silent) setLoading(true);
-      const [board, officialBoard, access, ownHistory] = await Promise.all([
-        history
-          ? supabase.rpc("get_owned_operations_history_v1", { p_area_slug: null })
-          : readActiveOperationsScope(area, isCurrent),
-        history
-          ? Promise.resolve({ data: [], health: {}, error: null })
-          : readOfficialConditionsForScope(area, source),
-        supabase.rpc("can_post_operations_update"),
-        supabase.rpc("get_owned_operations_history_v1", {
-          p_area_slug: null,
-        }),
+      // Bound each read separately. A stalled posting check must not discard live conditions.
+      const deadline = Date.now() + 8000;
+      const bounded = <T,>(read: PromiseLike<T>) =>
+        withinDeadline(Promise.resolve(read), deadline).catch(() => null);
+      const owned = bounded(supabase.rpc("get_owned_operations_history_v1", { p_area_slug: null }));
+      const [currentBoard, officialBoard, access, ownHistory] = await Promise.all([
+        history ? owned : bounded(readActiveOperationsScope(area, isCurrent)),
+        history ? null : bounded(readOfficialConditionsForScope(area, source)),
+        bounded(supabase.rpc("can_post_operations_update")),
+        owned,
       ]);
       if (!isCurrent()) return;
+      const board = currentBoard ?? {
+        data: null, error: { message: "Couldn’t refresh conditions. Try again." },
+      };
+      if (!currentBoard) traceNavigation("board-timeout");
       if (board.error) {
         const message = history
           ? "Could not refresh My Updates. Please try again."
           : board.error.message;
         setLoadErrorMessage(message);
-        const cached = await readOperationsCache(userId, area, history);
+        const cached = await readOperationsCache(userId, area, history).catch(() => null);
         if (!isCurrent()) return;
+        traceNavigation(cached ? "board-saved" : "board-unavailable");
         if (cached) {
           setUpdates(cached.updates);
           setOfflineAt(cached.savedAt);
           setLoadError(true);
         } else {
           setLoadError(true);
-          if (!silent) Alert.alert("Operations unavailable", message);
+          setUpdates([]);
+          setOfflineAt(null);
+          if (!silent && !paths.overNavigation) Alert.alert("Operations unavailable", message);
         }
       } else {
+        if (!silent) traceNavigation("board-current");
         const rows = (Array.isArray(board.data) ? board.data : []) as OperationsUpdate[];
         setUpdates(rows);
         setOfflineAt(null);
         setLoadError(false);
-        await writeOperationsCache(userId, area, history, rows);
+        await writeOperationsCache(userId, area, history, rows).catch(() => undefined);
+        if (!isCurrent()) return;
         void refreshDrivingSnapshot(userId).catch(() => undefined);
       }
       if (!history) {
-        if (!officialBoard.error && officialBoard.data) {
+        if (officialBoard && !officialBoard.error && officialBoard.data) {
           setOfficial(officialBoard.data);
           setOfficialHealth(officialBoard.health);
           setOfficialLoadError(false);
@@ -307,22 +341,23 @@ export default function OperationsBoardScreen() {
         }
       }
       if (!isCurrent()) return;
-      setCanPost(access.data === true);
-      if (!ownHistory.error) {
+      setCanPost(access?.data === true);
+      if (ownHistory && !ownHistory.error) {
         const ownUpdates = (
           Array.isArray(ownHistory.data) ? ownHistory.data : []
         ) as OperationsUpdate[];
         const snapshot = buildOperationsStatusSnapshot(ownUpdates);
-        const previous = await readOperationsStatusSnapshot(userId);
+        const previous = await readOperationsStatusSnapshot(userId).catch(() => null);
         if (!isCurrent()) return;
         const notice = findOperationsStatusNotice(previous, ownUpdates);
         if (notice) Alert.alert("Operations update changed", notice.message);
-        await writeOperationsStatusSnapshot(userId, snapshot);
+        await writeOperationsStatusSnapshot(userId, snapshot).catch(() => undefined);
+        if (!isCurrent()) return;
       }
       setLoading(false);
       setRefreshing(false);
     },
-    [area, history, source, userId],
+    [area, history, source, userId, paths.overNavigation],
   );
   useFocusEffect(
     useCallback(() => {
@@ -460,7 +495,7 @@ export default function OperationsBoardScreen() {
   const controls = (
     <View key={`controls-${fontScale}`} style={styles.controls}>
       {paths.overNavigation ? (
-        <Pressable onPress={() => router.back()} accessibilityRole="button" style={styles.navigationBack}>
+        <Pressable onPress={returnToNavigation} accessibilityRole="button" style={styles.navigationBack}>
           <Text style={[styles.back, { color: colors.accentStrong }]}>‹ Navigation</Text>
         </Pressable>
       ) : null}
@@ -1046,14 +1081,14 @@ export default function OperationsBoardScreen() {
           ) : loadError ? null : (
             <AppCard contentStyle={styles.emptyCard}>
               <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-                All clear for now
+                {history ? "No updates yet" : officialLoadError && source !== "drivers" ? "Official conditions unavailable" : "No matching reports"}
               </Text>
               <Text style={[styles.emptyBody, { color: colors.textSecondary }]}>
                 {history
                   ? "You haven’t posted an update in the last seven days."
-                  : ["official", "cotrip", "udot", "mdt"].includes(source) && officialLoadError
+                  : source !== "drivers" && officialLoadError
                     ? "Official road data could not be loaded. Pull down to try again."
-                    : "No active driver updates have been reported for this area."}
+                    : "No reports match the selected area and filters."}
               </Text>
             </AppCard>
           )

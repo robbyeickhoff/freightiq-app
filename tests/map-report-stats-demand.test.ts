@@ -158,9 +158,7 @@ test("Show Stops displays 500 pins and a pending local stop without fetching any
       requests.push(ids);
       return [];
     },
-    supabase: {
-      auth: { getSession: async () => ({ data: { session: { user: { id: "driver" } } } }) },
-    },
+    startupRecovery: { localDriver: () => "driver" },
     loadStopChanges: async () => [
       { kind: "create", stopId: "pending", payload: { lat: 39, lng: -108 } },
     ],

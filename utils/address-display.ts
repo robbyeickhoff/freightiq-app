@@ -43,7 +43,20 @@ export function displayRouteEndpointAddress(address: string): string {
   );
 }
 
-export function displayRouteStreet(address: string): string {
+// A manifest may put the unit on its own line before the numbered street.
+// Reorder only the display copy, keeping the town and postal code for full rows.
+export function displayRouteAddress(address: string): string {
+  const leading = address.trim().match(
+    /^(unit|suite|ste|apt|apartment|#)\.?\s*([a-z0-9][a-z0-9/-]*)(?:\s*[,\n]\s*|\s+)(\d[^,\n]*[ \t]+[^,\n\s]+)([,\n][\s\S]*)?$/i,
+  );
+  if (!leading) return abbreviateAddress(address);
+  const [, kind, number, street, rest] = leading;
+  const label = kind === "#" ? "#" : kind[0].toUpperCase() + kind.slice(1).toLowerCase() + " ";
+  return abbreviateRoadText(street.trim()) + " · " + label + number + (rest ?? "");
+}
+
+export function displayRouteStreet(value: string): string {
+  const address = displayRouteAddress(value);
   // Older saved addresses can use a period before the town or omit the comma after a unit.
   const [street, second, region] = address.split(/[,\n]/).map((part) => part.trim());
   const stateAndZip = /^[a-z][a-z ]+\s+\d{5}(?:-\d{4})?$/i;

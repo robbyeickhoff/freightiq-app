@@ -1,14 +1,16 @@
+import { traceNavigation } from "@/utils/navigation-trace";
 import { useDisclosureScroll } from "@/hooks/use-disclosure-scroll";
 import { useMapSuspension } from "@/hooks/use-map-suspension";
 import { useManifestAccess } from "@/utils/use-manifest-access";
 import { useManifestDraftSummary } from "@/utils/use-manifest-draft-summary";
-import { abbreviateAddress, displayRouteStreet, displayStopName } from "@/utils/address-display";
+import { displayRouteAddress, displayRouteStreet, displayStopName } from "@/utils/address-display";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import type { BottomTabNavigationProp } from "expo-router/js-tabs";
 import { useIsFocused, useNavigation, type ParamListBase } from "expo-router/react-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Alert,
   Modal,
   ScrollView,
@@ -99,7 +101,7 @@ function RouteOverviewMap({
 
 function compactAddress(address: string) {
   return (
-    abbreviateAddress(address)
+    displayRouteAddress(address)
       .replace(/,\s*United States$/i, "")
       .replace(/\s+United States$/i, "")
       .trim() || "No address saved"
@@ -107,7 +109,7 @@ function compactAddress(address: string) {
 }
 
 function routeStreet(address: string) {
-  return displayRouteStreet(compactAddress(address));
+  return displayRouteStreet(address) || "No address saved";
 }
 
 type CoreIntelReportRow = {
@@ -361,6 +363,9 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
 
     const controller = new AbortController();
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const firstRetry = 1500;
+    let retryDelay = firstRetry;
+    let retryPending = false;
     let pendingKey: string | undefined;
     async function readPendingCreates() {
       const changes = userId ? await loadStopChanges(userId) : [];
@@ -374,7 +379,9 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         }
       }).catch(() => undefined);
     });
-    async function refreshRouteDetails(retryTransientFailure: boolean) {
+    async function refreshRouteDetails() {
+      if (controller.signal.aborted) return;
+      retryPending = false;
       try {
         const pending = await readPendingCreates();
         if (controller.signal.aborted) return;
@@ -389,23 +396,39 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
           lng: Number(row.lng),
           name: row.name,
         }));
+        setRouteReadError(null);
         const found = new Set(rows.map(row => row.id));
         setMissingCloudStopIds(new Set(ids.filter(id => !found.has(id) && !pending.has(id))));
         void refreshStops(rows).catch(() => undefined);
       } catch (error) {
         if (controller.signal.aborted) return;
-        const transient = error instanceof FreightIqReadError &&
-          ["FREIGHTIQ_READ_ABORTED", "FREIGHTIQ_READ_UNAVAILABLE", "57014", "PGRST003"].includes(error.code);
-        if (transient && retryTransientFailure) {
-          retryTimer = setTimeout(() => void refreshRouteDetails(false), 1500);
+        const code = error instanceof FreightIqReadError ? error.code : "";
+        const unavailable = code === "FREIGHTIQ_READ_UNAVAILABLE" || code === "FREIGHTIQ_READ_ABORTED";
+        const serverBusy = code === "57014" || code === "PGRST003";
+        if (unavailable || (serverBusy && retryDelay === firstRetry)) {
+          if (retryDelay > firstRetry) {
+            setRouteReadError("Showing saved route details. We’ll retry the update automatically.");
+          }
+          retryPending = true;
+          if (AppState.currentState === "active") {
+            retryTimer = setTimeout(refreshRouteDetails, retryDelay);
+          }
+          retryDelay = Math.min(retryDelay * 3, 30000);
           return;
         }
         setRouteReadError(freightIqReadMessage(error, "Could not refresh stop information."));
       }
     }
 
-    void refreshRouteDetails(true);
+    // Retry only a failed refresh while this route is visible. Never treat a
+    // failed read as evidence that a saved stop has been removed.
+    const appState = AppState.addEventListener("change", state => {
+      clearTimeout(retryTimer);
+      if (state === "active" && retryPending) void refreshRouteDetails();
+    });
+    void refreshRouteDetails();
     return () => {
+      appState.remove();
       controller.abort();
       unsubscribe();
       clearTimeout(retryTimer);
@@ -837,7 +860,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Stop ${index + 1}, ${item.name}${locked ? ", active stop, fixed position" : ", move to position"}`}
+        accessibilityLabel={`Stop ${index + 1}, ${item.name}, ${routeStreet(item.address)}${locked ? ", active stop, fixed position" : ", move to position"}`}
         accessibilityHint="Tap to choose a position, or hold to drag"
         disabled={locked || sequenceSaving}
         onPress={() => setPositionStopId(item.id)}
@@ -848,7 +871,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         <Text style={[styles.sequenceNumber, { color: colors.accentStrong }]}>{index + 1}</Text>
         <View style={{ flex: 1, gap: 2 }}>
           <Text numberOfLines={1} style={[styles.sequenceName, { color: colors.textPrimary }]}>{displayStopName(item.name)}</Text>
-          <Text numberOfLines={1} style={[styles.sequenceStreet, { color: colors.textSecondary }]}>{locked ? "Active stop · fixed position" : compactAddress(item.address).split(",")[0]}</Text>
+          <Text numberOfLines={2} style={[styles.sequenceStreet, { color: colors.textSecondary }]}>{locked ? "Active stop · fixed position" : routeStreet(item.address)}</Text>
         </View>
         <Text style={{ color: colors.textSecondary, fontSize: 24 }}>{locked ? "•" : "≡"}</Text>
       </Pressable>
@@ -1297,7 +1320,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
                           {displayStopName(nextStop.name)}
                         </Text>
                         <Text
-                          numberOfLines={usesAccessibilityLayout ? 2 : 1}
+                          numberOfLines={usesAccessibilityLayout ? 3 : 2}
                           style={[styles.nextStopAddress, { color: colors.textSecondary }]}
                         >
                           {compactAddress(nextStop.address)}
@@ -1621,7 +1644,10 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         <OperationsDrivingAlertControl origin="route" menuOnly />
         <AppButton size="compact" disabled={navigationLaunching || !isReady} style={styles.executionAction} onPress={() => {
           if (route.execution.status === "active" && nextStop) {
-            if (hasEmbeddedNavigation) router.push("/active-navigation");
+            if (hasEmbeddedNavigation) {
+              traceNavigation("route-resume");
+              router.push("/active-navigation");
+            }
             else void launchStop(nextStop);
             return;
           }

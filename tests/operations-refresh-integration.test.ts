@@ -36,7 +36,11 @@ test("My Updates hides raw connection errors while retaining cached posts and st
       let writes = 0;
       const context = vm.createContext({
         history,
+        paths: { overNavigation: false },
         userId: "fictional",
+        loadGeneration: { current: 0 },
+        traceNavigation: () => {},
+        withinDeadline: (request: Promise<unknown>) => request,
         area: "grand-junction",
         source: "all",
         Promise,
@@ -87,8 +91,8 @@ test("My Updates hides raw connection errors while retaining cached posts and st
       await vm.runInContext("load(false)", context);
       assert.equal(state.message, expected);
       assert.equal(state.alert, cached ? undefined : expected);
-      assert.equal(state.posts, cached ? posts : undefined);
-      assert.equal(state.offlineAt, cached ? "saved-time" : undefined);
+      assert.deepEqual(Array.from(state.posts as unknown[]), cached ? posts : []);
+      assert.equal(state.offlineAt, cached ? "saved-time" : null);
       assert.equal(state.error, true);
       assert.equal(state.loading, false);
       assert.equal(state.refreshing, false);

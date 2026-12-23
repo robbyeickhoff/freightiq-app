@@ -351,6 +351,7 @@ async function authListener(pathname = "/active-navigation", overrides = {}) {
     cleared = false;
   const routes = [];
   const env = {
+    traceNavigation: noop,
     supabase: {
       auth: {
         onAuthStateChange(fn) {
@@ -583,7 +584,7 @@ for (const os of ["ios", "android"]) {
     });
     t.after(() => data.subscription.unsubscribe());
     const env = {
-      supabase: { auth }, Platform: { OS: os }, pathname: "/active-navigation",
+      traceNavigation: noop, supabase: { auth }, Platform: { OS: os }, pathname: "/active-navigation",
       AppState: { addEventListener: (_, fn) => { resume = fn; } },
       backgroundStartedAtRef: ref(), appLockBackgroundTimeoutRef: { current: 60000 },
       appLockUserIdRef: { current: id }, isAppLockEnabledRef: { current: true },

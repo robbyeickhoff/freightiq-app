@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { readNavigationTrace } from "@/utils/navigation-trace";
 import { router } from "expo-router";
 import { Alert, Linking, ScrollView, StyleSheet, Text } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -13,6 +15,17 @@ const SUPPORT_EMAIL_URL = "mailto:hello@freightiqapp.com";
 
 export default function ContactSupportScreen() {
   const { colors } = useAppTheme();
+  const [history, setHistory] = useState<string | null>(null);
+  async function toggleHistory() {
+    if (history !== null) {
+      setHistory(null);
+      return;
+    }
+    const rows = await readNavigationTrace();
+    setHistory(rows.reverse().map(({ at, event }) =>
+      `${new Date(at).toLocaleTimeString()}  ${event.replaceAll("-", " ")}`
+    ).join("\n") || "No recent events available.");
+  }
 
   async function openSupportDestination(url: string, destination: string) {
     try {
@@ -72,6 +85,19 @@ export default function ContactSupportScreen() {
           >
             Email FreightIQ
           </AppButton>
+        </AppCard>
+        <AppCard style={styles.panel} contentStyle={styles.card}>
+          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>Navigation diagnostics</Text>
+          <Text style={[styles.cardCopy, { color: colors.textSecondary }]}>
+            Recent app events on this device, newest first. Nothing is sent to support.
+          </Text>
+          <AppButton size="compact" variant="secondary" style={[styles.action, { borderColor: colors.accentStrong }]}
+            onPress={() => void toggleHistory()}>
+            {history === null ? "View Recent Events" : "Hide Events"}
+          </AppButton>
+          {history !== null ? (
+            <Text selectable style={[styles.cardCopy, { color: colors.textPrimary }]}>{history}</Text>
+          ) : null}
         </AppCard>
       </ScrollView>
     </SafeAreaView>

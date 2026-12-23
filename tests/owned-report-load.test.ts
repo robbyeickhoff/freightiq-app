@@ -48,6 +48,7 @@ function harness() {
   const alerts: unknown[][] = [];
   const sandbox: Record<string, any> = {
     sessionUserId: "me",
+    startupRecovery: { offline: () => false, localDriver: () => sandbox.sessionUserId },
     stopId: "stop",
     reportLoadRequestRef: { current: 0 },
     entranceLoadRequestRef: { current: 0 },

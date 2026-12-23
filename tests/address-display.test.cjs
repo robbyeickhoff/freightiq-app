@@ -49,3 +49,17 @@ test('state-named streets retain their names in shared address display',()=>{
   assert.ok(!fs.readFileSync(file,'utf8').includes('replace(/\\bColorado\\b/'), file+' must not replace street-name words globally');
  }
 });
+
+test('unit-first delivery labels retain the street in sequence, route and guidance', () => {
+ const {displayRouteStreet,displayRouteAddress} = c.exports;
+ for(const separator of [', ', '\n', ' ']) {
+  const address = 'UNIT 1A'+separator+'620 Mountain Village Boulevard, Mountain Village, CO 81435';
+  assert.equal(displayRouteStreet(address),'620 Mountain Village Blvd · Unit 1A');
+  assert.equal(displayRouteAddress(address),'620 Mountain Village Blvd · Unit 1A, Mountain Village, CO 81435');
+ }
+ assert.equal(displayRouteStreet('UNIT 1A, 620 MOUNTAIN VILLAGE BLVD, MOUNTAIN VILLAGE, CO 81435'),'620 MOUNTAIN VILLAGE BLVD · Unit 1A');
+ assert.equal(displayRouteStreet('Suite C, 780 Vance Drive, Telluride, CO 81435'),'780 Vance Dr · Suite C');
+ assert.equal(displayRouteStreet('#2, 120 North Main Street, Ouray, CO 81427'),'120 N Main St · #2');
+ assert.equal(displayRouteStreet('620 Mountain Village Blvd, Unit 1B, Mountain Village, CO 81435'),'620 Mountain Village Blvd, Unit 1B');
+ assert.equal(displayRouteStreet('UNIT 1A, Mountain Village, CO 81435'),'UNIT 1A');
+});

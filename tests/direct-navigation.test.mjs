@@ -63,8 +63,8 @@ test('starting and ending a map trip never starts or ends Today’s Route', asyn
     assert.equal(choice, 'request|2');
     const endingNavigation = { current: false };
     let isEnding = false;
-    const stop = new Function('keptPickup','directDestination','endExecution','router','save','endingNavigation','setIsEnding', `return (${stopCallback});`)(
-      false, direct, async () => ended++, { back: () => backed++ }, save, endingNavigation, value => { isEnding = value; });
+    const stop = new Function('keptPickup','directDestination','endExecution','router','save','endingNavigation','setIsEnding','traceNavigation', `return (${stopCallback});`)(
+      false, direct, async () => ended++, { back: () => backed++ }, save, endingNavigation, value => { isEnding = value; }, () => {});
     stop(); await pending;
     assert.equal(endingNavigation.current, true);
     assert.equal(isEnding, true);
@@ -84,6 +84,7 @@ function routeExit(endExecution, overrides = {}) {
   }).outputText;
   const result = { backs: 0, errors: 0, busy: false, ending: false };
   const bindings = {
+    navigation: { isFocused: () => true }, traceNavigation: () => {},
     guidanceStarted: false, keptPickup: false, clearOnStart: { current: null }, ...overrides,
     savingRef: { current: false }, endingNavigation: { current: false },
     setBusy: value => { result.busy = value; }, setIsEnding: value => { result.ending = value; },
@@ -406,7 +407,7 @@ test('Home Base guidance closes once on unlock and cannot pop a different screen
     } };
     const context = {
       DeviceEventEmitter: { emit(name) { assert.equal(name, 'freightiq:arrived-home'); notices++; } },
-      focused: true, routePlanOpen: false, arrivedHomeTrip: 'trip', request: { id: 'trip' },
+      traceNavigation() {}, focused: true, routePlanOpen: false, arrivedHomeTrip: 'trip', request: { id: 'trip' },
       directDestination: {}, busy: false, homeBase: true, endingNavigation: { current: false },
       setIsEnding() {}, router: { back: () => backs++ }, AppState,
       useEffect: callback => { cleanup = callback(); }, ...override,
@@ -446,4 +447,15 @@ test('address preview offers compact navigation and creation, and only offers Ad
   assert.deepEqual(render(null, true, false), existing);
   assert.deepEqual(render(null, false, false), available);
   assert.deepEqual(render(null, true, true), available);
+});
+
+test('a native close behind Operations does not pop the board', () => {
+  let retries = 0;
+  const exit = routeExit(() => assert.fail('unexpected end'), {
+    navigation: { isFocused: () => false },
+    setRetry: update => { retries = update(retries); },
+  });
+  exit.closed();
+  assert.equal(exit.result.backs, 0);
+  assert.equal(retries, 1);
 });
