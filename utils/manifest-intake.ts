@@ -253,6 +253,38 @@ function oneNameEdit(a: string, b: string): boolean {
   }
   return edits + Number(i < a.length || j < b.length) <= 1;
 }
+// Suggestions only. Never broaden delivery identity or saved-stop matching.
+export function manifestDuplicateSuggestions(stops: ManifestStop[]) {
+  const suggestions = new Map<string, ManifestStop>();
+  const byAddress = new Map<string, ManifestStop[]>();
+  for (const stop of stops) {
+    if (stop.excluded || stop.keepSeparate || !stop.name.trim() ||
+        !/^\d/.test(normalizeManifestStreet(stop.street)) || !stop.city.trim() || !stop.state.trim()) continue;
+    const key = normalizeManifestAddress(manifestAddress(stop));
+    const prior = byAddress.get(key) ?? [];
+    const match = prior.find(other => {
+      if (other.resolution?.freightIqStop && stop.resolution?.freightIqStop &&
+          other.resolution.id !== stop.resolution.id) return false;
+      const a = normalizeSavedMatchName(other.name).split(" ");
+      const b = normalizeSavedMatchName(stop.name).split(" ");
+      if (a.length !== b.length || a.length < 2) return false;
+      const changes = a.filter((word, i) => word !== b[i]);
+      if (changes.length !== 1) return false;
+      const index = a.findIndex((word, i) => word !== b[i]);
+      const left = a[index], right = b[index];
+      // Printed "rn" can look like "m" (Pasternak / Pastemak).
+      return /^[a-z]{5,}$/.test(left) && /^[a-z]{5,}$/.test(right) &&
+        (oneNameEdit(left, right) || left.replaceAll("rn", "m") === right.replaceAll("rn", "m"));
+    });
+    if (match) {
+      suggestions.set(match.id, stop);
+      prior.splice(prior.indexOf(match), 1);
+    } else prior.push(stop);
+    byAddress.set(key, prior);
+  }
+  return suggestions;
+}
+
 function normalizeSavedMatchName(value: string): string {
   return normalizeManifestName(withoutNameApostrophes(value));
 }
@@ -475,6 +507,29 @@ function manifestCandidateAddress(candidate: ManifestCandidate) {
     region,
     postalCode: manifestPostalCode(postal?.[1] ?? ""),
   };
+}
+
+// Optional Intel only. A different unit must never become a delivery choice here.
+export function manifestSameAddressIntel(stop: ManifestStop) {
+  if (stop.excluded || !stop.resolution || stop.resolution.freightIqStop || manifestNeedsReview(stop)) return [];
+  const unit = manifestUnit(stop.street);
+  const street = normalizeManifestStreet(stop.street).split(" unit ")[0];
+  const region = normalizeManifestRegion(stop.state);
+  const postal = manifestPostalCode(stop.postalCode);
+  const town = manifestTown(stop.city);
+  if (!unit || !street || !region) return [];
+
+  const seen = new Set<string>();
+  return stop.candidates.flatMap(candidate => {
+    if (!candidate.freightIqStop || !candidate.id || seen.has(candidate.id) || !validManifestCoordinate(candidate)) return [];
+    const saved = manifestCandidateAddress(candidate);
+    if (!saved || saved.region !== region || saved.street.split(" unit ")[0] !== street) return [];
+    const otherUnit = manifestUnit(saved.displayStreet);
+    if (!otherUnit || otherUnit === unit) return [];
+    if (postal && saved.postalCode ? postal !== saved.postalCode : !town || town !== manifestTown(saved.city)) return [];
+    seen.add(candidate.id);
+    return [{ candidate, unit: otherUnit.toUpperCase() }];
+  });
 }
 
 export function manifestSavedStopComparison(stop: ManifestStop, candidate: ManifestCandidate) {
@@ -788,13 +843,23 @@ export function splitManifestStop(stop: ManifestStop): ManifestStop[] {
   }));
 }
 export function mergeManifestStops(left: ManifestStop, right: ManifestStop): ManifestStop {
+  // A merge confirms shipment grouping only. Keep shared suggestions, never a selection.
+  const sameAddress = !left.resolution && !right.resolution &&
+    [left, right].every(stop => stop.street.trim() && stop.city.trim() && stop.state.trim()) &&
+    manifestUnit(left.street) === manifestUnit(right.street) &&
+    normalizeManifestAddress(manifestAddress(left)) === normalizeManifestAddress(manifestAddress(right));
+  const rightChoices = sameAddress ? manifestReviewChoices(right) : [];
+  const candidates = rightChoices.length ? manifestReviewChoices(left).filter(candidate =>
+    candidate.freightIqStop && candidate.id && rightChoices.some(other =>
+      other.freightIqStop && other.id === candidate.id)
+  ) : [];
   return {
     ...left,
     shipments: [...left.shipments, ...right.shipments],
     reviewed: false,
     resolution: undefined,
-    candidates: [],
-    issue: "Check the combined delivery, then find its location.",
+    candidates,
+    issue: candidates.length ? undefined : "Check the combined delivery, then find its location.",
     confirmedSavedStop: undefined,
   };
 }

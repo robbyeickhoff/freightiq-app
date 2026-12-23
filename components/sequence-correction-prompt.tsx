@@ -79,7 +79,7 @@ function ReasonGrid({ reasons, disabled, onToggle }: {
 
 const explanations = {
   "Save for Me": "Remember this preference on this phone for future routes with similar stops. It stays private.",
-  "Send for Review": "Suggest this order to FreightIQ. Other drivers can benefit if it’s approved. Sending it won’t change anyone else’s route today.",
+  "Send for Review": "Send your order, reasons and exact wording to FreightIQ for private review. Leave out personal details and access codes. Other drivers can benefit if the rule is approved.",
   "Today Only": "Keep this order for today. This won’t save a preference or send anything for review.",
   "Send Reasons for Review": "Send your order and reasons to FreightIQ for review. There’s no rule to save on this phone.",
 };

@@ -465,11 +465,23 @@ test('one 25-stop change fits a single personal rule and survives reload',async(
 
 test('two-stop route and filtered pair can be reported without directional evidence',async()=>{
   const writes=[],exports={};
-  const supabase={from:table=>({upsert:row=>({abortSignal:async()=>{
-    assert.equal(table,'route_learning_reports');
-    writes.push(row);
-    return {error:null};
-  }})})};
+  let retry = false;
+  const supabase={from:table=>({
+    upsert:(row,options)=>({select:field=>({abortSignal:async()=>{
+      assert.equal(table,'route_learning_reports');
+      assert.equal(options.ignoreDuplicates,true);
+      assert.equal(field,'submitted_rule_text');
+      if (retry) return {data:[],error:null};
+      writes.push(row);
+      return {data:[{submitted_rule_text:row.submitted_rule_text ?? null}],error:null};
+    }})}),
+    select:field=>({eq:(key,value)=>({abortSignal:()=>({single:async()=>{
+      assert.equal(field,'submitted_rule_text');
+      assert.equal(key,'report_key');
+      assert.equal(value,writes[0].report_key);
+      return {data:{submitted_rule_text:writes[0].submitted_rule_text},error:null};
+    }})})}),
+  })};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('utils/route-learning-pilot.ts','utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS},
   }).outputText,{exports,process:{env:{EXPO_PUBLIC_ROUTE_LEARNING_PILOT:'1'}},
@@ -480,9 +492,18 @@ test('two-stop route and filtered pair can be reported without directional evide
   const record={suggestedIds:ids,chosenIds:chosen,reason:'road-flow',routeKey:'test',recordedAt:'today',
     stops:[{id:'A',lat:39,lng:-108},{id:'B',lat:40,lng:-108}]};
   const signal=new AbortController().signal;
-  assert.ok(await exports.submitPilotCorrection(record,signal,{flow:{}}));
+  const text = "  Driver’s edit — right turn.\nNext road  ";
+  assert.ok(await exports.submitPilotCorrection(record,signal,{flow:{},text}));
+  assert.equal(writes[0].submitted_rule_text,text);
+  retry = true;
+  assert.ok(await exports.submitPilotCorrection(record,signal,{flow:{},text}));
+  await assert.rejects(exports.submitPilotCorrection(record,signal,{text:'Changed'}),/verify submitted wording/);
+  retry = false;
+  for(const invalid of ['  ', 'a'.repeat(301)])
+    await assert.rejects(exports.submitPilotCorrection(record,signal,{text:invalid}),/Invalid rule wording/);
   record.stops[1].lat=39;
   assert.ok(await exports.submitPilotCorrection(record,signal));
+  assert.ok(!('submitted_rule_text' in writes[1]));
   assert.deepEqual([...writes[0].after_cells],[4000,-10800,3900,-10800]);
   assert.deepEqual([...writes[1].manual_after_order],[2,1]);
   assert.equal(await exports.submitPilotCorrection({...record,chosenIds:ids},signal),false);
@@ -490,6 +511,15 @@ test('two-stop route and filtered pair can be reported without directional evide
   assert.equal(writes.length,2);
   for(const row of writes) for(const key of ['candidate_cells','candidate_flow','reviewed_scope'])
     assert.ok(!(key in row));
+  assert.ok(await exports.submitPilotCorrection(record,signal,{text,stopOrder:{}}));
+  assert.equal(writes[2].submitted_rule_text,text);
+  assert.deepEqual([...writes[2].manual_after_order],[2,1]);
+  const triple={...record,suggestedIds:['A','B','C'],chosenIds:['A','C','B'],
+    stops:[...record.stops,{id:'C',lat:38,lng:-108}]};
+  for (const shape of [{stopOrder:{}},{flow:{}},{entry:[1,2],earlier:[3,4],later:[5,6]}]) {
+    assert.ok(await exports.submitPilotCorrection(triple,signal,{...shape,text}));
+    assert.equal(writes.at(-1).submitted_rule_text,text);
+  }
 });
 
 // Exercise the real prompt handlers with local-only storage and review doubles.
@@ -519,7 +549,7 @@ function reviewPrompt(order, ai = true, options = {}) {
     '@/utils/confirmed-sequence-rule-storage': { saveConfirmedSequenceRule: async (_, rule) => {
       calls.push(rule); return options.save ? options.save(rule) : { saved: rule };
     } },
-    '@/utils/route-learning-pilot': { submitPilotCorrection: async record => { calls.push(record); return options.submit ? options.submit(record) : true; } },
+    '@/utils/route-learning-pilot': { submitPilotCorrection: async (record,signal,rule) => { calls.push(record); return options.submit ? options.submit(record,rule) : true; } },
   };
   const file = 'components/sequence-correction-prompt.tsx';
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
@@ -667,7 +697,11 @@ test('personal save is remembered per driver and never submits a report', async 
 test('review always offers the default personal copy and honors opt-out', async () => {
   const hints = new Map();
   for (const save of [true, false]) {
-    const { press, find, calls } = await openDraft({ hints });
+    let submitted;
+    const { press, find, calls } = await openDraft({ hints, submit: (record,rule) => {
+      submitted = rule.text;
+      return true;
+    } });
     find('Why you changed the order').onChangeText('Edited order');
     await press('Send for Review');
     assert.equal(find(copyLabel).checked, true);
@@ -679,6 +713,7 @@ test('review always offers the default personal copy and honors opt-out', async 
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(calls.length, save ? 2 : 1);
     assert.ok(calls[0].chosenIds);
+    assert.equal(submitted,'Edited order');
     if (save) assert.equal(calls[1].text, 'Edited order');
   }
 });

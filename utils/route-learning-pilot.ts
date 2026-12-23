@@ -21,6 +21,9 @@ export async function readPilotPreferences(signal: AbortSignal): Promise<ScopedR
 
 export async function submitPilotCorrection(record: CorrectionReviewRecord, signal: AbortSignal, candidate?: ConfirmedSequenceRule) {
   if (!routeLearningPilotEnabled) return false;
+  const wording = candidate?.text;
+  if (candidate && (!wording?.trim() || wording.length > 300))
+    throw new Error("Invalid rule wording");
   const positions = new Map(record.suggestedIds.map((id, index) => [id, index + 1]));
   const chosenPositions = record.chosenIds.map(id => positions.get(id) ?? 0);
   if (positions.size < 2 || positions.size > 25 || positions.size !== record.suggestedIds.length || chosenPositions.length !== positions.size ||
@@ -36,13 +39,26 @@ export async function submitPilotCorrection(record: CorrectionReviewRecord, sign
   const after = cells(record.chosenIds);
   if (before.length !== positions.size * 2 || after.length !== before.length) return false;
   const sameAreaOrder = before.every((value, index) => value === after[index]);
-  const { error } = await supabase.from("route_learning_reports").upsert({
-    report_key: `${record.routeKey}:${record.recordedAt}`,
+  const reportKey = `${record.routeKey}:${record.recordedAt}`;
+  const { data, error } = await supabase.from("route_learning_reports").upsert({
+    report_key: reportKey,
+    ...(candidate ? { submitted_rule_text: wording } : {}),
     reason: record.reason, additional_reasons: record.additionalReasons ?? [], before_cells: before, after_cells: after,
     ...(sameAreaOrder ? { manual_after_order: chosenPositions } : positions.size >= 3 && candidate && !("stopOrder" in candidate) && ("flow" in candidate
       ? { candidate_flow: candidate.flow }
       : { candidate_cells: [...candidate.entry, ...candidate.earlier, ...candidate.later] })),
-  }, { ignoreDuplicates: true }).abortSignal(signal);
+  }, { ignoreDuplicates: true }).select("submitted_rule_text").abortSignal(signal);
   if (error) throw error;
+  // A retry after a lost response can hit an existing report. Never silently
+  // confirm an edit if the server retained the earlier wording.
+  let receipt = data?.[0];
+  if (!receipt) {
+    const existing = await supabase.from("route_learning_reports")
+      .select("submitted_rule_text").eq("report_key", reportKey).abortSignal(signal).single();
+    if (existing.error) throw existing.error;
+    receipt = existing.data;
+  }
+  if (!receipt || receipt.submitted_rule_text !== (wording ?? null))
+    throw new Error("Could not verify submitted wording");
   return true;
 }

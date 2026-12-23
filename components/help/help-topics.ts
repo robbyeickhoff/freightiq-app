@@ -51,7 +51,7 @@ export const topics = {
       ],
       [
         "Plan your day",
-        "In Smart Sequence, choose Home Base under Start from or Finish at to include your terminal in the plan.",
+        "In Smart Sequence, choose Home Base under Starting point to plan from your terminal. The suggested order ends at your last delivery.",
       ],
       [
         "Head back",
@@ -123,8 +123,8 @@ export const topics = {
     icon: "filter",
     steps: [
       [
-        "Choose your start and finish",
-        "Open Smart Sequence on Today’s Route. Choose where to start and finish. Pick a first delivery if one needs to come first, or let FreightIQ choose.",
+        "Choose your first and last deliveries",
+        "Open Smart Sequence on Today’s Route. With Home Base as your starting point, you can pick your first delivery, your last delivery, or both. Leave either on Let FreightIQ choose if you’re unsure.",
       ],
       [
         "Review the suggestion",

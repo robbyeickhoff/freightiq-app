@@ -21,6 +21,15 @@ Use a fresh lookup on the installed app. Recheck Stop List may reuse the previou
 | Import two shipments for CIE Gallery, 738 Main St and 738 Main Street, Ouray. Verify one stop retains both shipments and shows “2 shipments combined · 1 stop” in light blue in dark mode and darker blue in light mode. | Pending | Pending |
 | Compare with a stop requiring a choice. The attention warning keeps its gold/orange color. For a combined stop needing review, the count stays blue and the warning stays separate. Saved stops keep their green status. | Pending | Pending |
 
+## Smart Sequence route setup · December 23
+
+- [x] iPhone Dev · Rob confirmed the updated setup labels, Home Base to Telluride Storage first and The Peaks last, then Link Up first with The Peaks still last after re-optimizing.
+- [x] iPhone Dev · View Stop Order remained open as intended while Route Setup scrolled all three options into view.
+
+- [ ] iPhone and Pixel. Start at Home Base. Check automatic order, first only, last only and both. Verify each selected delivery stays in position and the last drive segment ends at a customer.
+- [ ] Change the first delivery to the previous last. Verify the last resets to automatic, rerun from Suggested Order, and clear either choice. Check starting from a delivery and keeping an active stop first.
+- [ ] Confirm Home Base and custom addresses are absent from Last delivery. Check Help and verify Navigate to Home Base remains available after the last delivery.
+
 ## Smart Sequence Phase 1 · Local changes, phone checks pending
 
 - Both development bundles, TypeScript, targeted lint and 42 sequence tests passed. No live submission or store release.

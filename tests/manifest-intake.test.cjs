@@ -573,3 +573,47 @@ test('Shumway shows The Peaks once across city labels and still requires confirm
    assert.deepEqual(ids(saved,{...point,...change}),['peaks','public'],JSON.stringify(change));
  }
 });
+
+test('Todd spelling variants suggest once, preserving all three shipments on either merge path', () => {
+ const rows = ['TODD PASTERNAK','TODD PASTEMAK','TODD PASTEMAK'].map((consigneeName,i) =>
+  shipment({consigneeName, sourceRecordIndex:i+1, proNumber:String(100+i),
+   streetAddress:i?'650 SOUTH PARK ROAD':'650 SOUTH PARK RD',city:'TELLURIDE',postalCode:'81435'}));
+ const stops = m.groupManifestPages([page('todd',rows)]);
+ const [first,second] = stops;
+ const suggestions = m.manifestDuplicateSuggestions(stops);
+ assert.equal(suggestions.size,1);
+ assert.equal(suggestions.get(first.id),second);
+ assert.deepEqual(Array.from(stops,s=>s.shipments.length),[1,2]);
+ const saved = {freightIqStop:true,id:'same',name:'Todd',address:'650 S Park Rd, Telluride, CO 81435',lat:37.9,lng:-107.8};
+ const storage = {...saved,name:'Telluride Storage'};
+ const left = {...first,candidates:[storage,{...storage,id:'left-only'}]};
+ const right = {...second,candidates:[{...storage}, {...storage,id:'right-only'}]};
+ const [combined] = m.mergeSelectedManifestStops([left,right],left.id,right.id);
+ assert.deepEqual(Array.from(m.manifestReviewChoices(combined),c=>c.id),['same']);
+ assert.equal(combined.resolution,undefined);
+ assert.equal(combined.confirmedSavedStop,undefined);
+ assert.equal(combined.reviewed,false);
+ assert.equal(combined.shipments.length,3);
+ const uncertain = {...right,shipments:right.shipments.map(s=>({...s,consigneeReviewState:'needs_review'}))};
+ const review = m.mergeManifestStops(left,uncertain);
+ assert.equal(m.manifestNeedsReview(review),true);
+ assert.deepEqual(Array.from(m.manifestReviewChoices(review),c=>c.id),['same']);
+ for(const change of [{street:'650 N PARK RD'},{street:'650 S PARK RD UNIT A'},
+   {city:'OURAY'},{postalCode:'81427'},{candidates:[]},{resolution:storage},
+   {candidates:[{...storage,freightIqStop:false}]}]) {
+  assert.equal(m.mergeManifestStops(left,{...right,...change}).candidates.length,0,JSON.stringify(change));
+ }
+ for(const merged of [m.mergeSelectedManifestStops(stops,first.id,second.id),
+                     m.coalesceManifestStops(stops.map(s=>({...s,resolution:saved})))]) {
+  assert.equal(merged.length,1);
+  assert.deepEqual(Array.from(merged[0].shipments,s=>s.proNumber),['100','101','102']);
+  assert.equal(m.manifestDuplicateSuggestions(merged).size,0);
+  assert.equal(m.manifestDuplicateSuggestions(m.splitManifestStop(merged[0])).size,0);
+ }
+ for(const change of [{name:'TODD SMITH'},{name:'BOB PASTEMAK'},{street:'650 N PARK RD'},
+    {street:'650 S PARK RD UNIT A'},{city:'OURAY'},{postalCode:'81427'},{excluded:true},{keepSeparate:true}]) {
+  assert.equal(m.manifestDuplicateSuggestions([first,{...second,...change}]).size,0,JSON.stringify(change));
+ }
+ assert.equal(m.manifestDuplicateSuggestions([{...first,resolution:saved},{...second,resolution:{...saved,id:'other'}}]).size,0);
+ assert.equal(m.manifestDuplicateSuggestions([first,{...second,name:'Todd Pasternac'}]).size,1);
+});

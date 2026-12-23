@@ -1,6 +1,6 @@
 # FreightIQ offline reliability • Build spec and checklist
 
-Updated December 22, 2026 · iPhone and Android · Owner authorized Phases 1 and 2, the four follow-up fixes, Phase 3 investigation the same-driver account update fix and temporary server error handling. Physical acceptance and distribution remain separate.
+Updated December 22, 2026 · iPhone and Android · Owner authorized Phases 1 and 2, the four follow-up fixes, Phase 3 investigation the same-driver account update fix and temporary server error handling. December 22 approval also covers Operations recovery, navigation exit protection and local diagnostics on both platforms. Physical acceptance and distribution remain separate.
 
 **Driver goal.** Download a route at the terminal, lose signal, restart the app or phone after unlocking the device, and finish the day with the correct stops, progress and available guidance. Reconnect without losing work.
 
@@ -130,7 +130,7 @@ No evidence ties these simulated responses to the December 21 incident. See [Sup
 ### Remaining checks
 
 - [ ] Prioritize a running-app test. Leave a downloaded route active offline across renewal, lock and resume, then check active guidance, route ownership, App Lock and reconnection before closing the app. Repeat with an intentional restart separately.
-- [ ] Profile prolonged offline guidance on a physical iPhone through renewal, lock and resume. Compare memory and background activity before and after returning. If reports are inconclusive, review local-only timestamps for startup, foreground, memory warning, guidance state and renewal outcome before adding diagnostics. Exclude account details, tokens, stops and coordinates.
+- [ ] Profile prolonged offline guidance on a physical iPhone through renewal, lock and resume. Compare memory and background activity before and after returning. Review the local event history for startup, foreground, memory warning, guidance state and successful renewal alongside device logs. Exclude account details, tokens, stops and coordinates.
 - [x] Leave the first redirect unresolved. The timeline distinguishes the manual restart from the earlier in-app interruption.
 - [ ] On both phones, confirm that account rejection, account changes and explicit logout still block local access.
 - [ ] Verify Driving Alerts offline and after reconnecting on both phones with test accounts. The iPhone Dev app deliberately stops alerts in the background. Use a production-equivalent configuration for this check. Confirm alert expiry, snapshot freshness and account isolation.
@@ -147,19 +147,34 @@ No evidence ties these simulated responses to the December 21 incident. See [Sup
 
 **Pixel Dev second outage and route preservation · Passed December 22.** With no default network, backgrounded Dev for 30 seconds with the screen unlocked. The existing task resumed live guidance offline. After Wi-Fi validated, guidance still showed Pioneer Materials West with no visible sign-in prompt or error. PID 10144 stayed active. End Navigation returned to Start Route with the same stop, Offline Ready, saved Intel and reports, and the untouched manifest draft. Airplane Mode off, Wi-Fi and mobile data on. USB provided Metro. This did not test credential renewal or standalone restart.
 
+**December 22–23 overnight · Both Dev apps.** More than six hours offline with stationary guidance. The Mac slept from low power during a 31-minute sampling gap. Both app processes were unchanged across the gap. Both returned from offline Operations to guidance without Resume. iPhone showed a cached board and a retryable offline authentication error in the Dev console. The exact caller is unconfirmed. Pixel showed unavailable areas. Neither required sign-in. Refresh requests succeeded after reconnect at 04:12:02 MST (Android client consistent with Pixel) and 04:12:27 (iPhone Dev). Both retained the stop and showed Start Route and Offline Route Saved after End Navigation. Keep This Route restored Offline Ready on both without downloading again. Weak service, extended background lock, explicit account checks and standalone restart remain separate.
+
+**December 23 · Pixel production follow-up.** Today’s Route showed “Could not load stop information. Please try again.” after the offline restart despite readable saved Intel. The warning remained after Wi-Fi validated and cleared on Try Again. No sign-in was needed. The download removal prompt opened inadvertently and was canceled. The screen still confirmed offline maps, 6 completed stops and 3 saved stops. Airplane Mode off, Wi-Fi restored. Earlier-day route retained.
+
+- [x] December 23 · Updated Today’s Route on both platforms. Temporary read failures show saved route details and retry automatically while visible, backing off to 30 seconds. Successful reads clear the notice. Account and rate-limit messages remain distinct. TypeScript, focused lint, both Dev exports and 182 tests passed.
+- [ ] iPhone and Pixel Dev · Page 13 of Offline Reliability.pdf. Use a partially downloaded route offline. Verify saved Intel opens, the notice clears after reconnect without Try Again and missing online details are never presented as verified.
+**December 23 · iPhone Dev interrupted during the Very Bad Network test (MST).** This was a shortened trial using the overnight Dev process, not the full 15-minute control. Guidance started 04:51:30. Operations opened 04:56:09, current data 04:56:12. Rob reported that pull-to-refresh appeared normal, then saw the Home Screen. Three memory warnings at 04:58:31 were the final recorded events. PID 1932 was present at 04:58:42 and absent at 04:58:57. No recorded sign-out or normal guidance end in that interval. No matching termination report visible at 05:00. Cause unknown. The December 22 production return to Today’s Route remains a separate symptom.
+
+- [x] Saved the navigation trace. On relaunch (PID 2411), Face ID opened the map without a sign-in prompt. Rob confirmed the original stop and bottom-right Resume on Today’s Route. No matching iOS termination report visible at 05:10 MST.
+- [x] December 23 iPhone Dev · Rob confirmed Resume opened route preview. Start Navigation restored guidance to the correct destination. Device trace recorded Resume at 05:10:32, session renewal at 05:10:51 and guidance start at 05:11:23 MST. Recovery passed. Unexpected termination remains unresolved.
+- [x] December 23 iPhone Dev control · Normal connection and Very Bad Network both returned directly to guidance. In the second trial, Operations opened at 05:16:00, loaded current conditions at 05:16:01 and returned at 05:23:10 MST. Rob tried pull-to-refresh and manual Near Me. PID 2411 stayed active without another recorded memory warning. Rob disabled the conditioner afterward. No confirmed stalled request, no reproduction of the earlier exit.
+- [ ] Compare memory during a fresh launch with and without Operations under normal service and Very Bad Network.
+
+- [ ] Dallas Divide replay · Parked with a downloaded test route and active guidance visible for 15 minutes. Simulate delayed and dropped traffic while connected. Try Operations → Near Me and return during a stalled request. Repeat during complete loss and recovery. Confirm uninterrupted guidance to the same stop without Resume or sign-in. Restore normal networking. Do not post a report.
+
 Use a separate test route while parked. Start online, confirm a completed download, record the next stop, then disable cellular and Wi-Fi. Use real renewal timing on both devices. Check the correct account after each step.
 
 | Check | iPhone | Pixel |
 |---|---|---|
-| Lose service during guidance and stay offline through renewal | Initial loss passed, renewal pending | Initial loss passed, renewal pending |
-| Lock and resume offline. Confirm App Lock, guidance and next stop before closing | 30-second resume passed, extended test pending | Offline background resume passed, offline unlock and extended test pending |
-| Fully close and reopen offline. Verify the driver and route again | Pending | Pending |
+| Lose service during guidance and stay offline through renewal | Passed overnight in Dev, renewed on reconnect | Passed overnight in Dev, renewed on reconnect |
+| Lock and resume offline. Confirm App Lock, guidance and next stop before closing | 30-second offline unlock passed after overnight guidance, long lock pending | 30-second offline unlock passed after overnight guidance, long lock pending |
+| Fully close and reopen offline. Verify the driver and route again | Dec 23 production 112 · Face ID passed without sign-in. All 6 completed stops and 3 saved stops retained. Rob opened one saved stop and verified its Intel. Account identity not separately checked. | Dec 23 production 80 · Android confirmed offline cold launch and biometric success. No sign-in prompt. 6 of 6 completed and all three saved stops opened with 4 of 4 core fields. Account identity not separately checked. |
 | Verify active Driving Alerts through renewal, stale data, reconnect and expiry in a production-equivalent app | Pending | Pending |
 | Open under stalled connectivity, verify App Lock and saved work, then reconnect | Pending | Pending |
 | Restart device, unlock, open offline and verify app lock | Pending | Pending |
 | Confirm next stop, saved Intel, map, directions and covered reroute | Pending | Pending |
 | Complete, skip and reorder. Reopen and verify progress | Pending | Pending |
-| Restore service, repeat signal loss and verify automatic recovery | First short reconnect passed, repeat pending | Two short outages passed, renewal pending |
+| Restore service, repeat signal loss and verify automatic recovery | Short and overnight reconnect passed in Dev | Short and overnight reconnect passed in Dev |
 | Check a delayed marked-road lookup and an unmarked road | Pending | Pending |
 | Unlock a downloaded note and verify isolation after switching | Pending | Pending |
 | Save an edit, restart, reconnect twice and check for one upload | Pending | Pending |
@@ -173,12 +188,96 @@ Use a separate test route while parked. Start online, confirm a completed downlo
 
 | Field | iPhone | Pixel |
 |---|---|---|
-| Driver Notes | Pending | Pending |
-| Approach Details | Pending | Pending |
-| Check-In / Driver Entrance | Pending | Pending |
+| Driver Notes | Dec 23 Dev · Long paste and typing passed. Dictation pending. | Dec 23 Dev · Long typed note visible above keyboard. |
+| Approach Details | Dec 23 Dev · Long paste and typing passed. | Dec 23 Dev · Long typed note visible above keyboard. |
+| Check-In / Driver Entrance | Dec 23 Dev · Long note and field switch passed. | Dec 23 Dev · Switched fields and typed at the end near the limit. Final line visible. |
 
 - [x] Check-In / Driver Entrance now uses the same keyboard gap and height limits in its separate contact form. It measures the focused field as it grows, pauses on manual scroll and ignores delayed scrolls from other contact fields. The 500-character limit and draft handling are unchanged. Both development bundles include the change. TypeScript and 34 focused tests passed.
 - [ ] In Contact / Check-In, test near the 500-character limit, switch to a contact field and back, verify the draft and cursor, and reopen the keyboard on both phones. Record results on page 8.
+
+### December 22 · Dallas Divide live navigation interruption
+
+- [x] Rob reported losing live guidance near 10:45 AM MST in weak service. Signal returned briefly. Rob confirmed the iPhone returned to Today’s Route.
+- [x] Production logs show iPhone build 112 renewed its existing session at 10:43:48 AM and passed the account check at 10:43:50 AM. An Operations request succeeded at 10:46:13 AM. No server logout appeared from 10:30 to 10:48 AM. These events cannot establish what happened on screen.
+- [x] Follow-up through 11:17:52 AM MST. Build 112 Operations requests succeeded at 10:52:49, 11:07:09, 11:12:21 and 11:17:24. The 14-minute gap between requests does not measure signal loss. No backend logout or failed auth request appeared. The same iPhone session last renewed at 10:43:48, so renewal during the gap remains untested. Android traffic last seen at 10:51:27 could not confirm Pixel recovery.
+- [x] Driver clarified the first interruption. Parked after fitting chains, he tried to open Operations Board in very weak service to report Dallas Divide conditions. The board was inaccessible. Today’s Route appeared and Resume restarted guidance. No sign-in or visible app exit. Guidance continued through the later stretch without service.
+- [x] Rob recalls both December 21 and 22 interruptions after roughly 10–15 minutes parked with poor or no service. He has not seen the same interruption while moving through dead zones. Rob confirmed the iPhone stayed unlocked with live navigation visible on both occasions. The duration is approximate. December 21 showed sign-in before manual close. December 22 returned to Today’s Route with Resume. The December 21 foreground event alone does not establish a screen unlock.
+- [x] Pixel field observation from Rob. No cellular plan. It uses the iPhone’s Personal Hotspot and automatically locks after a few minutes. On unlock, Rob saw live guidance still running before reconnecting to the hotspot. He checked the Pixel less frequently. Continuous operation during the locked interval is unverified.
+- [ ] First reproduce on iPhone, then Pixel. Away from any arrival point, stay parked for at least 15 minutes with the screen on, unlocked and live guidance visible throughout. Leave Operations closed and avoid switching apps. Test no service and intermittent service separately. Record any change before the first tap, timing, active stop, guidance, sign-in and Resume state. Compare with a connected parked run and simulated motion under the same network conditions. Keep the locked-screen test separate as a control.
+- [ ] Repeat the parked test with the iPhone unlocked on cellular and the Pixel on its hotspot with normal auto-lock. Check Pixel guidance immediately upon unlock before reconnecting. Record whether Wi-Fi stayed connected without internet, disconnected or rejoined automatically. Repeat with both screens awake to isolate the effect of locking. Record each phone’s guidance separately.
+- [ ] Before updating the iPhone, check available device logs for 10:25–10:55 AM MST. Compare process lifetime, foregrounding, board presentation, navigation cancellation, active stop state and auth events.
+- [ ] On both phones after 15 minutes parked with guidance visible and the screen unlocked, confirm guidance is still running, then open Operations Board under slow or dropping service, let requests stall or fail, then return. Repeat offline and on reconnection. Verify the same guidance session and active stop remain without tapping Resume. Do not publish a report.
+- [ ] Test intermittent service and recovery during guidance on both phones in addition to extended airplane mode. Check guidance continuity and route preservation separately from sign-in.
+
+### December 22 · Dallas Divide investigation without devices
+
+- [x] Confirmed Resume appears for active execution. Closing the screen can leave the route active. Neither a failed Operations read nor the navigation error handler directly returns to Today’s Route. The installed iOS Mapbox 3.34.1 cancellation callback traces to cancel controls. The iPhone stack allows a back gesture. No evidence identifies the actual exit.
+- [x] Simulated a failed getUser on board open using the shared board’s lookup and load functions with a selected area. Initial load and pull to refresh skipped cached updates and cleared loading without setting a load error. The empty list can say “All clear for now”. With a known driver, the same offline read displayed the saved report. This test did not reproduce a navigation exit.
+- [x] Simulated the installed stack router with tabs, active guidance and Operations. One back action returned to guidance. Two returned to tabs. This only demonstrates a possible path. No evidence of two actions on the phone.
+- [x] Focused local suite passed 178 checks with no failures. Android Home Base arrival skipped because kotlinc was absent from PATH.
+- [ ] Check that unavailable identity or connectivity never looks like confirmed clear conditions. Test saved reports for the verified driver only and recovery after reconnect without leaving the board.
+- [ ] Trace screen removals separately from guidance errors, route state, user actions and native dismissal. Check the return from Operations under delayed response and verify a single return leaves guidance active.
+
+### December 22 · Operations and navigation safeguards on both platforms
+
+Local implementation only. These changes are absent from owner builds 112 and 80. The cause of the original interruption remains open.
+
+- [x] Operations uses the same local driver identity as Today’s Route. Changing accounts remounts the board. Each refresh bounds its wait to eight seconds. Failed reads show the driver’s timestamped saved copy when available or an unavailable state. An unavailable posting check alone cannot discard a successful conditions read. Stale replies cannot replace a newer refresh.
+- [x] Repeated taps on the board controls are guarded. During active guidance, an ordinary Back or pop requests confirmation. Keep Navigating leaves guidance up. Leave closes the screen and keeps the delivery route active. Explicit End Navigation still ends route execution. A native close behind Operations requests a retry instead of popping the board.
+- [x] Settings → Contact Support → View Recent Events shows up to 160 local event timestamps and fixed labels from the last 24 hours. Older entries are filtered on read and dropped on the next write. No automatic upload, free-form errors, accounts, tokens, stops or coordinates. These records cannot reconstruct events before installation.
+- [x] Local checks passed. 245 navigation, session and related tests plus 100 Operations and route tests with no skips, including Swift and Kotlin arrival checks. TypeScript, focused lint, diff checks and both development bundle exports passed.
+- [ ] iPhone and Pixel separately. Test weak and absent service with and without a saved board. Check timestamp, unavailable message, Try Again, reconnection and account switch. Verify no reports from another account. Do not send a condition.
+- [ ] Each phone. Open the board twice rapidly, return twice rapidly and verify the same stop and guidance. Check system Back or swipe, Keep Navigating, Leave, explicit End Navigation, Home Base arrival and sign-out. Verify the route panel’s upper Resume closes the panel, lower Resume reopens the active route and Start Route follows an intentional end.
+- [ ] Each phone. Check local events offline and after relaunch. Compare event times with device logs and make sure only timestamps and fixed labels appear. Repeat the parked and prolonged tests above before acceptance.
+
+Implementation files in this pass include `app/(tabs)/(map)/operations.tsx`, `app/(tabs)/(map)/todays-route.tsx`, `app/active-navigation.tsx`, `app/_layout.tsx`, `app/(tabs)/profile/contact-support.tsx`, `utils/navigation-trace.ts`, `tests/navigation-interruption.test.cjs`, `tests/direct-navigation.test.mjs`, `tests/offline-session.test.cjs`, `tests/operations-refresh-integration.test.ts` and this checklist.
+
+### December 22 · Manifest review before going offline
+
+- [x] Shared iOS and Android review cards show imported units and offer optional Intel for a saved stop at the same address in a different unit. Both Dev bundles exported. TypeScript, focused lint and 186 manifest and address tests passed.
+- [ ] Use updated Dev on both phones with an empty test draft. Owner builds iPhone 112 and Android 80 predate this change. Record each result on page 9 of the iCloud checklist. Preserve the active route.
+- [ ] iPhone · Import the December 22 photo. Verify ACCO Unit 1A and Link Up Unit C. Open Wagner Custom Skis Unit 1B through the blue View Delivery Intel link. Return to the manifest and recheck. Confirm ACCO retains its name, unit and original map pin with no merge, extra warning or change in readiness.
+- [ ] Pixel · Repeat the same import, unit, Intel, return and recheck tests.
+
+- [x] Dec 23 iPhone Dev · Screenshots confirm ACCO Unit 1A with the street and saved status, plus Link Up Unit C. Rob created ACCO yesterday. Different-unit Intel remains untested on device.
+- [x] Dec 23 Pixel Dev · ACCO Unit 1A and Link Up Unit C visible. ACCO now directly matched its own saved stop, so the optional Wagner link was inapplicable. Different-unit link still needs a separate example on device.
+
+### December 22 · Possible duplicate deliveries
+
+- [x] Rob confirmed that choosing the same saved stop combined all three Todd shipments on the existing build. The new optional blue suggestion uses the existing merge confirmation. Both Dev bundles exported, TypeScript and focused lint passed, and 187 tests passed.
+- [ ] iPhone Dev · On page 10 of the iCloud checklist, use the Dec 22 test draft. Verify one blue suggestion for Todd Pasternak and Todd Pastemak at 650 S Park Rd. Cancel and verify 1 + 2 shipments remain. Confirm Merge and verify 3 shipments at one stop. On a fresh import, select the same saved stop and verify the automatic merge still works.
+- [x] Dec 23 iPhone Dev · One blue Todd duplicate suggestion and a blue two-shipment count. Rob confirmed Cancel kept both Todd entries separate. Merge produced six stops and three shipments at one Todd stop.
+- [x] Dec 23 iPhone Dev · Rob selected Telluride Storage after Recheck and confirmed both remaining matches worked (SNICE Carvings to The Peaks Resort and Spa, Link Up Alpine Fitness to its saved stop).
+- [x] Dec 23 · Rob verified Recheck Stop List restored the lost suggestion on iPhone. Shared manual merge now retains only common saved suggestions for matching addresses and units, requiring confirmation. 179 manifest tests, TypeScript and focused lint passed.
+- [x] Pixel Dev · Earlier attempts lost the match. After a fresh development bundle, manual Merge on split and rechecked Todd rows (2 + 1) immediately showed Telluride Storage and three shipments, without another Recheck or automatic selection.
+- [ ] iPhone and Pixel Dev · Repeat the blue duplicate shortcut on a fresh original import after loading the updated code. Verify Telluride Storage appears immediately for all three shipments before Recheck.
+- [x] Dec 23 Pixel Dev · One blue duplicate suggestion. Cancel retained 1 + 2. Merge combined three with review required. On a fresh import selecting Telluride Storage for both combined all three automatically. No route import.
+
+### December 22 · Street and unit in route and navigation views
+
+- [x] Updated shared display formatting for unit-first addresses. Both Dev bundles exported, TypeScript and focused lint passed, and 268 automated tests passed. Stored addresses, coordinates and sequence calculations are unchanged.
+- [x] Dec 23 iPhone Dev · Rob confirmed Today’s Route shows ACCO’s street and Unit 1A after import.
+- [x] Dec 23 iPhone Dev · Rob confirmed Sequence Stops showed ACCO’s street and Unit 1A before and after dragging it to another position.
+- [ ] iPhone Dev · Page 11 of Offline Reliability.pdf. While parked and online, use a separate test route with ACCO. Check 620 Mountain Village Blvd · Unit 1A before and after moving it in Sequence Stops, in collapsed and expanded Today’s Route rows and the next-stop card, then in live navigation and the directions list. Verify the pin and a regular street address. End test guidance.
+- [ ] Pixel Dev · Repeat page 11 on Android. Preserve the active route on both phones.
+
+### December 22 · Exact wording in Smart Sequence review reports
+
+- [x] Live migration 20261222155442 added optional submitted_rule_text to private reports. All 17 existing reports verified unchanged. A rolled-back test verified exact multiline text, retry protection, old inserts, length limits and restricted reads. Earlier wording cannot be recovered from the reports.
+- [x] Updated Dev code verifies the server copy before confirming a send. Reasons-only reports omit the wording. Personal saving remains independent. Both bundles exported, TypeScript, focused lint and 51 tests passed.
+- [ ] iPhone Dev · Online before offline testing, use a genuine preference that is new to this phone. Edit the draft with two lines and punctuation, copy it, send once with personal saving on and check My Routing Rules. Record results on page 12 of Offline Reliability.pdf.
+- [ ] Pixel Dev · Repeat with personal saving off. Check that no new personal rule appears.
+- [ ] Reviewer · Compare both private reports with the exact final text, including punctuation and line breaks. Verify the reasons and order, one report per send, and no automatic publication. Owner builds 112 and 80 predate this change.
+
+### December 22 · Location recovery after restarting the phone
+
+Owner approved shared iPhone and Android recovery. The iPhone opened over the Denver fallback and reported disabled access despite Always. Apple Maps and a fresh FreightIQ launch located the driver. The startup exception is unknown. No confirmed connection to the earlier guidance interruption.
+
+- [x] Separate permission denial, device services off and temporary location failure. Retry temporary failures, recheck on Locate and resume, and protect a driver-selected map position. Use fresh fixes for routing.
+- [x] Local checks passed. All 230 selected tests passed without skips, including six location recovery cases. TypeScript, focused lint and both development bundle exports passed. Denver remains the fallback when no location is available. A fresh Locate can retry after timeout.
+- [ ] iPhone and Pixel separately, parked. Restart the phone with access allowed. Open FreightIQ immediately. Check automatic recovery, then Locate without restarting. Pan or select a stop during recovery and verify the map stays put until Locate.
+- [ ] Each phone. Check denied permission and system location off separately. Restore each original setting and verify Locate works without force closing. Check FreightIQ wording.
+- [ ] Each phone. Repeat after an offline launch. Check route calculation and navigation startup, then parked guidance and Operations through a signal loss. Record build, times and results separately.
 
 ## 5. Release
 

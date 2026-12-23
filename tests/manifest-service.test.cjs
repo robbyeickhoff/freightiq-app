@@ -520,3 +520,27 @@ test('mobile accepts the verified town correction while retaining the original m
   assert.equal(result.city, stop.city);
   assert.equal(t.intake.manifestNeedsReview(result), false);
 });
+
+test('another tenant at 620 is optional Intel only, including after recheck', async () => {
+ const t = service(), signal = new AbortController().signal;
+ const street = '620 Mountain Village Blvd', city = 'Mountain Village';
+ Object.assign(t.point, {name:street,address:street+', Mountain Village, CO 81435'});
+ const saved = {id:'wagner',name:'Wagner Custom Skis',address:street+' UNIT 1B, Mountain Village, CO 81435',city,state_code:'CO',lat:t.point.lat,lng:t.point.lng};
+ t.setRows([saved]);
+ const stop = {...t.stop,name:'ACCO ENGINEERED SYSTEMS',street:street+' UNIT 1A',city,postalCode:'81435'};
+ const located = await t.out.resolveManifestStop(stop,signal);
+ for (const result of [located,await t.out.resolveManifestStop(located,signal)]) {
+  assert.equal(result.resolution?.freightIqStop,false);
+  assert.equal(result.street,stop.street);
+  assert.equal(t.intake.manifestNeedsReview(result),false);
+  assert.ok(!t.intake.manifestChoicesForStop(result).some(c=>c.id===saved.id));
+  const refs = t.intake.manifestSameAddressIntel(result);
+  assert.deepEqual(Array.from(refs,r=>[r.candidate.id,r.unit]),[['wagner','1B']]);
+  const c = refs[0].candidate;
+  for (const address of [c.address.replace('1B','1A'),c.address.replace('81435','81401'),c.address.replace('620','622'),c.address.replace('620','620 N'),c.address.replace(' UNIT 1B','')]) {
+   assert.equal(t.intake.manifestSameAddressIntel({...result,candidates:[{...c,address}]}).length,0);
+  }
+  assert.equal(t.intake.manifestSameAddressIntel({...result,resolution:c}).length,0);
+  assert.equal(t.intake.manifestSameAddressIntel({...result,excluded:true}).length,0);
+ }
+});
