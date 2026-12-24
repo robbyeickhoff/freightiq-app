@@ -147,11 +147,13 @@ export async function readOfficialCOtripConditions(
 export async function readOfficialConditionsForScope(
   scopeId: string,
   sourceFilter: OfficialSourceFilter = "all",
+  signal?: AbortSignal,
 ) {
-  const { data, error } = await supabase.rpc("read_official_conditions_guarded_v3", {
+  const request = supabase.rpc("read_official_conditions_guarded_v3", {
     p_scope_id: scopeId,
     p_source_filter: sourceFilter,
   });
+  const { data, error } = await (signal ? request.abortSignal(signal) : request);
   if (error) return { data: null, health: {}, error };
   const response = data as {
     code?: string | null;

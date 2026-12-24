@@ -121,9 +121,13 @@ function DriverBoard({ userId }: { userId: string }) {
   const params = useLocalSearchParams<{ area?: string }>();
   const returning = useRef(false);
   const loadGeneration = useRef(0);
+  const boardRequest = useRef<AbortController | null>(null);
+  const nearbyGeneration = useRef(0);
+  const [locatingArea, setLocatingArea] = useState(false);
   useFocusEffect(useCallback(() => {
     returning.current = false;
-    return () => { ++loadGeneration.current; };
+    setLocatingArea(false);
+    return () => { ++nearbyGeneration.current; };
   }, []));
   function returnToNavigation() {
     if (returning.current) return;
@@ -139,7 +143,6 @@ function DriverBoard({ userId }: { userId: string }) {
     "root",
   );
   const [recentAreaIds, setRecentAreaIds] = useState<string[]>([]);
-  const [locatingArea, setLocatingArea] = useState(false);
   const [updates, setUpdates] = useState<OperationsUpdate[]>([]);
   const [official, setOfficial] = useState<OfficialCOtripCondition[]>([]);
   const [officialHealth, setOfficialHealth] = useState<COtripFeedHealth>({});
@@ -257,6 +260,8 @@ function DriverBoard({ userId }: { userId: string }) {
   useEffect(
     () =>
       subscribeOperationsPrivacy(() => {
+        ++loadGeneration.current;
+        boardRequest.current?.abort();
         if (!history) setUpdates([]);
         setUnreadAlerts([]);
         setOfflineAt(null);
@@ -271,6 +276,7 @@ function DriverBoard({ userId }: { userId: string }) {
     async (silent = false, mayPublish: () => boolean = () => true) => {
       const epoch = operationsReadEpoch();
       const generation = ++loadGeneration.current;
+      boardRequest.current?.abort();
       const isCurrent = () => generation === loadGeneration.current && mayPublish() && epoch === operationsReadEpoch();
       if (!userId || !area) {
         if (!userId) traceNavigation("board-no-driver");
@@ -286,16 +292,23 @@ function DriverBoard({ userId }: { userId: string }) {
       }
       if (!silent) setLoading(true);
       // Bound each read separately. A stalled posting check must not discard live conditions.
+      const controller = new AbortController();
+      boardRequest.current = controller;
+      const { signal } = controller;
       const deadline = Date.now() + 8000;
       const bounded = <T,>(read: PromiseLike<T>) =>
         withinDeadline(Promise.resolve(read), deadline).catch(() => null);
-      const owned = bounded(supabase.rpc("get_owned_operations_history_v1", { p_area_slug: null }));
+      const owned = bounded(supabase.rpc("get_owned_operations_history_v1", { p_area_slug: null }).abortSignal(signal));
       const [currentBoard, officialBoard, access, ownHistory] = await Promise.all([
-        history ? owned : bounded(readActiveOperationsScope(area, isCurrent)),
-        history ? null : bounded(readOfficialConditionsForScope(area, source)),
-        bounded(supabase.rpc("can_post_operations_update")),
+        history ? owned : bounded(readActiveOperationsScope(area, isCurrent, signal)),
+        history ? null : bounded(readOfficialConditionsForScope(area, source, signal)),
+        bounded(supabase.rpc("can_post_operations_update").abortSignal(signal)),
         owned,
-      ]);
+      ]).finally(() => {
+        // All reads have settled or reached the shared deadline. Stop any remaining traffic.
+        controller.abort();
+        if (boardRequest.current === controller) boardRequest.current = null;
+      });
       if (!isCurrent()) return;
       const board = currentBoard ?? {
         data: null, error: { message: "Couldn’t refresh conditions. Try again." },
@@ -390,6 +403,12 @@ function DriverBoard({ userId }: { userId: string }) {
           () => focused && appState === "active" && generation === requestGeneration,
         );
       };
+      const stop = () => {
+        ++generation;
+        ++loadGeneration.current;
+        boardRequest.current?.abort();
+        clearInterval(timer);
+      };
       const start = (silent: boolean) => {
         refresh(silent);
         timer = setInterval(() => refresh(true), 60000);
@@ -399,21 +418,21 @@ function DriverBoard({ userId }: { userId: string }) {
         const previousState = appState;
         appState = nextState;
         if (nextState !== "active") {
-          ++generation;
-          clearInterval(timer);
+          stop();
         } else if (previousState !== "active") {
           start(true);
         }
       });
       return () => {
         focused = false;
-        ++generation;
-        clearInterval(timer);
+        stop();
         subscription.remove();
       };
     }, [load]),
   );
   const chooseArea = async (scopeId: string) => {
+    ++nearbyGeneration.current;
+    setLocatingArea(false);
     areaChosenManually.current = true;
     setArea(scopeId);
     if (userId) {
@@ -424,14 +443,19 @@ function DriverBoard({ userId }: { userId: string }) {
     }
   };
   const closeAreaPicker = () => {
+    ++nearbyGeneration.current;
+    setLocatingArea(false);
     setAreaPickerOpen(false);
     setAreaPickerView("root");
   };
   const chooseNearbyArea = async () => {
     if (!directory || locatingArea) return;
+    const generation = ++nearbyGeneration.current;
+    const isCurrent = () => generation === nearbyGeneration.current;
     setLocatingArea(true);
     try {
       const permission = await Location.requestForegroundPermissionsAsync();
+      if (!isCurrent()) return;
       if (permission.status !== "granted") {
         Alert.alert(
           "Location unavailable",
@@ -442,6 +466,7 @@ function DriverBoard({ userId }: { userId: string }) {
       const current = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
+      if (!isCurrent()) return;
       const nearby = findNearbyOperationsArea(
         directory,
         current.coords.latitude,
@@ -454,15 +479,16 @@ function DriverBoard({ userId }: { userId: string }) {
         );
         return;
       }
-      await chooseArea(nearby.scope_id);
       closeAreaPicker();
+      await chooseArea(nearby.scope_id);
     } catch {
+      if (!isCurrent()) return;
       Alert.alert(
         "Location unavailable",
         "FreightIQ could not determine your current location. Browse by state instead.",
       );
     } finally {
-      setLocatingArea(false);
+      if (isCurrent()) setLocatingArea(false);
     }
   };
   const resolve = (id: string) =>

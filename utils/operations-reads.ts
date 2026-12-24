@@ -83,9 +83,10 @@ export async function readActiveOperations(
 export async function readActiveOperationsScope(
   scopeId: string,
   isCurrent: () => boolean = () => true,
+  cancellation?: AbortSignal,
 ) {
   const epoch = operationsReadEpoch();
-  const current = () => isCurrent() && epoch === operationsReadEpoch();
+  const current = () => !cancellation?.aborted && isCurrent() && epoch === operationsReadEpoch();
   try {
     const { data: auth } = await supabase.auth.getSession();
     const id = auth.session?.user.id;
@@ -104,7 +105,7 @@ export async function readActiveOperationsScope(
         };
       },
     };
-    const data = await executeOperationsScopeRead(client, scopeId, validOperationsUpdate, current);
+    const data = await executeOperationsScopeRead(client, scopeId, validOperationsUpdate, current, cancellation);
     return { data, error: null };
   } catch (error) {
     return {

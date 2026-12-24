@@ -75,8 +75,8 @@ function simulate(overrides = {}) {
   const bindings = {
     userId: "driver", area: "area:test", history: false, source: "drivers",
     paths: { overNavigation: true }, operationsReadEpoch: () => 1, useCallback: fn => fn,
-    loadGeneration: { current: 0 }, traceNavigation: event => state.events.push(event),
-    withinDeadline: async request => request.catch(() => null), supabase: { rpc: async () => ({ error: true }) },
+    boardRequest: { current: null }, AbortController, loadGeneration: { current: 0 }, traceNavigation: event => state.events.push(event),
+    withinDeadline: async request => request.catch(() => null), supabase: { rpc: () => ({ abortSignal: async () => ({ error: true }) }) },
     readActiveOperationsScope: async () => ({ data: [{ id: "current" }] }),
     readOfficialConditionsForScope: async () => ({ data: [] }),
     readOperationsCache: async id => { assert.equal(id, "driver"); state.reads++;
@@ -126,9 +126,115 @@ test("late saved reads cannot overwrite a newer refresh", async () => {
   assert.deepEqual(state.Updates, [{ id: "current" }]); assert.equal(state.LoadError, false);
 });
 test("an unavailable posting check does not suppress a successful conditions read", async () => {
-  const { state, refresh } = simulate({ supabase: { rpc: async () => { throw Error("offline"); } } });
+  const { state, refresh } = simulate({ supabase: { rpc: () => ({ abortSignal: async () => { throw Error("offline"); } }) } });
   await refresh();
   assert.deepEqual(state.Updates, [{ id: "current" }]);
   assert.equal(state.CanPost, false);
   assert.equal(state.LoadError, false);
+});
+
+function stalledBoard() {
+  const pending = new Set();
+  const stall = signal => new Promise(resolve => {
+    const finish = () => { pending.delete(finish); resolve({ error: true }); };
+    pending.add(finish);
+    signal.addEventListener("abort", finish, { once: true });
+  });
+  const deadline = block(read("utils/offline-session.ts"), "export async function withinDeadline", "// Local route");
+  const withinDeadline = run(deadline + ";return withinDeadline", { exports: {} });
+  return { pending, ...simulate({
+    withinDeadline, supabase: { rpc: () => ({ abortSignal: stall }) },
+    readActiveOperationsScope: (_, __, signal) => stall(signal),
+    readOfficialConditionsForScope: (_, __, signal) => stall(signal),
+  }) };
+}
+test("three stalled board refreshes each release all four reads at the deadline", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { pending, refresh, state } = stalledBoard();
+  for (let i = 0; i < 3; i++) {
+    const request = refresh();
+    t.mock.timers.tick(7999);
+    assert.equal(pending.size, 4);
+    t.mock.timers.tick(1);
+    await request;
+    assert.equal(pending.size, 0);
+    assert.equal(state.OfflineAt, "yesterday");
+    t.mock.timers.tick(52000);
+  }
+});
+test("replacement refresh cancels previous reads without cancelling the new ones", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { pending, refresh, state } = stalledBoard();
+  const old = refresh();
+  const current = refresh();
+  assert.equal(pending.size, 4);
+  await old;
+  assert.equal(state.reads, 0);
+  assert.equal(pending.size, 4);
+  t.mock.timers.tick(8000);
+  await current;
+  assert.equal(pending.size, 0);
+  assert.equal(state.reads, 1);
+});
+
+const picker = block(board, "  const chooseArea =", "  const resolve =");
+function simulatePicker() {
+  const gps = Promise.withResolvers();
+  const areas = [], alerts = [], saved = [];
+  const handlers = run(picker + ";return {chooseArea, chooseNearbyArea, closeAreaPicker}", {
+    nearbyGeneration: { current: 0 }, areaChosenManually: { current: false },
+    directory: {}, locatingArea: false, userId: "driver",
+    setArea: area => areas.push(area), setLocatingArea() {}, setAreaPickerOpen() {},
+    setAreaPickerView() {}, setRecentAreaIds() {}, rememberRecentOperationsArea: async () => [],
+    writeOperationsPreference: async (_, area) => saved.push(area),
+    Location: { Accuracy: { Balanced: 1 }, requestForegroundPermissionsAsync: async () => ({ status: "granted" }),
+      getCurrentPositionAsync: () => gps.promise },
+    findNearbyOperationsArea: () => ({ scope_id: "area:nearby" }),
+    Alert: { alert: title => alerts.push(title) },
+  });
+  return { ...handlers, gps, areas, alerts, saved };
+}
+for (const action of ["manual", "dismiss", "dismiss-error", "normal"]) {
+  test("Near Me with delayed GPS and " + action, async () => {
+    const p = simulatePicker();
+    const lookup = p.chooseNearbyArea();
+    await new Promise(setImmediate);
+    if (action === "manual") await p.chooseArea("area:manual");
+    if (action.startsWith("dismiss")) p.closeAreaPicker();
+    if (action === "dismiss-error") p.gps.reject(Error("late"));
+    else p.gps.resolve({ coords: { latitude: 1, longitude: 2 } });
+    await lookup;
+    const expected = action === "normal" ? ["area:nearby"] : action === "manual" ? ["area:manual"] : [];
+    assert.deepEqual(p.areas, expected);
+    assert.deepEqual(p.saved, expected);
+    assert.deepEqual(p.alerts, []);
+  });
+}
+
+test("leaving Operations during a refresh aborts reads and prevents late fallback", async () => {
+  const start = board.indexOf("  useFocusEffect(", board.indexOf("    }, [userId]),", board.indexOf("const refreshUnread")));
+  assert.ok(start >= 0);
+  const effect = block(board.slice(start), "  useFocusEffect(", "  const chooseArea =");
+  const boardRequest = { current: null }, loadGeneration = { current: 0 };
+  let cleanup, request;
+  const stalled = signal => new Promise(resolve => {
+    signal.addEventListener("abort", () => resolve({ error: true }), { once: true });
+  });
+  const { state, refresh } = simulate({
+    boardRequest, loadGeneration,
+    supabase: { rpc: () => ({ abortSignal: stalled }) },
+    readActiveOperationsScope: (_, __, signal) => stalled(signal),
+    readOfficialConditionsForScope: (_, __, signal) => stalled(signal),
+  });
+  run(effect, {
+    boardRequest, loadGeneration, useFocusEffect: fn => { cleanup = fn(); }, useCallback: fn => fn,
+    AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) },
+    setInterval: () => 1, clearInterval() {}, load: (...args) => { request = refresh(...args); },
+  });
+  const signal = boardRequest.current.signal;
+  cleanup();
+  assert.equal(signal.aborted, true);
+  await request;
+  assert.equal(state.reads, 0);
+  assert.equal(state.Updates, undefined);
 });
