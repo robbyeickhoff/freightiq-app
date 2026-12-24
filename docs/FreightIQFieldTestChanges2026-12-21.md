@@ -2,6 +2,14 @@
 
 Keep today’s working route intact. Use a separate test import when parked. Record the build number and result for each phone as checks are completed.
 
+## Street names · December 23
+
+| Check on the next native build | iPhone | Pixel |
+| --- | --- | --- |
+| Preview and navigate the turn from 29 Rd onto North Avenue. Verify North Ave on the turn card and current road label after turning. Have a passenger check or use simulation. | Pending | Pending |
+| Import a fresh 2930 NORTH AVE. Confirm NORTH remains intact through review, Today’s Route, sequencing and navigation. Check the destination pin is unchanged. | Pending | Pending |
+| Verify South St and West Blvd retain their names. North Crest Drive, North Otter Drive and North 12th Street should show N Crest Dr, N Otter Dr and N 12th St. A genuine N Road stays N Rd. | Pending | Pending |
+
 ## Town spelling · Live on the server
 
 Use a fresh lookup on the installed app. Recheck Stop List may reuse the previous map result.

@@ -33,7 +33,8 @@ private let displayedRoadTypes: [String: String] = [
   "alley": "Aly"
 ]
 private let displayedRoadPattern = try! NSRegularExpression(pattern: #"\b(avenue|boulevard|circle|court|crescent|drive|expressway|freeway|highway|lane|parkway|place|road|square|street|terrace|trail|turnpike|alley)\b(?=(?:\s+\d+[\w/.-]*)?(?:\s+(?:North|South|East|West|Northeast|Northwest|Southeast|Southwest|NE|NW|SE|SW|N|S|E|W))?(?:\s+(?:Apt\.?|Apartment|Unit|Suite|Ste\.?|#)\s*[^,;\n]+)?\s*(?:$|[,;\n.]|\s/\s))"#, options: [.caseInsensitive])
-private let displayedDirectionPattern = try! NSRegularExpression(pattern: #"(^\s*(?:\d+[a-z]?(?:-\d+)?\s+)?|\bonto\s+|\bon\s+|\s/\s|\b(?:Ave|Blvd|Cir|Ct|Cres|Dr|Expy|Fwy|Hwy|Ln|Pkwy|Pl|Rd|Sq|St|Ter|Trl|Tpke|Aly|\d+)\s+)(North|South|East|West)\b(?=\s+\S|\s*(?:$|[,;.]))"#, options: [.caseInsensitive])
+// After suffix formatting, keep the street name in North Ave but shorten North Main Ave.
+private let displayedDirectionPattern = try! NSRegularExpression(pattern: #"(^\s*(?:\d+[a-z]?(?:-\d+)?\s+)?|\bonto\s+|\bon\s+|\s/\s|\b(?:Ave|Blvd|Cir|Ct|Cres|Dr|Expy|Fwy|Hwy|Ln|Pkwy|Pl|Rd|Sq|St|Ter|Trl|Tpke|Aly|\d+)\s+)(North|South|East|West)\b(?!\s+(?:Ave|Blvd|Cir|Ct|Cres|Dr|Expy|Fwy|Hwy|Ln|Pkwy|Pl|Rd|Sq|St|Ter|Trl|Tpke|Aly)\b\s*(?:$|[,;.]|/|(?:Apt|Apartment|Unit|Suite|Ste)\b|#))(?=\s+\S|\s*(?:$|[,;.]))"#, options: [.caseInsensitive])
 func abbreviatedRoadText(_ value: String) -> String {
   var result = value
   for match in displayedRoadPattern.matches(in: value, range: NSRange(value.startIndex..., in: value)).reversed() {

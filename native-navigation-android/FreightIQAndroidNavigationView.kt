@@ -95,7 +95,8 @@ private val displayedRoadTypes = mapOf(
   "alley" to "Aly"
 )
 private val displayedRoadPattern = Regex("""\b(avenue|boulevard|circle|court|crescent|drive|expressway|freeway|highway|lane|parkway|place|road|square|street|terrace|trail|turnpike|alley)\b(?=(?:\s+\d+[\w/.-]*)?(?:\s+(?:North|South|East|West|Northeast|Northwest|Southeast|Southwest|NE|NW|SE|SW|N|S|E|W))?(?:\s+(?:Apt\.?|Apartment|Unit|Suite|Ste\.?|#)\s*[^,;\n]+)?\s*(?:$|[,;\n.]|\s/\s))""", RegexOption.IGNORE_CASE)
-private val displayedDirectionPattern = Regex("""(^\s*(?:\d+[a-z]?(?:-\d+)?\s+)?|\bonto\s+|\bon\s+|\s/\s|\b(?:Ave|Blvd|Cir|Ct|Cres|Dr|Expy|Fwy|Hwy|Ln|Pkwy|Pl|Rd|Sq|St|Ter|Trl|Tpke|Aly|\d+)\s+)(North|South|East|West)\b(?=\s+\S|\s*(?:$|[,;.]))""", RegexOption.IGNORE_CASE)
+// After suffix formatting, keep the street name in North Ave but shorten North Main Ave.
+private val displayedDirectionPattern = Regex("""(^\s*(?:\d+[a-z]?(?:-\d+)?\s+)?|\bonto\s+|\bon\s+|\s/\s|\b(?:Ave|Blvd|Cir|Ct|Cres|Dr|Expy|Fwy|Hwy|Ln|Pkwy|Pl|Rd|Sq|St|Ter|Trl|Tpke|Aly|\d+)\s+)(North|South|East|West)\b(?!\s+(?:Ave|Blvd|Cir|Ct|Cres|Dr|Expy|Fwy|Hwy|Ln|Pkwy|Pl|Rd|Sq|St|Ter|Trl|Tpke|Aly)\b\s*(?:$|[,;.]|/|(?:Apt|Apartment|Unit|Suite|Ste)\b|#))(?=\s+\S|\s*(?:$|[,;.]))""", RegexOption.IGNORE_CASE)
 internal fun abbreviatedRoadText(value: String): String {
   val shortened = displayedRoadPattern.replace(value) { match ->
     if (value.substring(0, match.range.first).isBlank() &&
