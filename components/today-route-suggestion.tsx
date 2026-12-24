@@ -259,7 +259,10 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                     label="View Stop Order" stops={suggestion.order}
                     seconds={suggestion.estimatedSeconds} meters={suggestion.estimatedMeters}
                     note={suggestion.confirmedRuleNote ? `Used your saved routing rule. ${suggestion.confirmedRuleNote}`
-                      : suggestion.reviewNote ?? (suggestion.usedPersonalPreference ? "Uses a preference you saved on this phone." : suggestion.preferredCurbside ? "Favors easier curbside approaches." : suggestion.appliedPreferences.map(rule => rule.explanation).join(" "))} />
+                      : suggestion.usedPersonalPreference ? "Uses a preference you saved on this phone."
+                      : suggestion.preferredCurbside ? "Favors easier curbside approaches."
+                      : [...suggestion.appliedPreferences.map(rule => rule.explanation), suggestion.reviewNote]
+                        .filter(Boolean).join("\n")} />
                 ) : null}
                 <AppCard clipContent onLayout={event => reveal.layout("setup", event)}>
                   {preview ? (

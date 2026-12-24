@@ -15,6 +15,7 @@ function load(file) {
       getItem: async key => storage.get(key) ?? null,
       setItem: async (key, value) => { storage.set(key, value); },
     };
+    if (name.endsWith('.json')) return require(path.resolve(path.dirname(file), name));
     return load(path.resolve(path.dirname(file), name) + '.ts');
   } });
   return exports;

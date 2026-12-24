@@ -1,12 +1,16 @@
+import { NORTH_AVENUE_ACCESS, northAvenuePreference } from "./north-avenue-access";
+import { FRUITA_FLOW, fruitaPreference } from "./fruita-flow";
 import { applyPersonalRoutePreferences } from "./personal-route-preferences";
 import { sameDeliveryOrder, type RouteCorrectionEvidence } from "./route-correction-evidence";
 import { readOrToolsOrders } from "./ortools-route-sequence";
 import { exactRouteOrder } from "./exact-route-order";
 import { compareSharedSequences } from "./shared-route-sequence";
 import { searchYardAddresses, type YardLocation } from "./home-base-yard";
-import { inLearningBounds, learningRoadGroup, type ScopedRoadPreference } from "./route-learning-scope";
+import { calculateRoutePlan } from "./route-plan";
+import { inLearningBounds, matchesSharedApproach, learningRoadGroup, type ScopedRoadPreference } from "./route-learning-scope";
 import { applyConfirmedSequenceRule, type ConfirmedSequenceRule } from "./confirmed-sequence-rules";
-import { ridgwayWestboundGuidance } from "./ridgway-westbound-guidance";
+import { localArea, matchesLocalVisit } from "./telluride-local-flow";
+import { RIDGWAY_WESTBOUND, ridgwayWestboundGuidance, westboundPreference } from "./ridgway-westbound-guidance";
 import { selectReviewedSequence, type SequenceReviewInput } from "./route-sequence-review";
 import type { TodayRouteStop } from "./todays-route";
 
@@ -192,31 +196,148 @@ export async function suggestTodayRoute(
       scoreOrder(candidate, zoneCrossing) <= baselineCrossings &&
       scoreOrder(candidate, travelSeconds) <= scoreOrder(fastest, travelSeconds) + cap)
     : { order: baseline };
-  // Evaluate each matching preference against the proposed order, while keeping
-  // its detour limit relative to the fastest road-time order.
-  // Apply at most one, so independently reviewed rules cannot stack detours.
-  const guidance = !confirmed.rule && !activeStopId && fixedFirst ? preferences
-    .filter(rule => inLearningBounds(fixedFirst, rule.entryBounds))
-    .map(rule => ({ rule, result: compareSharedSequences({
-      stops: movable.map((stop) => ({ id: stop.id, roadKey: learningRoadGroup(stop, rule) })),
-      startId: sequencingStartId,
-      finishId,
-      areaKey: rule.areaKey,
-      direction: rule.direction,
-      baselineIds: baseline.filter(stop => stop.id !== fixedFirst.id && stop.id !== lastStop?.id).map(stop => stop.id),
-      travelSeconds,
-    }, [rule]) }))
-    .filter(({ rule, result }) => result.appliedPreferences.length > 0 &&
-      scoreOrder([...fixedPrefix, ...result.proposedIds.map(id => deliveryById.get(id)!), ...fixedSuffix],
-        zoneCrossing) <= baselineCrossings &&
-      result.proposedSeconds <= scoreOrder(fastest, travelSeconds) + rule.maxExtraSeconds)
-    .map(({ result }) => result)
-    .sort((first, second) => first.proposedSeconds - second.proposedSeconds ||
-      first.appliedPreferences[0].id.localeCompare(second.appliedPreferences[0].id))[0] : undefined;
-  const appliedPreferences = guidance?.appliedPreferences ?? [];
-  const sharedOrder = guidance
-    ? [...fixedPrefix, ...guidance.proposedIds.map(id => deliveryById.get(id)!), ...fixedSuffix]
-    : confirmed.order;
+  const ordinaryFlow = (rule: ScopedRoadPreference) =>
+    rule.id !== RIDGWAY_WESTBOUND && rule.id !== FRUITA_FLOW && rule.id !== NORTH_AVENUE_ACCESS && !localArea(rule.id);
+  const ordinaryPreferences = preferences.filter(ordinaryFlow);
+  async function matchApproaches() {
+    const origin = fixedFirst ?? start;
+    const stopsAhead = fixedFirst ? baseline.slice(1) : baseline;
+    const paths = new Map<number, ReturnType<typeof calculateRoutePlan>>();
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort);
+    const timeout = setTimeout(abort, 2500);
+    try {
+      const matched = await Promise.all(ordinaryPreferences.map(async rule => {
+        if (matchesSharedApproach(origin, baseline, rule, (from, to) =>
+          result.distances?.[indices.get(from)!]?.[indices.get(to)!])) return true;
+
+        // A driver can pass through an entry area without delivering there.
+        // Only inspect the inbound road up to the first affected delivery.
+        if (signal.aborted || learningRoadGroup(origin, rule)) return false;
+        const groups = new Set(movable.map(stop => learningRoadGroup(stop, rule)).filter(Boolean));
+        if (groups.size < 2) return false;
+        const end = stopsAhead.findIndex(stop => learningRoadGroup(stop, rule));
+        if (end < 0) return false;
+        let path = paths.get(end);
+        if (!path) {
+          path = calculateRoutePlan({ latitude: origin.lat, longitude: origin.lng },
+            stopsAhead.slice(0, end + 1), token!, controller.signal);
+          paths.set(end, path);
+        }
+        const plan = await path.catch(() => undefined);
+        return !!plan?.coordinates.some(({ latitude, longitude }) =>
+          inLearningBounds({ lat: latitude, lng: longitude }, rule.entryBounds));
+      }));
+      return ordinaryPreferences.filter((_, i) => matched[i]);
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener("abort", abort);
+    }
+  }
+  // Each adjustment starts from the accepted order. Its budget always starts
+  // from the original road solution, including the final automated review.
+  const matchingPreferences: ScopedRoadPreference[] = [];
+  const appliedPreferences: { id: string; explanation: string }[] = [];
+  const protectedOrders: Map<string, number>[] = [];
+  const roadSeconds = scoreOrder(fastest, travelSeconds);
+  let allowance = 120;
+  let crossings = baselineCrossings;
+  let sharedOrder = confirmed.order;
+
+  function preservesOrder(stops: readonly { id: string }[], ranks: Map<string, number>) {
+    let last = -1;
+    for (const stop of stops) {
+      const rank = ranks.get(stop.id);
+      if (rank === undefined) continue;
+      if (rank < last) return false;
+      last = rank;
+    }
+    return true;
+  }
+
+  function applyFlow(rule: ScopedRoadPreference) {
+    if (matchingPreferences.some(previous => previous.id === rule.id)) return;
+    matchingPreferences.push(rule);
+    const groups = rule.orderedRoads ?? [rule.firstRoad, rule.secondRoad];
+    const stops = movable.map(stop => ({ id: stop.id, roadKey: learningRoadGroup(stop, rule) }));
+    const ranks = new Map<string, number>();
+    for (const stop of stops) {
+      const rank = groups.indexOf(stop.roadKey);
+      if (rank >= 0) ranks.set(stop.id, rank);
+    }
+    if (new Set(ranks.values()).size < 2) return;
+    if (preservesOrder(sharedOrder, ranks)) {
+      // Already correct. Protect it without claiming it changed the route.
+      protectedOrders.push(ranks);
+      return;
+    }
+    const current = sharedOrder.filter(stop => stop.id !== fixedFirst?.id && stop.id !== lastStop?.id);
+    const cap = Math.min(allowance, rule.maxExtraSeconds);
+    const crossingLimit = rule.orderedRoads && rule.id === "telluride-from-placerville"
+      ? baselineCrossings + 1 : crossings;
+    const proposal = compareSharedSequences({
+      stops, startId: sequencingStartId, finishId, areaKey: rule.areaKey, direction: rule.direction,
+      baselineIds: current.map(stop => stop.id), travelSeconds,
+      allowPreferenceOrder: candidate => (ordinaryFlow(rule) ||
+        candidate.every((stop, index) => stop.roadKey || stop.id === current[index].id)) &&
+        protectedOrders.every(previous => preservesOrder(candidate, previous)) &&
+        scoreOrder([...fixedPrefix, ...candidate.map(stop => deliveryById.get(stop.id)!), ...fixedSuffix],
+          zoneCrossing) <= crossingLimit,
+    }, [rule]);
+    if (!proposal.appliedPreferences.length) return;
+    const next = [...fixedPrefix, ...proposal.proposedIds.map(id => deliveryById.get(id)!), ...fixedSuffix];
+    if (scoreOrder(next, travelSeconds) > roadSeconds + cap) return;
+    sharedOrder = next;
+    allowance = cap;
+    // Only Placerville can add a crossing. A later rule may retain it, never add another.
+    crossings = Math.max(baselineCrossings, scoreOrder(next, zoneCrossing));
+    protectedOrders.push(ranks);
+    appliedPreferences.push(...proposal.appliedPreferences);
+  }
+
+  if (!activeStopId && !confirmed.rule) {
+    const regional = await matchApproaches();
+    regional.sort((a, b) => Number(!a.orderedRoads) - Number(!b.orderedRoads) || a.id.localeCompare(b.id));
+    for (const rule of regional) applyFlow(rule);
+    const westbound = preferences.find(rule => rule.id === RIDGWAY_WESTBOUND);
+    if (westbound) {
+      const scoped = westboundPreference(westbound, fixedFirst ?? start, sharedOrder, movable);
+      if (scoped) applyFlow(scoped);
+    }
+    // Check the actual entry to each area after any larger changes.
+    const locals = preferences.filter(rule => localArea(rule.id));
+    const entry = (rule: ScopedRoadPreference) => sharedOrder.findIndex(stop => learningRoadGroup(stop, rule));
+    locals.sort((a, b) => entry(a) - entry(b) || a.id.localeCompare(b.id));
+    for (const rule of locals) {
+      if (matchesLocalVisit(rule, start, sharedOrder, movable)) applyFlow(rule);
+    }
+    const fruita = preferences.find(rule => rule.id === FRUITA_FLOW);
+    if (fruita && result.distances) {
+      const distances = result.distances;
+      const limit = roadSeconds + Math.min(allowance, fruita.maxExtraSeconds);
+      const scoped = fruitaPreference(fruita, sharedOrder, movable, candidate => {
+        if (scoreOrder(candidate, zoneCrossing) > crossings ||
+            scoreOrder(candidate, travelSeconds) > limit) return;
+        const meters = scoreOrder(candidate, (a, b) => distances[indices.get(a)!]?.[indices.get(b)!] ?? Infinity);
+        if (!Number.isFinite(meters)) return;
+        const curbPenalty = scoreOrder(candidate, (a, b) => curbCost(a, b) - roadCost(a, b));
+        return { meters, curbPenalty };
+      });
+      if (scoped) applyFlow(scoped);
+    }
+    // Verify driveway turns against the final neighbors.
+    const access = preferences.find(rule => rule.id === NORTH_AVENUE_ACCESS);
+    if (access) {
+      const limit = roadSeconds + Math.min(allowance, access.maxExtraSeconds);
+      const scoped = await northAvenuePreference(access, sharedOrder, movable, startYard, token, signal, candidate => {
+        const seconds = scoreOrder(candidate, travelSeconds);
+        return seconds <= limit && scoreOrder(candidate, zoneCrossing) <= crossings ? seconds : Infinity;
+      });
+      if (scoped) applyFlow(scoped);
+    }
+  }
+  const guidance = appliedPreferences.length > 0;
   const sharedIds = sharedOrder.map(stop => stop.id);
   const personalIds = guidance || confirmed.rule ? sharedIds : applyPersonalRoutePreferences(
     sharedIds, personalPreferences, fixedFirst?.id, lastStop?.id,
@@ -230,14 +351,16 @@ export async function suggestTodayRoute(
   let order = usedPersonalPreference ? personalIds.map(id => deliveryById.get(id)!) : sharedOrder;
   let reviewNote: string | undefined;
   if (review && stops.length >= 3 && !signal.aborted && !usedPersonalPreference && !confirmed.rule) {
-    const approach = startYard ?? fixedFirst;
-    const ruleGroups = !activeStopId && approach ? preferences
-      .filter(rule => inLearningBounds(approach, rule.entryBounds))
-      .slice(0, 25)
-      .map(rule => ({
-        before: stops.filter(stop => learningRoadGroup(stop, rule) === rule.firstRoad).map(stop => indices.get(stop.id)!),
-        after: stops.filter(stop => learningRoadGroup(stop, rule) === rule.secondRoad).map(stop => indices.get(stop.id)!),
-      })).filter(rule => rule.before.length && rule.after.length) : [];
+    let flowLimit = guidance ? allowance : Infinity;
+    const ruleGroups = matchingPreferences.flatMap(rule => {
+      const groups = (rule.orderedRoads ?? [rule.firstRoad, rule.secondRoad])
+        .map(key => (rule.orderedRoads ? movable : stops)
+          .filter(stop => learningRoadGroup(stop, rule) === key)
+          .map(stop => indices.get(stop.id)!))
+        .filter(group => group.length);
+      if (rule.orderedRoads && groups.length > 1) flowLimit = Math.min(flowLimit, rule.maxExtraSeconds);
+      return groups.slice(1).map((after, i) => ({ before: groups[i], after }));
+    });
     const reviewInput: SequenceReviewInput = {
       baseline: order.map(stop => indices.get(stop.id)!),
       start: indices.get(start.id)!,
@@ -252,8 +375,14 @@ export async function suggestTodayRoute(
     const response = await review(reviewInput, signal).catch(() => undefined);
     const checked = !signal.aborted ? selectReviewedSequence(reviewInput, response) : undefined;
     if (checked) {
-      order = checked.order.map(index => deliveryById.get(matrixPoints[index].id)!);
-      reviewNote = checked.note;
+      const reviewed = checked.order.map(index => deliveryById.get(matrixPoints[index].id)!);
+      // A reviewer cannot stack another allowance on top of a regional flow.
+      if (protectedOrders.every(ranks => preservesOrder(reviewed, ranks)) &&
+          (!Number.isFinite(flowLimit) || (scoreOrder(reviewed, zoneCrossing) <= crossings &&
+          scoreOrder(reviewed, travelSeconds) <= roadSeconds + flowLimit))) {
+        order = reviewed;
+        reviewNote = checked.note;
+      }
     }
   }
   const labels = new Map(stops.map(stop => [stop.id, stop.name]));

@@ -50,6 +50,7 @@ app-example
 !/routing-lab/src/data
 /routing-lab/src/data/*
 !/routing-lab/src/data/telluride-route-zones.v1.json
+!/routing-lab/src/data/grand-junction-zones.v2.json
 /route-solver
 /android.backup-before-prebuild
 

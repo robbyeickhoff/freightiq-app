@@ -1,3 +1,7 @@
+import { NORTH_AVENUE_ACCESS, lotMovements } from "./north-avenue-access";
+import { FRUITA_FLOW, valleyZone, valleyZones } from "./fruita-flow";
+import { localArea, localZone } from "./telluride-local-flow";
+import { mappedZone, mappedOperationalZones, microZoneNames } from "./ridgway-westbound-guidance";
 import { supabase } from "./supabase";
 import type { ConfirmedSequenceRule } from "./confirmed-sequence-rules";
 import type { CorrectionReviewRecord } from "./route-correction-review";
@@ -7,16 +11,53 @@ export const routeLearningPilotEnabled = process.env.EXPO_PUBLIC_ROUTE_LEARNING_
 
 export async function readPilotPreferences(signal: AbortSignal): Promise<ScopedRoadPreference[]> {
   if (!routeLearningPilotEnabled) return [];
-  const { data, error } = await supabase.from("route_learning_preferences")
-    .select("id, entry_bounds, first_bounds, second_bounds, max_extra_seconds, explanation")
-    .abortSignal(signal);
-  if (error) throw error;
-  return (data ?? []).map(row => ({
+  const [pairs, flows] = await Promise.all([
+    supabase.from("route_learning_preferences")
+      .select("id, entry_bounds, first_bounds, second_bounds, max_extra_seconds, explanation")
+      .abortSignal(signal),
+    supabase.from("route_learning_zone_flows")
+      .select("id, entry_bounds, zone_groups, max_extra_seconds, explanation")
+      .eq("enabled", true).abortSignal(signal),
+  ]);
+  // A backend without the new table must still serve the existing pairs.
+  if (pairs.error && flows.error) throw pairs.error;
+  const preferences: ScopedRoadPreference[] = (pairs.data ?? []).map(row => ({
     id: row.id, areaKey: row.id, direction: "entry-to-corridor",
     firstRoad: "first", secondRoad: "second",
     entryBounds: row.entry_bounds, firstBounds: row.first_bounds, secondBounds: row.second_bounds,
     maxExtraSeconds: row.max_extra_seconds, explanation: row.explanation,
   }));
+  for (const row of flows.data ?? []) {
+    const groups: unknown = row.zone_groups;
+    if (row.id === NORTH_AVENUE_ACCESS) {
+      if (JSON.stringify(groups) !== JSON.stringify(lotMovements.map(key => [key]))) continue;
+      // Resolve these movement keys to actual stop ranks only after checking the road legs.
+      preferences.push({
+        id: row.id, areaKey: row.id, direction: "driveway", entryBounds: row.entry_bounds,
+        firstRoad: lotMovements[0], secondRoad: lotMovements[1], orderedRoads: lotMovements,
+        zoneKey: () => "", maxExtraSeconds: row.max_extra_seconds, explanation: row.explanation,
+      });
+      continue;
+    }
+    const area = localArea(row.id);
+    const fruita = row.id === FRUITA_FLOW;
+    const allowedZones = fruita ? valleyZones : area ? microZoneNames(area) : mappedOperationalZones;
+    if (!Array.isArray(groups) || groups.length < 2 || groups.length > 12 ||
+        !groups.every(group => Array.isArray(group) && group.length &&
+          group.every(name => typeof name === "string" && allowedZones.has(name))) ||
+        new Set(groups.flat()).size !== groups.flat().length) continue;
+    if (fruita && (groups.length !== 2 || groups[0].length !== 1 || groups[0][0] !== "Fruita")) continue;
+    const orderedRoads = groups.map((_, i) => String(i));
+    const zoneKeys = new Map<string, string>();
+    groups.forEach((group, i) => group.forEach((name: string) => zoneKeys.set(name, orderedRoads[i])));
+    preferences.push({
+      id: row.id, areaKey: row.id, direction: "entry-to-corridor",
+      firstRoad: orderedRoads[0], secondRoad: orderedRoads[1], orderedRoads,
+      entryBounds: row.entry_bounds, maxExtraSeconds: row.max_extra_seconds, explanation: row.explanation,
+      zoneKey: point => zoneKeys.get((fruita ? valleyZone(point) : area ? localZone(point, area) : mappedZone(point)) ?? "") ?? "",
+    });
+  }
+  return preferences;
 }
 
 export async function submitPilotCorrection(record: CorrectionReviewRecord, signal: AbortSignal, candidate?: ConfirmedSequenceRule) {

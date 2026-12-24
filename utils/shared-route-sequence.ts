@@ -4,6 +4,7 @@ export type SharedRoadPreference = {
   id: string
   firstRoad: string
   secondRoad: string
+  orderedRoads?: readonly string[]
   areaKey: string
   direction: string
   maxExtraSeconds: number
@@ -16,6 +17,7 @@ type RouteInput = {
   areaKey: string
   direction?: string
   baselineIds?: readonly string[]
+  allowPreferenceOrder?: (order: readonly SequenceStop[]) => boolean
   travelSeconds: (from: string, to: string) => number
 }
 
@@ -102,39 +104,58 @@ export function compareSharedSequences(input: RouteInput, approvedPreferences: r
     supplied.some(id => !byId.has(id)))) throw new Error('Baseline order must include every stop once.')
   const baseline = supplied ? supplied.map(id => byId.get(id)!) : improve(initialOrder(), () => true).order
   const baselineSeconds = routeSeconds(baseline)
-  const matching = approvedPreferences.filter(rule =>
-    rule.areaKey === input.areaKey && rule.direction === input.direction &&
-    rule.firstRoad !== rule.secondRoad &&
-    Number.isFinite(rule.maxExtraSeconds) && rule.maxExtraSeconds >= 0 &&
-    baseline.some(stop => stop.roadKey === rule.firstRoad) &&
-    baseline.some(stop => stop.roadKey === rule.secondRoad))
+  const present = new Set(stops.map(stop => stop.roadKey))
+  const matching = approvedPreferences.filter(rule => {
+    const roads = rule.orderedRoads ?? [rule.firstRoad, rule.secondRoad]
+    return rule.areaKey === input.areaKey && rule.direction === input.direction &&
+      Number.isFinite(rule.maxExtraSeconds) && rule.maxExtraSeconds >= 0 &&
+      new Set(roads).size === roads.length && roads.filter(key => present.has(key)).length >= 2
+  })
   let proposal = baseline
   const applied: SharedRoadPreference[] = []
 
   function satisfies(order: readonly SequenceStop[], rule: SharedRoadPreference) {
-    return order.findLastIndex(stop => stop.roadKey === rule.firstRoad) <
-      order.findIndex(stop => stop.roadKey === rule.secondRoad)
+    const roads = rule.orderedRoads ?? [rule.firstRoad, rule.secondRoad]
+    let previous = -1
+    for (const stop of order) {
+      const rank = roads.indexOf(stop.roadKey)
+      if (rank < 0) continue
+      if (rank < previous) return false
+      previous = rank
+    }
+    return true
   }
 
   for (const rule of matching) {
     if (satisfies(proposal, rule)) continue
     const activeRules = matching.filter(other => satisfies(proposal, other))
     const allowed = (order: SequenceStop[]) =>
-      satisfies(order, rule) && activeRules.every(other => satisfies(order, other))
-    const first = proposal.filter(stop => stop.roadKey === rule.firstRoad)
-    const rest = proposal.filter(stop => stop.roadKey !== rule.firstRoad)
-    const lastInsertion = rest.findIndex(stop => stop.roadKey === rule.secondRoad)
-    // Try each valid placement of the moved group, then improve the cheapest
-    // placement while preserving the road order it was meant to achieve.
+      satisfies(order, rule) && activeRules.every(other => satisfies(order, other)) &&
+      (input.allowPreferenceOrder?.(order) ?? true)
     let seed: SequenceStop[] | undefined
-    let seedSeconds = Infinity
-    for (let position = 0; position <= lastInsertion; position++) {
-      const candidate = [...rest.slice(0, position), ...first, ...rest.slice(position)]
-      if (!allowed(candidate)) continue
-      const seconds = routeSeconds(candidate)
-      if (seconds < seedSeconds) {
-        seed = candidate
-        seedSeconds = seconds
+    if (rule.orderedRoads) {
+      // Preserve the baseline slots of unrelated stops. Sort the participating
+      // deliveries as one unit, so the time allowance is never stacked.
+      const roads = rule.orderedRoads
+      const grouped = roads.flatMap(key => proposal.filter(stop => stop.roadKey === key))
+      let next = 0
+      const sorted = proposal.map(stop => roads.includes(stop.roadKey) ? grouped[next++] : stop)
+      if (allowed(sorted)) seed = sorted
+    } else {
+      const first = proposal.filter(stop => stop.roadKey === rule.firstRoad)
+      const rest = proposal.filter(stop => stop.roadKey !== rule.firstRoad)
+      const lastInsertion = rest.findIndex(stop => stop.roadKey === rule.secondRoad)
+      // Try each valid placement of the moved group, then improve the cheapest
+      // placement while preserving the road order it was meant to achieve.
+      let seedSeconds = Infinity
+      for (let position = 0; position <= lastInsertion; position++) {
+        const candidate = [...rest.slice(0, position), ...first, ...rest.slice(position)]
+        if (!allowed(candidate)) continue
+        const seconds = routeSeconds(candidate)
+        if (seconds < seedSeconds) {
+          seed = candidate
+          seedSeconds = seconds
+        }
       }
     }
     if (!seed) continue
