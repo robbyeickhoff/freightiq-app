@@ -43,3 +43,28 @@ begin
 end;
 $$;
 rollback;
+
+begin;
+set local role anon;
+do $$
+begin
+  for screen in 19..21 loop
+    perform public.count_lesson_v1('smart-sequence-2','mobile',screen);
+  end loop;
+  begin
+    perform public.count_lesson_v1('smart-sequence-2','mobile',22);
+    raise exception 'Nonexistent Volume 2 screen allowed';
+  exception when invalid_parameter_value then null;
+  end;
+end;
+$$;
+reset role;
+do $$
+begin
+  if (select count(*) from learn_counts.daily where lesson = 'smart-sequence-2'
+      and player = 'mobile' and point between 19 and 21 and tally = 1) <> 3 then
+    raise exception 'Missing Volume 2 screen counts';
+  end if;
+end;
+$$;
+rollback;
