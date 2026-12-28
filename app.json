@@ -21,6 +21,14 @@
       "expo-router",
       "expo-font",
       "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "FreightIQ uses the camera to photograph a manifest page so you can import delivery stops into your route.",
+          "photosPermission": "FreightIQ uses the manifest photos you choose to extract delivery names and addresses for your route.",
+          "microphonePermission": false
+        }
+      ],
       "expo-status-bar",
       "expo-web-browser",
       [

@@ -2,6 +2,56 @@
 
 Keep today’s working route intact. Use a separate test import when parked. Record the build number and result for each phone as checks are completed.
 
+## Apple privacy and photo permissions · December 28
+
+- [x] Website deployment 5y1mGKz2H4aHXqKVr88WKrCVLu6m. Verified the live login
+  notice, seven-day queue retention, business contact and Mapbox disclosures.
+  Chrome landed on Your choices and privacy requests from both #your-privacy-choices
+  and #your-choices. Contact, account deletion and community guidelines returned 200.
+- [x] Published and verified 13 data types in App Store Connect and checked the US
+  product page for app 6760375145. Version 1.0 build 54 already accepts stop reports
+  with contact names, phone numbers and physical addresses. All three are declared
+  as linked to the user for App Functionality, with no tracking.
+- [x] Checked the generated iOS settings for manifest-specific camera and photo
+  prompts and no microphone prompt. Android excludes RECORD_AUDIO and the image
+  picker library declares CAMERA. The new wording requires a new native build.
+- [ ] Compare the final signed iPhone archive with build 115. Check privacy manifests,
+  required reason APIs, actual data retention, and the absence of ad tracking.
+- [ ] At the version change, update Apple’s live label for the new collection.
+  Apple asks for the currently distributed version and publishes label edits immediately.
+  Include Photos or Videos for manifest pages (App Functionality). Confirm linkage
+  against account and provider handling. Include Crash Data and Performance Data
+  for Mapbox (unlinked in build 115). Include App Functionality and Analytics
+  for these, Other Diagnostic Data, Product Interaction, Other Usage Data, User ID,
+  Precise Location and Coarse Location. Retain account linkage where FreightIQ
+  itself links the data. Check the final preview against the actual release.
+- [ ] Signed iPhone and Pixel, separately. Deny camera access and recover by choosing
+  a photo. Allow camera, take a synthetic manifest photo, verify no audio prompt,
+  and run the consent checks below. Verify navigation map information opens the
+  telemetry opt-out. Confirm the privacy choices link lands on the right heading.
+
+## Store reviewers and login alerts · December 28
+
+Live server checks passed on December 28, 2026. No mobile build required.
+
+- [x] Migration `20261228160728`. Tested both store reviewers and a regular driver
+  in rolled-back transactions. Reviewer stops (including offline creates and edits),
+  reports, votes, road sections and Operations posts stayed out of driver results.
+  Driver stops and reports remained visible. The retired account was still banned.
+- [x] Migration `20261228161839` and `notify-login-code` v1. A temporary account
+  requested a real code and then signed in by password. Resend reported both
+  notices delivered to the owner. The follow-up means the same account signed in
+  within one hour of the latest request. It cannot establish who used a code.
+- [x] Verified scheduled processing and manually advanced the same queue during
+  testing. A delayed network record matched on retry by request ID. Unit and SQL
+  checks covered ambiguous matches, missing authorization, duplicate events,
+  late sign-ins, fixed recipient, code exclusion and delivery checks without resending.
+- [ ] Renew project-only read access to logs before March 28, 2027 and verify
+  location and network lookup. Alerts continue without those details if unavailable.
+- [ ] iPhone and Pixel field check pending. Use separate reviewer and driver sessions.
+  Verify a reviewer contribution stays private after refresh and offline sync,
+  driver content still loads, and a normal login works without waiting for alerts.
+
 ## Home Base and routing submissions · Free release
 
 December 28 · Activated migration `20261228124022`. The hosted preview listed only this
@@ -28,6 +78,21 @@ enabled pair. All 24 original tester IDs matched. Each returned unlimited for bo
 hidden counters and exempt navigation disclosure. Driver approval, scope assignment, update
 and delete privileges remain unavailable. Isolated database tests also verified cross-account
 privacy and rejection of unverified accounts.
+
+December 28 · Submission confirmation on iPhone and Android
+
+The Pixel showed an unconfirmed submission at 9:48 AM Mountain. The server recorded one
+pending report with the exact draft and all four reasons. The phone-side cause is unknown.
+The shared client now checks the driver's receipt once with a fresh four-second timeout
+after an uncertain result. This check never resends the rule.
+
+- [ ] iPhone signed build · Run the confirmation checks below.
+- [ ] Pixel signed build · Run the confirmation checks below.
+
+Use a test account. Verify normal success, then interrupt the response after the server saves
+a same-area swap. Restore connectivity for the receipt check. Expect Sent for Review, one
+report and the selected personal-save behavior. With no connection or a mismatched receipt,
+expect the warning, today's order intact and a retry that creates no duplicate.
 
 Remaining signed-build checks on both phones
 
