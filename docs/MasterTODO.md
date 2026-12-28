@@ -18,7 +18,7 @@
 
 ---
 
-Last Updated: 2026-08-31
+Last Updated: 2026-12-22
 
 ---
 
@@ -834,6 +834,14 @@ Capture approved feature work that aligns with FreightIQ's long-term product dir
       return experience, not automatic app reopening when navigation ends. Do not prepare a Build
       Specification or begin implementation until Route Builder completes at least one week of
       real-world field testing and the recurring return problem is confirmed.
+- [ ] **Share a Stop** — Confirmed future feature for iPhone and Android. From Stop Details,
+      let a driver copy or send a single link using the phone’s share menu. Open the stop in
+      FreightIQ when installed, respecting the recipient’s access. Otherwise open a mobile
+      webpage without requiring an account. Show the business name, address, saved delivery
+      location on a map and a Download FreightIQ button. Let the sender choose a stop contact’s
+      name and phone number to include. Decide how to protect contact details on forwarded links
+      before implementation. Exclude private notes, access codes and driver identities. FreightIQ
+      has no separate driver entrance pin. A directions button remains undecided.
 - [ ] Improve Driver Reports consumption.
 - [ ] Continue refining route knowledge workflows.
 
