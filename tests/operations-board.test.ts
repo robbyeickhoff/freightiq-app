@@ -284,7 +284,7 @@ test("matches regional and nearby pinned duplicates without blocking distinct co
   );
 });
 
-test("builds author notices for each lifecycle transition and ignores the first snapshot", () => {
+test("skips routine expirations in author notices and ignores the first snapshot", () => {
   const now = new Date("2026-09-04T16:00:00.000Z").getTime();
   const active = makeUpdate({ expires_at: "2026-09-04T18:00:00.000Z" });
   assert.equal(findOperationsStatusNotice(null, [active], now), null);
@@ -303,13 +303,13 @@ test("builds author notices for each lifecycle transition and ignores the first 
     )?.message ?? "",
     /other drivers/i,
   );
-  assert.match(
-    findOperationsStatusNotice(
-      previous,
-      [makeUpdate({ expires_at: "2026-09-04T15:00:00.000Z" })],
-      now,
-    )?.message ?? "",
-    /expiration/i,
+  const expired = { ...active, expires_at: "2026-09-04T15:00:00.000Z" };
+  assert.equal(findOperationsStatusNotice(previous, [expired], now), null);
+  const second = { ...active, id: "second" };
+  const both = buildOperationsStatusSnapshot([active, second], now);
+  assert.equal(
+    findOperationsStatusNotice(both, [expired, { ...second, status: "resolved" }], now)?.updateId,
+    second.id,
   );
   assert.equal(
     findOperationsStatusNotice(
@@ -321,7 +321,7 @@ test("builds author notices for each lifecycle transition and ignores the first 
   );
 });
 
-test("possibly cleared reports expire and notify their author", () => {
+test("possibly cleared reports expire silently", () => {
   const expiration = Date.parse("2026-09-05T12:00:00Z");
   const update = makeUpdate({
     status: "possibly_cleared",
@@ -331,7 +331,7 @@ test("possibly cleared reports expire and notify their author", () => {
   assert.equal(before[update.id], "possibly_cleared");
   assert.equal(buildOperationsStatusSnapshot([update], expiration)[update.id], "expired");
   assert.equal(filterCachedOperations([update], false, expiration).length, 0);
-  assert.equal(findOperationsStatusNotice(before, [update], expiration)?.status, "expired");
+  assert.equal(findOperationsStatusNotice(before, [update], expiration), null);
   for (const status of ["resolved", "removed"] as const) {
     assert.equal(
       buildOperationsStatusSnapshot([{ ...update, status }], expiration)[update.id],

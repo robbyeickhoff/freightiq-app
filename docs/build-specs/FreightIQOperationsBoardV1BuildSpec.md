@@ -259,7 +259,8 @@ Before posting:
 - Other drivers cannot browse a public history.
 - The author sees whether a post expired, was resolved by the author, was cleared by drivers, or
   was removed by FreightIQ.
-- A short in-app notice appears on the next Operations open when status changed. Administrator
+- Routine expirations stay visible in My Updates and expire silently. Other status changes
+  trigger a short notice on the next Operations open. Administrator
   removal includes a brief reason.
 - V1 sends no push, email, or SMS notification.
 
@@ -666,6 +667,8 @@ From a clean local reset, verify at minimum:
 - all categories and conditional location requirements
 - duplicate suggestion and legitimate override
 - edit, resolve, expiration, My Updates, and author status
+- On iPhone and Android, verify routine expiration shows no popup on open or refresh and
+  a separate resolution in the same refresh still triggers a notice
 - report and block behavior
 - offline cached state, stale timestamp, draft recovery, and failed confirmation
 - normal Map count, temporary Operations layer, and restoration of prior Map state

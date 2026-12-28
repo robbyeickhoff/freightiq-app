@@ -10,6 +10,12 @@
 - Related work: FreightIQRoutingLabSlice2BuildSpec.md, FreightIQRoutingLabSlice3BuildSpec.md,
   FreightIQRouteBuilderV1BuildSpec.md, and the current Today’s Route implementation
 
+## December 27 · Monthly free imports
+
+Verified drivers may import three distinct drafts per Mountain Time calendar month on either platform, shared across devices. Check availability before extraction. Count one draft when validated stops are added, regardless of pages or rechecks. Skip duplicates that add no stops. Release the claim on a failed local write. Preserve the draft and manual entry after the limit. Keep existing daily service protections and legacy pilot clients. The existing early tester roster is exempt from monthly limits.
+
+Use separate server records for allowances and usage reporting. Keep account, feature, month and an opaque item key, with an attempt ID and time for failed-save recovery. No photos or stop details. Activation and builds require separate approval.
+
 ## 1. Outcome
 
 A driver photographs or selects manifest pages, gets a list of delivery stops linked to existing
@@ -43,7 +49,7 @@ that later work without implementing an optimizer or moving Routing Lab lessons 
 1. Open Today’s Route → **Import Manifest**. Keep manual Add Stop available.
 2. Choose **Take Photo** or **Choose Photos**. Show page thumbnails; allow adding, removing and
    removing pages. Support up to eight pages, including iPhone HEIC inputs converted to JPEG.
-3. Tap **Read Manifest** once. Show progress and preserve successfully read pages if another fails.
+3. Tap **Read Manifest**, then **Agree & Continue** before uploading. Show progress and preserve successfully read pages if another fails.
 4. Present one stop list with simple labels: **FreightIQ stop**, **Private address**, or
    **Needs attention**. Show the extracted business/consignee and address together.
 5. Clear matches are selected automatically. The driver can inspect/edit any entry; uncertain
@@ -160,8 +166,10 @@ late extraction/matching responses on account change, cancellation or draft repl
 out must remove this feature’s local sensitive draft/photos; never expose another account’s draft.
 If interrupted during extraction, restore completed work and mark the interrupted page retryable.
 
-Photos are transmitted only when Read Manifest is requested. Explain once in the intake flow that
-photos are privately processed to read stops. This slice does not introduce cloud photo archives
+After the allowance check, ask every driver, including early testers, for explicit permission before
+sending any unread pages to OpenAI. Explain that the entire page is visible. Require **Agree & Continue**
+once per batch, including retries or additional pages. Cancel or dismissal keeps the draft and spends
+no allowance. Resume without an upload needs no confirmation. This slice does not introduce cloud photo archives
 or cross-device draft sync. Do not log photos, full addresses, PROs or raw provider responses.
 After successful handoff or explicit draft discard, delete this feature’s local photo copies and
 extraction draft; do not delete the originals in the phone library or remove added route stops.

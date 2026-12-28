@@ -8,7 +8,7 @@ declare
   invalid text;
 begin
   pilot := gen_random_uuid();
-  insert into auth.users(id) values(pilot);
+  insert into auth.users(id,email_confirmed_at) values(pilot,now());
   insert into public.route_learning_pilot_accounts(user_id) values(pilot);
   perform set_config('request.jwt.claim.sub', pilot::text, true);
   set local role authenticated;

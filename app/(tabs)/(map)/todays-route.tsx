@@ -29,7 +29,7 @@ import DraggableFlatList, {
 import MapView, { Marker, type MapViewProps, type Region } from "react-native-maps";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
-import { useRouteLearningPilotAccess } from "@/utils/use-route-learning-pilot-access";
+import { routeLearningPilotEnabled } from "@/utils/route-learning-pilot";
 import { sequenceSections, sameDeliveryOrder, type SequenceSection } from "@/utils/route-correction-evidence";
 import { SequenceCorrectionPrompt } from "@/components/sequence-correction-prompt";
 import { TodayRouteSuggestion } from "@/components/today-route-suggestion";
@@ -44,6 +44,7 @@ import {
   stopDrivingAlerts,
   recordDrivingFailure,
 } from "@/utils/operations-driving-alerts";
+import { drivingAlertDisclosure } from "@/utils/driving-alert-disclosure";
 import { DRIVING_ALERT_DURATIONS, type DrivingAlertDuration } from "@/utils/operations-driving-alert-evaluation";
 import { DestinationBackButton } from "@/components/ui/destination-back-button";
 import { AppButton } from "@/components/ui/app-button";
@@ -261,8 +262,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
     startFresh,
     userId,
   } = useTodayRoute();
-  const canUseLearningPilot = useRouteLearningPilotAccess(userId);
-  const canSuggestOrder = __DEV__ || canUseLearningPilot;
+  const canSuggestOrder = !!userId && (__DEV__ || routeLearningPilotEnabled);
   const manifestAccess = useManifestAccess(userId);
   const canImportManifest = manifestAccess === true;
   const manifestDraft = useManifestDraftSummary(userId, canImportManifest && isReady);
@@ -674,7 +674,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
       } else {
         Alert.alert(
           "Driving Alerts are off",
-          "Get nearby-condition notifications during navigation. Your location stays on this phone.",
+          drivingAlertDisclosure(defaultDurationHours),
           [
             { text: "Keep Off", style: "cancel", onPress: continueRoute },
             changeDuration,
@@ -1483,6 +1483,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
                     <View style={styles.sequenceActions}>
                       {upcoming.length >= 2 && upcoming.length <= MAX_SUGGESTION_STOPS ? (
                         <TodayRouteSuggestion
+                          routeCreatedAt={route.createdAt}
                           key={JSON.stringify([userId, route.updatedAt, route.execution.activeStopId, upcoming.map(({ id, lat, lng }) => [id, lat, lng])])}
                           stops={upcoming}
                           activeStopId={route.execution.activeStopId}
@@ -1670,32 +1671,34 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         onRequestClose={() => setRouteAlertChoice(null)}
       >
         <View style={{ flex: 1, justifyContent: "center", padding: 20, backgroundColor: "#0008" }}>
-          <AppCard contentStyle={{ gap: 10, padding: 16 }}>
-            <Text accessibilityRole="header" style={{ ...Typography.sectionTitle, color: colors.textPrimary }}>
-              Driving Alerts duration
-            </Text>
-            <Text style={{ color: colors.textSecondary }}>Choose how long alerts should stay on from now.</Text>
-            {DRIVING_ALERT_DURATIONS.map((hours) => (
-              <AppButton key={hours} variant="secondary" onPress={() => {
+          <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ paddingVertical: 8 }}>
+            <AppCard contentStyle={{ gap: 10, padding: 16 }}>
+              <Text accessibilityRole="header" style={{ ...Typography.sectionTitle, color: colors.textPrimary }}>
+                Driving Alerts duration
+              </Text>
+              <Text style={{ color: colors.textSecondary }}>{drivingAlertDisclosure()}</Text>
+              {DRIVING_ALERT_DURATIONS.map((hours) => (
+                <AppButton key={hours} variant="secondary" onPress={() => {
+                  setRouteAlertChoice(null);
+                  routeAlertChoice?.choose(hours);
+                }}>
+                  {routeAlertChoice?.active ? `${hours} hours` : `Turn On for ${hours} Hours`}
+                </AppButton>
+              ))}
+              <AppButton variant="tertiary" onPress={() => {
                 setRouteAlertChoice(null);
-                routeAlertChoice?.choose(hours);
+                routeAlertChoice?.keepCurrent();
               }}>
-                {`${hours} hours`}
+                {routeAlertChoice?.active ? "Keep Current Duration" : "Keep Off"}
               </AppButton>
-            ))}
-            <AppButton variant="tertiary" onPress={() => {
-              setRouteAlertChoice(null);
-              routeAlertChoice?.keepCurrent();
-            }}>
-              {routeAlertChoice?.active ? "Keep Current Duration" : "Keep Off"}
-            </AppButton>
-          </AppCard>
+            </AppCard>
+          </ScrollView>
         </View>
       </Modal>
       {correctionPrompt && correctionPrompt.userId === userId &&
         correctionPrompt.routeKey === `${route.date}:${route.createdAt}` &&
         sameDeliveryOrder(correctionPrompt.stops.map(stop => stop.id), upcoming.map(stop => stop.id)) ? (
-          <SequenceCorrectionPrompt {...correctionPrompt} canShare={canUseLearningPilot}
+          <SequenceCorrectionPrompt {...correctionPrompt} routeCreatedAt={route.createdAt} canShare={routeLearningPilotEnabled}
             onBackToSequence={handledKeys => {
               const start = sequenceStart.current;
               if (start) handledKeys.forEach(key => start.handled.add(key));

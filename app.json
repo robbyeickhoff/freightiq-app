@@ -26,8 +26,9 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "FreightIQ uses your location on this device to show nearby map conditions and, when you start Driving Alerts, warn about nearby conditions.",
-          "locationAlwaysAndWhenInUsePermission": "During a Driving Alerts session, FreightIQ checks your location on this device for nearby conditions while you use other apps. Stop the session at any time in FreightIQ.",
+          "locationWhenInUsePermission": "FreightIQ uses your location to show nearby stops and road conditions, give turn-by-turn directions, and warn you about nearby conditions when you turn on Driving Alerts.",
+          "locationAlwaysAndWhenInUsePermission": "FreightIQ uses your location in the background to continue directions during active navigation and warn you about nearby road conditions during a Driving Alerts session, even when your screen is locked.",
+          "locationAlwaysPermission": "FreightIQ uses your location in the background to continue directions during active navigation and warn you about nearby road conditions during a Driving Alerts session, even when your screen is locked.",
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true,

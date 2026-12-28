@@ -17,6 +17,7 @@ import { routeCorrectionReasons as reasonCodes, sectionLesson, type SequenceSect
 import type { CorrectionReviewRecord } from "@/utils/route-correction-review";
 import { submitPilotCorrection } from "@/utils/route-learning-pilot";
 import { correctionExplanation, draftCorrectionRule, matchesSection, type ConfirmedSequenceRule } from "@/utils/confirmed-sequence-rules";
+import { routingRuleLabel } from "@/utils/routing-rule-label";
 import { saveConfirmedSequenceRule } from "@/utils/confirmed-sequence-rule-storage";
 import { learningCell } from "@/utils/route-learning-scope";
 import { requestSequenceRule, sequenceAIEnabled } from "@/utils/sequence-ai-client";
@@ -87,11 +88,12 @@ type Choice = keyof typeof explanations;
 type Panel = Choice | "What do these choices mean?" | "Sent for Review";
 const hintKey = (user: string, choice: Choice) => `freightiq:sequence-hint:v1:${user}:${choice}`;
 
-export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canShare, allowStopEditing = false, onBackToSequence, onClose }: {
+export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, routeCreatedAt, canShare, allowStopEditing = false, onBackToSequence, onClose }: {
   stops: TodayRouteStop[];
   moves: Map<string, SequenceSection>;
   userId: string;
   routeKey: string;
+  routeCreatedAt: string;
   canShare: boolean;
   allowStopEditing?: boolean;
   onBackToSequence: (handledKeys: string[]) => void;
@@ -219,7 +221,7 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
     try {
       // Two-stop drafts use local wording. The AI endpoint needs route context.
       const result = after.length >= 3
-        ? await requestSequenceRule(evidence, new AbortController().signal) : undefined;
+        ? await requestSequenceRule(evidence, new AbortController().signal, userId, routeCreatedAt) : undefined;
       const rule = draftCorrectionRule(result?.proposal, evidence, randomUUID(), lessonStops);
       if (rule) {
         if (!matchesSection(move, lessonStops, rule)) return setMessage(mismatch);
@@ -227,7 +229,12 @@ export function SequenceCorrectionPrompt({ stops, moves, userId, routeKey, canSh
         const edited = picker && draft && draft.text !== generatedText.current;
         if (!picker) setAlsoSave(true);
         generatedText.current = rule.text;
-        setDraft(edited ? { ...rule, text: draft.text } : rule);
+        const changed = lessonStops.filter((_, index) => evidence.before[index] !== evidence.after[index]);
+        setDraft({
+          ...rule,
+          ...routingRuleLabel(changed.map(stop => stop.address), evidence.reasons),
+          text: edited ? draft.text : rule.text,
+        });
       } else {
         if (picker && draft) {
           setMessage("Couldn’t update this rule. Choose different stops or cancel.");

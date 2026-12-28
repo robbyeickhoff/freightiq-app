@@ -10,6 +10,8 @@ type RuleSettings = {
   maxExtraSeconds: number;
   enabled: boolean;
   exampleOrder?: string[];
+  areaLabel?: string;
+  reasonLabel?: string;
 };
 
 type RouteFlow = { approach: Cell; exit: Cell; original: Cell[]; preferred: Cell[] };
@@ -30,6 +32,8 @@ export function parseConfirmedSequenceRule(value: unknown): ConfirmedSequenceRul
       typeof rule.enabled !== "boolean" || typeof rule.maxExtraSeconds !== "number" ||
       !Number.isInteger(rule.maxExtraSeconds) || rule.maxExtraSeconds < 0 || rule.maxExtraSeconds > 120) return;
   const settings = { id: rule.id, text: rule.text.trim(), enabled: rule.enabled, maxExtraSeconds: rule.maxExtraSeconds,
+    ...(typeof rule.areaLabel === "string" && rule.areaLabel ? { areaLabel: rule.areaLabel } : {}),
+    ...(typeof rule.reasonLabel === "string" && rule.reasonLabel ? { reasonLabel: rule.reasonLabel } : {}),
     ...(Array.isArray(rule.exampleOrder) && rule.exampleOrder.length >= 2 &&
       rule.exampleOrder.length <= 25 && rule.exampleOrder.every(name => typeof name === "string")
       ? { exampleOrder: rule.exampleOrder } : {}) };
@@ -235,18 +239,32 @@ export function draftSequenceRule(
   });
 }
 
-function applyRouteFlow(order: TodayRouteStop[], cells: Map<string, Cell>, flow: RouteFlow) {
+type Explain = (reason: string) => void;
+
+function applyRouteFlow(order: TodayRouteStop[], cells: Map<string, Cell>, flow: RouteFlow, explain?: Explain) {
   let approach = order.findIndex(stop => sameCell(cells.get(stop.id)!, flow.approach));
   const exit = order.findIndex(stop => sameCell(cells.get(stop.id)!, flow.exit));
-  if (approach < 0 || exit <= approach + 1) return;
+  if (approach < 0 || exit <= approach + 1) {
+    explain?.(approach < 0 ? "Approach area missing" : exit < 0 ? "Exit area missing" : "Approach and exit do not bracket the stops");
+    return;
+  }
   while (approach + 1 < exit && sameCell(cells.get(order[approach + 1].id)!, flow.approach)) approach++;
-  if (exit <= approach + 1) return;
+  if (exit <= approach + 1) {
+    explain?.("No stops between approach and exit");
+    return;
+  }
   const between = order.slice(approach + 1, exit);
   const routeAreas = between.map(stop => cells.get(stop.id)!);
   const grouped = routeAreas.filter((cell, index) => index === 0 || !sameCell(cell, routeAreas[index - 1]));
   if (grouped.length !== flow.preferred.length ||
-      !flow.preferred.every(cell => grouped.some(area => sameCell(cell, area))) ||
-      grouped.every((cell, index) => sameCell(cell, flow.preferred[index]))) return;
+      !flow.preferred.every(cell => grouped.some(area => sameCell(cell, area)))) {
+    explain?.("Different areas between approach and exit");
+    return;
+  }
+  if (grouped.every((cell, index) => sameCell(cell, flow.preferred[index]))) {
+    explain?.("Matched · already in preferred order before shared rules");
+    return;
+  }
   return [
     ...order.slice(0, approach + 1),
     ...flow.preferred.flatMap(cell => between.filter(stop => sameCell(cells.get(stop.id)!, cell))),
@@ -278,31 +296,45 @@ export function applyConfirmedSequenceRule(
   fixedFirst: string | undefined,
   fixedLast: string | undefined,
   withinBudget: (candidate: TodayRouteStop[], seconds: number) => boolean,
+  trace?: (index: number, reason: string, candidate?: TodayRouteStop[]) => void,
 ) {
   const cells = new Map(order.map(stop => [stop.id, learningCell(stop)]));
-  for (const rule of rules) {
-    if (!rule.enabled) continue;
-    if ("flow" in rule || "stopOrder" in rule) {
-      const candidate = "flow" in rule
-        ? applyRouteFlow(order, cells, rule.flow)
-        : applyStopOrder(order, rule.stopOrder);
-      if (!candidate || (fixedFirst && candidate[0].id !== fixedFirst) ||
-          (fixedLast && candidate.at(-1)?.id !== fixedLast) || !withinBudget(candidate, rule.maxExtraSeconds)) continue;
-      return { order: candidate, rule };
+  for (const [index, rule] of rules.entries()) {
+    if (!rule.enabled) {
+      trace?.(index, "Disabled");
+      continue;
     }
-    const earlier = order.filter(stop => sameCell(cells.get(stop.id)!, rule.earlier));
-    const later = order.findIndex(stop => sameCell(cells.get(stop.id)!, rule.later));
-    const entry = order.findIndex(stop => sameCell(cells.get(stop.id)!, rule.entry));
-    if (!earlier.length || entry < 0 || later <= entry ||
-        order.indexOf(earlier[0]) <= entry) continue;
-    const move = new Set(earlier.filter(stop => order.indexOf(stop) > later).map(stop => stop.id));
-    if (!move.size) continue;
-    const candidate = order.flatMap((stop, index) => index === later
-      ? [...earlier.filter(item => move.has(item.id)), stop]
-      : move.has(stop.id) ? [] : [stop]);
-    if ((fixedFirst && candidate[0].id !== fixedFirst) || (fixedLast && candidate.at(-1)?.id !== fixedLast) ||
-        !withinBudget(candidate, rule.maxExtraSeconds)) continue;
-    return { order: candidate, rule };
+    let candidate: TodayRouteStop[] | undefined;
+    if ("flow" in rule) {
+      candidate = applyRouteFlow(order, cells, rule.flow, trace && (reason => trace(index, reason)));
+    } else if ("stopOrder" in rule) {
+      candidate = applyStopOrder(order, rule.stopOrder);
+      if (!candidate) trace?.(index, "Exact stops, order or neighboring areas do not match");
+    } else {
+      const earlier = order.filter(stop => sameCell(cells.get(stop.id)!, rule.earlier));
+      const later = order.findIndex(stop => sameCell(cells.get(stop.id)!, rule.later));
+      const entry = order.findIndex(stop => sameCell(cells.get(stop.id)!, rule.entry));
+      if (!earlier.length || entry < 0 || later <= entry || order.indexOf(earlier[0]) <= entry) {
+        trace?.(index, "Entry or delivery areas do not match");
+        continue;
+      }
+      const move = new Set(earlier.filter(stop => order.indexOf(stop) > later).map(stop => stop.id));
+      if (!move.size) {
+        trace?.(index, "Matched · already in preferred order before shared rules");
+        continue;
+      }
+      candidate = order.flatMap((stop, position) => position === later
+        ? [...earlier.filter(item => move.has(item.id)), stop]
+        : move.has(stop.id) ? [] : [stop]);
+    }
+    if (!candidate) continue;
+    if ((fixedFirst && candidate[0].id !== fixedFirst) || (fixedLast && candidate.at(-1)?.id !== fixedLast)) {
+      trace?.(index, "Matched · conflicts with first or last delivery");
+      continue;
+    }
+    const accepted = withinBudget(candidate, rule.maxExtraSeconds);
+    trace?.(index, accepted ? "Matched · applied" : "Matched · rejected", candidate);
+    if (accepted) return { order: candidate, rule };
   }
   return { order };
 }

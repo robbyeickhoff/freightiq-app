@@ -9,6 +9,9 @@ import { AppIcon } from "@/components/ui/app-icon";
 import { SequenceChoiceRow, SequenceRowDivider } from "@/components/sequence-choice-row";
 import { supabase } from "@/utils/supabase";
 import { readCorrectionReviews } from "@/utils/route-correction-review";
+import { MonthlyUsage } from "@/components/monthly-usage";
+import { allowance, allowanceKey, AllowanceError } from "@/utils/mobile-allowance";
+import { recordFeatureUsage } from "@/utils/mobile-feature-usage";
 import { readPilotPreferences } from "@/utils/route-learning-pilot";
 import { readHomeBaseYard } from "@/utils/home-base-yard";
 import { DestinationBackButton } from "@/components/ui/destination-back-button";
@@ -76,7 +79,8 @@ function RouteOrderCard({ label, stops, seconds, meters, note, featured = false,
   return featured ? <AppCard clipContent>{content}</AppCard> : content;
 }
 
-export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
+export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreatedAt, onApply }: {
+  routeCreatedAt: string;
   stops: TodayRouteStop[];
   activeStopId: string | null;
   userId: string | null;
@@ -91,7 +95,7 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
   const [lastStopId, setLastStopId] = useState("");
   const [homeBase, setHomeBase] = useState("");
   const [startAtHomeBase, setStartAtHomeBase] = useState(true);
-  const [preview, setPreview] = useState<{ choicesKey: string; result: Awaited<ReturnType<typeof suggestTodayRoute>> }>();
+  const [preview, setPreview] = useState<{ choicesKey: string; diagnostics?: string[]; result: Awaited<ReturnType<typeof suggestTodayRoute>> }>();
   const scroll = useRef<ScrollView>(null);
   const reveal = useDisclosureScroll((y, animated) => scroll.current?.scrollTo({ y, animated }));
   const [orderOpen, setOrderOpen] = useState(false);
@@ -108,6 +112,10 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
   const finish: RouteSuggestionFinish = lastDelivery ? { kind: "stop", stopId: lastDelivery.id } : { kind: "open" };
   const choicesKey = JSON.stringify([startAddress, firstStopId, finish, activeStopId]);
   const suggestion = preview?.choicesKey === choicesKey ? preview.result : undefined;
+  useEffect(() => {
+    if (open && suggestion && userId) void recordFeatureUsage(userId, "sequence", routeCreatedAt);
+  }, [open, suggestion, userId, routeCreatedAt]);
+
   const unchanged = suggestion?.order.every((stop, index) => stop.id === stops[index]?.id);
   const invalidChoices = routePointCount > MAX_SUGGESTION_STOPS;
   const choicesDisabled = loading || applying;
@@ -174,6 +182,12 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
     setMessage("");
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
+      if (!userId) throw new AllowanceError("Sign in to use Smart Sequence.");
+      const key = await allowanceKey(userId, "sequence", routeCreatedAt);
+      const access = await allowance(userId, "sequence", key, "check", controller.signal);
+      if (controller.signal.aborted) return;
+      const diagnostics: string[] | undefined = __DEV__ ? [] : undefined;
+      if (!sequenceAIEnabled || !userId) diagnostics?.push("Personal rules unavailable for this session");
       const [preferences, accessToken, personal, verifiedStops, confirmedRules] = await Promise.all([
         readPilotPreferences(controller.signal).catch(() => []),
         process.env.EXPO_PUBLIC_ROUTE_SOLVER_URL?.startsWith("https://")
@@ -181,24 +195,29 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
           : undefined,
         userId ? readCorrectionReviews(userId).catch(() => []) : [],
         refreshSequenceStopPins(stops, controller.signal),
-        sequenceAIEnabled && userId ? readConfirmedSequenceRules(userId).catch(() => []) : [],
+        sequenceAIEnabled && userId ? readConfirmedSequenceRules(userId).catch(() => {
+          diagnostics?.push("Couldn’t read saved rules on this phone");
+          return [];
+        }) : [],
       ]);
       if (controller.signal.aborted) return;
       const result = await suggestTodayRoute(
         verifiedStops, activeStopId, controller.signal, finish, startAddress, firstStopId || undefined,
         preferences, accessToken, personal.filter(record => record.scope === "personal"),
         sequenceAIEnabled && userId ? (input, signal) => Date.now() - startedAt < 10000
-          ? requestSequenceReview(input, signal) : Promise.resolve(undefined) : undefined,
-        confirmedRules,
+          ? requestSequenceReview(input, signal, key) : Promise.resolve(undefined) : undefined,
+        confirmedRules, diagnostics, key,
       );
       if (request.current === controller && !controller.signal.aborted) {
-        setPreview({ choicesKey, result });
+        if (access === "available") await allowance(userId, "sequence", key, "claim", controller.signal);
+        if (request.current !== controller || controller.signal.aborted) return;
+        setPreview({ choicesKey, result, diagnostics });
         resetSections();
       }
     } catch (error) {
       if (request.current === controller) {
         setMessage(controller.signal.aborted ? "The lookup timed out. Try again."
-          : error instanceof Error && /address|support up to/i.test(error.message) ? error.message
+          : error instanceof AllowanceError || (error instanceof Error && /address|support up to/i.test(error.message)) ? error.message
             : "Couldn’t suggest an order. You can still sequence stops manually.");
       }
     } finally {
@@ -249,6 +268,10 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                 <Text accessibilityRole="header" style={{ ...Typography.screenTitle, color: colors.textPrimary }}>
                   {preview ? "Suggested Order" : "Smart Sequence"}
                 </Text>
+                {open && userId ? (
+                  <MonthlyUsage userId={userId} feature="sequence" identity={routeCreatedAt}
+                    refreshKey={preview ? "preview" : message} />
+                ) : null}
                 {!preview ? (
                   <Text accessibilityRole="header" style={{ ...Typography.supporting, color: colors.textSecondary, fontWeight: "600" }}>
                     Route Setup
@@ -263,6 +286,15 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                       : suggestion.preferredCurbside ? "Favors easier curbside approaches."
                       : [...suggestion.appliedPreferences.map(rule => rule.explanation), suggestion.reviewNote]
                         .filter(Boolean).join("\n")} />
+                ) : null}
+                {__DEV__ && suggestion && preview?.diagnostics?.length ? (
+                  <AppCard contentStyle={{ padding: Spacing.sm, gap: Spacing.xs }}>
+                    <Text style={{ ...text, fontWeight: "600" }}>Dev · Personal rule checks</Text>
+                    <Text style={{ ...Typography.supporting, color: colors.textSecondary }}>
+                      Numbered as listed in My Routing Rules, newest first.
+                    </Text>
+                    <Text selectable style={text}>{preview.diagnostics.join("\n\n")}</Text>
+                  </AppCard>
                 ) : null}
                 <AppCard clipContent onLayout={event => reveal.layout("setup", event)}>
                   {preview ? (
@@ -391,16 +423,18 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, onApply }: {
                       ? <Text style={text}>{`This starting point supports up to ${MAX_SUGGESTION_STOPS - (routePointCount - stops.length)} deliveries.`}</Text> : null}
                     {preview ? <Text style={{ ...text, color: colors.textSecondary }}>Route choices changed. Run Smart Sequence again to update the preview.</Text> : null}
                     {!preview && sequenceAIEnabled && userId ? (
-                      <RoutingRulesDisclosure key={userId} userId={userId} loading={loading} />
+                      <RoutingRulesDisclosure reveal={reveal} key={userId} userId={userId} loading={loading} />
                     ) : null}
                   </>
                 )}
-                {message ? <Text style={text} accessibilityLiveRegion="polite">{message}</Text> : null}
               </ScrollView>
               <View style={{
                 flexDirection: "row", flexWrap: "wrap", justifyContent: "center",
                 gap: Spacing.sm, padding: Spacing.md, borderTopWidth: 1, borderTopColor: colors.border,
               }}>
+                {message ? (
+                  <Text style={[text, { width: "100%" }]} accessibilityLiveRegion="polite">{message}</Text>
+                ) : null}
                 {suggestion ? (
                   <AppButton size="compact" disabled={applying} onPress={async () => {
                     if (applying) return;

@@ -6,6 +6,12 @@
 > November 2, 2026. `docs/CurrentBuild.md` identifies this as the active objective. Operational and
 > publishing actions retain their separate approval gates.
 
+## December 27 · One-time built-in navigation disclosure
+
+Approved for iPhone and Android. At the first Start Navigation tap from a built-in preview, show “Built-in navigation is currently included at no charge. A paid subscription may be required in the future.” Got It acknowledges the notice and continues with the selected route. A preview alone or Android Back does not acknowledge it. External apps and guidance in progress stay unchanged.
+
+Exempt the existing early tester roster. Remember acknowledgment per driver across devices, with local retry after a failed write. If membership cannot be confirmed promptly, defer the notice and allow navigation. Live migration `20261228041644` activated December 27. Both Dev phones passed cross-device acknowledgment checks with live accounts. See the December 27 field checklist for coverage and remaining guidance checks.
+
 ## Encrypted mobile route storage
 
 Approved December 12, 2026 for implementation and local testing. Keep the existing route model,

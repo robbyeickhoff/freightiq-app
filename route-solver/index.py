@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import re
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -101,15 +102,27 @@ class handler(BaseHTTPRequestHandler):
         if not api_key:
             self.send_error(503)
             return
-        # The signed-in user's RLS policy exposes only their own membership row.
-        request = Request(
-            PILOT_ACCESS_URL,
-            headers={"Authorization": authorization, "apikey": api_key},
-        )
+        # Older clients still require pilot membership. A solver attempt never spends a route.
+        key = self.headers.get("X-Route-Key")
+        headers = {"Authorization": authorization, "apikey": api_key}
+        if key is not None:
+            if not re.fullmatch("[0-9a-f]{64}", key):
+                self.send_error(400)
+                return
+            request = Request(
+                PILOT_ACCESS_URL.rsplit("/", 1)[0] + "/rpc/mobile_allowance",
+                headers={**headers, "Content-Type": "application/json"},
+                data=json.dumps({"p_feature": "sequence", "p_item_key": key}).encode(),
+            )
+        else:
+            request = Request(PILOT_ACCESS_URL, headers=headers)
         try:
             with urlopen(request, timeout=2) as response:
                 membership = json.load(response)
-                allowed = isinstance(membership, list) and len(membership) == 1
+                if key is not None:
+                    allowed = membership in ("available", "included", "unlimited")
+                else:
+                    allowed = isinstance(membership, list) and len(membership) == 1
         except (URLError, ValueError, TimeoutError):
             allowed = False
         if not allowed:

@@ -203,17 +203,17 @@ test("only an explicit, current Read Manifest submits the original decrypted pag
   const page = (await t.out.loadManifestDraft("one")).photos[0];
   assert.equal(await t.out.manifestPhotoData("one", page), content(page.id));
   const cancelled = new AbortController();
-  const reading = service.extractManifestPhoto("one", page, cancelled.signal);
+  const reading = service.extractManifestPhoto("one", page, cancelled.signal, "a".repeat(64));
   cancelled.abort();
   await assert.rejects(reading, /reading stopped/);
   assert.equal(requests.length, 0);
   const signal = new AbortController().signal;
-  await service.extractManifestPhoto("one", page, signal);
+  await service.extractManifestPhoto("one", page, signal, "a".repeat(64));
   assert.deepEqual(requests, [{ name: "extract-mobile-manifest", body: {
-    action: "extract", photo: { id: page.id, dataUrl: content(page.id) },
+    action: "extract", allowanceVersion: 1, allowanceKey: "a".repeat(64), photo: { id: page.id, dataUrl: content(page.id) },
   } }]);
   t.files.set(page.uri, "invalid");
-  await assert.rejects(service.extractManifestPhoto("one", page, signal), protectedError);
+  await assert.rejects(service.extractManifestPhoto("one", page, signal, "a".repeat(64)), protectedError);
   assert.equal(requests.length, 1);
 });
 
@@ -230,4 +230,35 @@ test("a protected draft moved by an iOS update still reads at the new location",
   const after = t.restart();
   const restored = await after.loadManifestDraft("one");
   assert.equal(await after.manifestPhotoData("one", restored.photos[0]), content("page-1"));
+});
+
+test("manifest sharing requires fresh consent per unread batch and fails closed", async () => {
+  const prompts = [];
+  const { confirmManifestUpload } = compile("utils/manifest-privacy.ts")({
+    "react-native": { Alert: { alert: (title, body, buttons, options) => prompts.push({ title, body, buttons, options }) } },
+  });
+  const controller = new AbortController();
+  const pages = Object.freeze([{ result: {} }, {}, {}]);
+  const ask = () => confirmManifestUpload(pages, controller.signal);
+  assert.equal(await confirmManifestUpload([pages[0]], controller.signal), true);
+  assert.equal(prompts.length, 0);
+  const initial = ask();
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].title, "Manifest Privacy");
+  assert.match(prompts[0].body, /OpenAI.*everything visible/);
+  assert.deepEqual(prompts[0].buttons.map(b => b.text), ["Cancel", "Agree & Continue"]);
+  prompts[0].buttons[0].onPress();
+  assert.equal(await initial, false);
+  const retry = ask();
+  prompts[1].buttons[1].onPress();
+  assert.equal(await retry, true);
+  const next = ask();
+  prompts[2].options.onDismiss();
+  assert.equal(await next, false);
+  const interrupted = ask();
+  controller.abort();
+  prompts[3].buttons[1].onPress();
+  assert.equal(await interrupted, false);
+  assert.equal(await ask(), false);
+  assert.equal(prompts.length, 4);
 });

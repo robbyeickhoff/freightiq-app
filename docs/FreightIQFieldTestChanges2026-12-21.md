@@ -2,6 +2,177 @@
 
 Keep today’s working route intact. Use a separate test import when parked. Record the build number and result for each phone as checks are completed.
 
+## Home Base and routing submissions · Free release
+
+December 28 · Activated migration `20261228124022`. The hosted preview listed only this
+migration and the follow-up preview was empty. Existing migration history was preserved.
+
+Tested on physical Dev phones using separate sessions for the same temporary verified free
+account. Automated checks ran the settings and rule prompt handlers with simulated taps,
+synthetic stops and a local draft. They used live address lookup, phone storage, authenticated
+submissions and database receipts. The tests did not sign either regular driver out, inspect
+the visual layout or use the signed store builds.
+
+| Check | iPhone 17 Pro Max Dev 1.0.1 (7) | Pixel 8 Dev 1.0.2 (1) |
+| --- | --- | --- |
+| Account outside tester roster. Manifest and sequence allowances available. | Passed | Passed |
+| Settings links to the account’s Home Base form. Save, read back address and pin, edit and clear using device storage. | Passed | Passed |
+| Send edited rule. Exact wording and selected reason returned privately with no approval. | Passed | Passed |
+| Save for Me only, Send for Review with personal copy off, and combined choice. Check saved rule and report counts separately. | Passed | Passed |
+| Repeat the same submission after a successful write. Confirm one receipt and no duplicate. | Passed | Passed |
+| Recheck six unique test reports across the same account. Clear test Home Base and personal rules. | Passed | Passed |
+
+Live checks after cleanup · Removed the temporary account and all six test reports. No
+allowance claims. Original counts restored to 20 reports, six enabled area rules and one
+enabled pair. All 24 original tester IDs matched. Each returned unlimited for both features,
+hidden counters and exempt navigation disclosure. Driver approval, scope assignment, update
+and delete privileges remain unavailable. Isolated database tests also verified cross-account
+privacy and rejection of unverified accounts.
+
+Remaining signed-build checks on both phones
+
+- [ ] Verify the actual Settings → Home Base screen, Today’s Route shortcut and Smart Sequence starting point after an edit.
+- [ ] Switch accounts and check Home Base and personal rule isolation. Verify tester screens.
+- [ ] Use a real route change to check the review confirmation, lost-connection message and retry without publishing test guidance.
+
+## Location permission disclosures · Free release
+
+Use a fresh permission state on a test device for each first-use path. Record the build and OS.
+Verify system wording in a new native build. Use a signed build for background behavior because
+iPhone Dev intentionally ends alert sessions in the background.
+
+| Check | iPhone | Android |
+| --- | --- | --- |
+| First foreground request describes nearby stops, road conditions, directions and optional alerts on iPhone. Android uses system wording. Deny and check recovery. | Pending | Pending |
+| From Operations, Settings and navigation, Turn On explains precise background location, on-device alert checks, screen lock, selected duration and stopping. Not Now leaves alerts off without requesting permissions. | Pending | Pending |
+| From Today’s Route with alerts off, Keep Off continues without requesting background permission. Change Duration displays the disclosure before starting. Verify every option and cancel are reachable at large text size. | Pending | Pending |
+| Agree to alerts. Verify notifications and foreground access precede background access where needed. Check iPhone Always wording for active navigation and alerts. Verify Android Settings handoff, denial and retry. | Pending | Pending |
+| With permissions granted, switch apps and lock the phone. Check alert session status, notification and Turn Off or expiry. Confirm stopping alerts does not interrupt active navigation. | Pending | Pending |
+
+## Manifest Privacy · Free release
+
+Use synthetic pages. Check upload counts without logging page contents. Test both a free account and an early tester.
+
+| Check | iPhone | Android |
+| --- | --- | --- |
+| Choose several pages. Read Manifest shows one Manifest Privacy alert naming OpenAI and explaining full-page sharing. No page upload before agreement. | Pending | Pending |
+| Cancel, then reopen. All draft pages and stops remain, usage is unchanged and no page was sent. Check Android Back dismissal too. | Pending | Pending |
+| Agree & Continue reads unread pages only, once per batch. Adding valid new stops spends one free import. Testers stay unlimited. | Pending | Pending |
+| Retry failed pages or add pages. Ask again before sending. Resume Import with all pages read skips the alert and sends no images. | Pending | Pending |
+| Interrupt while awaiting consent. A stale approval must never upload after switching accounts or reopening. At the free limit show the limit message without requesting consent. | Pending | Pending |
+
+## Built-in navigation disclosure · December 27
+
+Activated live migration `20261228041644` on December 27. Tested on iPhone 17 Pro Max Dev 1.0.1 build 7 and Pixel 8 Dev 1.0.2 build 1. Both phones ran the preview component with sample routes, live authenticated sessions and real device storage. The test recorded the selected route and start action without launching guidance. The original sessions and routes stayed intact.
+
+| Check | iPhone | Pixel |
+| --- | --- | --- |
+| Preview alone shows no notice. Start Navigation shows the approved text and Got It before starting. | Passed live | Passed live |
+| Got It records one acknowledgment and one start action for the selected route. Next preview skips the notice. | Passed live | Passed live |
+| Original signed-in tester proceeds without seeing or saving the notice. | Passed live | Passed live |
+| Android Back closes the notice without starting or acknowledging. | N/A | Passed live |
+| Acknowledge on iPhone, then open a fresh Pixel preview on the same free account. Reverse on a second free account. | Passed both directions | Passed both directions |
+| Check actual guidance on a route, single destination and Home Base. Verify external navigation and ongoing guidance are unaffected. | Pending | Pending |
+| Offline or slow lookup permits guidance. Retry on the next online preview. A failed acknowledgment sync should retry without a repeat prompt on that phone. | Pending on device | Pending on device |
+
+Verified all 24 original accounts under their individual database permissions before and after phone testing. Both read and acknowledgment requests returned exempt, with zero tester acknowledgment records and unlimited access to both monthly features. Each temporary free account recorded exactly one acknowledgment. Removed both test accounts, their acknowledgment records and their device storage entries. Reloaded both Dev apps.
+
+## Monthly free allowances · December 27
+
+### Live allowance checks on physical phones
+
+December 27, 2026. Supabase migration `20261227232145`, manifest service v24 and the production route solver were active. Used one temporary verified free account in isolated sessions on iPhone 17 Pro Max (Dev 1.0.1 build 7) and Pixel 8 (Dev 1.0.2 build 1). Ran the Dev app’s allowance code and production service requests with synthetic stops, an in-memory save and synthetic travel times. Existing sessions and routes stayed intact.
+
+| Check | iPhone | Pixel |
+| --- | --- | --- |
+| Free account had no tester membership, could access manifests and read six enabled shared rules | Passed | Passed |
+| Successful import claims on one shared account | Second | First and third |
+| Failed save returned the allowance | Passed | Pending |
+| Fourth import blocked before save, with Smart Sequence still available | Passed | Passed |
+| New routes processed by production solver and counted once | First and third | Second |
+| Fourth new route blocked and first route still solved after the limit | Passed | Passed |
+| Services rejected over-limit page extraction, AI review and new solver request | Passed | Passed |
+| Original signed-in tester retained manifest access and unlimited status on four distinct checks per feature | Passed | Passed |
+
+The live database showed exactly three uses per feature for the free account. Deleting the temporary account cleared all six. The same 24 verified tester accounts returned unlimited for both features before and after testing. No store build was released.
+
+### Monthly limit messages · December 27
+
+Checked the physical Dev phones above using the real Import Manifest and Smart Sequence components. The test supplied a temporary draft, sample stops and a simulated monthly limit response. No live imports, usage claims or changes to tester access. Verified complete text and native screen positions on both devices and inspected Pixel screenshots. No iPhone screenshot was available. The temporary test screens were removed after verification.
+
+| Check | iPhone | Pixel |
+| --- | --- | --- |
+| Tap Read Manifest at the limit. The complete message states that 3 free imports were used, the draft is saved, and the driver can add stops manually or retry next month. | Passed, 3 lines | Passed, 4 lines |
+| Tap Optimize My Route with Route Setup collapsed. The message explains the 3-route limit, reruns, manual sequencing and next month’s reset. | Passed, 4 lines | Passed, 4 lines |
+| With 12 stops, expand Last delivery and tap Optimize My Route. Read the full message immediately above the buttons without scrolling. | Passed on retest | Passed on retest |
+| Repeat with First delivery expanded. | Passed | Passed |
+| Repeat with My Routing Rules expanded and eight sample rules. | Passed | Passed |
+| Scroll the list to the bottom. The message stays fixed above both buttons. Tap Cancel and reopen Smart Sequence. The message should be gone. | Passed | Passed |
+
+December 27 retest on the same two physical Dev phones. The original Last delivery check failed on both because the message appeared below the screen. After moving feedback into the fixed footer, all four layouts showed the complete four-line message with both action buttons visible. Native text and button measurements confirmed a 12-point gap on iPhone and about 12 dp on Pixel. The limit response was simulated. Real draft retention and the complete signed-in workflow remain separate checks.
+
+### Monthly usage display · December 27
+
+Physical Dev phones used temporary sample data and simulated allowance responses. Both were reloaded afterward. The live roster still matched all 24 verified early testers. Local database tests covered both features, all 24 exemptions, account isolation, canceled imports, reruns and the Denver month boundary. Live migration `20261228000701` activated the read-only lookup. All 24 original verified testers returned unlimited for both features and no count under their own account permissions. Anonymous access to the lookup and direct driver access to usage records were both denied.
+
+| Check | iPhone | Pixel |
+| --- | --- | --- |
+| Open Import Manifest and Smart Sequence. Each title has its own count of 2 of 3 left this month. | Passed, simulated | Passed, simulated |
+| At zero routes left, an already counted route explains that reruns are included. | Passed, simulated | Passed, simulated |
+| Unlimited response hides both counters. | Passed, simulated | Passed, simulated |
+| Free account counts down 3 → 2 → 1 → 0 separately for each feature on resume or preview. | Passed live | Passed live |
+| Failed save, duplicate draft and failed optimization leave the count unchanged. | Passed live | Passed live |
+| Block fourth import and fourth new route. Keep the route limit message above Optimize My Route. Allow an existing route at zero. | Passed live | Passed live |
+| Switch each display from free to tester and back. Check hidden counts on tester and restored counts on free. | Passed with isolated live sessions | Passed with isolated live sessions |
+| Hide counts on network failure and refresh after reconnect. | Passed with simulated failure and live recovery | Passed with simulated failure and live recovery |
+| Share allowances between phones on one verified free account. Check counts after refresh. | Passed, refreshed imports and reopened Smart Sequence | Passed, foregrounded both screens |
+| Verify full sign-out and sign-in, reopening offline, and iPhone background to foreground refresh. | Pending | Sign-out and offline reopen pending |
+| Check Denver month reset on device. | Pending | Pending |
+
+December 27 · Pixel 8 Dev 1.0.2 build 1. Tested the app screens with the signed-in tester and a temporary verified free account. The phone used live allowance checks and claims with sample stops, in-memory saves and simulated planner results. Two route claims used the allowance helper directly. The third used Optimize My Route and updated the preview automatically. Reopening the same route at zero allowed another preview. The fourth new route showed the full limit message above the button. Read Manifest showed the limit with the sample draft still visible. The tester received unlimited access and no count for both features. Network failure was limited to the temporary client. Full photo processing, persistent draft recovery and actual route calculation were outside this display test.
+
+The live ledger showed three imports, three routes and no unfinished saves. Removed the temporary account and confirmed all six records were gone. Reloaded the Pixel and verified the original 24 testers still had unlimited access and hidden counts on both features. The iPhone was untouched.
+
+#### December 27 · iPhone and cross-device retest
+
+iPhone 17 Pro Max Dev 1.0.1 build 7 and Pixel 8 Dev 1.0.2 build 1 used one temporary verified free account in isolated sessions. Both phones ran the real display and allowance code against live records. Test inputs used sample stops, in-memory saves and simulated solver results. The test did not replace either driver's route or login.
+
+- Imports counted on iPhone, Pixel, then iPhone. A failed iPhone save left three available. Repeating the first draft on Pixel left two. Both phones displayed the same counts after refresh and blocked Read Manifest at zero with the draft visible. Routes still showed three available.
+- A failed iPhone optimization left three routes. Pixel and iPhone claimed one each through the allowance helper. Optimize My Route on iPhone counted the third and updated the preview. Both phones could rerun that route at zero. A fourth new route showed the limit on both, above Optimize My Route. Counts were checked on refresh, not by background push.
+- The iPhone hid both counters for the signed-in tester and restored them with the free session. A simulated request failure hid the counts until a successful live refresh. Both original tester sessions returned unlimited. The temporary ledger contained three imports, three routes and zero pending saves. Removed the test account and confirmed zero leftover records and all 24 original testers still unlimited with no counters.
+- **Open Pixel issue.** Before this retest the foreground Dev app showed a black screen with system bars. Android showed an extra full-screen app window while the app still reported tabs. Home and resume did not clear it. Back and reopening restored the map. During recovery, Android logged native screen removal warnings for index and tabs. Cause unconfirmed. Recheck after leaving Dev idle with Smart Sequence open and after a reload. No production reproduction confirmed.
+
+#### December 27 · Pixel black screen follow-up
+
+The black screen and navigation warning did not recur in these checks. Keep the original incident open for monitoring.
+
+| Pixel 8 check | Dev 1.0.2 (1) | Production 1.0.2 (82) |
+| --- | --- | --- |
+| Return from Home with Import Manifest open | Passed | Passed |
+| Leave the route map in the background for about 70 seconds, resume and close it | Passed | Passed |
+| Use Android Back from the main map and reopen | Passed | Passed after fingerprint unlock |
+| Lock the phone with the route map open and return after unlocking | Passed | Not tested |
+
+The extra Android window also appeared during normal route map use and closed with the map. Its presence alone does not identify the cause. The exact Smart Sequence scenario remains untested because Dev had one upcoming stop and production had all 12 completed. Both routes stayed intact.
+
+### Remaining driver checks
+
+Use a separate free test account and a parked test route. Record results through the actual screens. Keep the original tester memberships and working routes intact. Use a local database for clock changes.
+
+| Check | iPhone | Pixel |
+| --- | --- | --- |
+| Free account can open Import Manifest and Smart Sequence. Confirm manual route editing and navigation still work. | Pending | Pending |
+| Review multiple pages, cancel, reopen and recheck. No allowance used. Invalid stops, a failed save and a duplicate-only import must leave the count unchanged. | Pending | Pending |
+| Add three separate manifests with new stops. Each counts once. On the fourth, verify the explanation, retained draft and unchanged route. Smart Sequence still has its own allowance. | Pending | Pending |
+| Optimize one route twice with different selections, then carry it forward. It counts once. A failed calculation or cancellation before a result counts zero. Confirm the preview works even if never applied. | Pending | Pending |
+| Optimize two more fresh routes. Block a fourth fresh route while preserving manual sequencing, saved rules and reruns of previously counted routes. Verify AI and enabled shared guidance on an allowed route. | Pending | Pending |
+| With one use left, try two distinct items on the same account across phones at once. Only one new item succeeds. Restart and switch accounts to check isolation. | Pending | Pending |
+| Simulate Mountain Time month rollover. Check three fresh imports and three fresh routes and no charge for repeating a previously counted item. | Pending | Pending |
+| Lose connectivity during the check. Show a retry and preserve route and draft. Reconnect and retry the same item without a second charge. | Pending | Pending |
+| Early tester completes a fourth import and fourth distinct route without a monthly block. Verify the original 24 memberships remain unchanged and that Dev events stay out of Friday reports. | Pending | Pending |
+
+Local checks passed on December 27. Two independent PostgreSQL sessions competed for the third import and the third route. In both cases only one new claim succeeded and a repeat stayed included. The live roster matched the original 24 verified accounts. These checks do not replace the phone checks above.
+
 ## Street names · December 23
 
 | Check on the next native build | iPhone | Pixel |
@@ -247,3 +418,4 @@ Local replay with the Placerville rule on in both runs · 32 manifests and 286 d
 - Production manifest service v23 is active. All six files matched the tested source. Sign-in enforcement stayed enabled and a signed-out request returned HTTP 401. All 177 manifest tests passed. A signed-in production import remains unverified.
 - Home Base and Help Center shipped to TestFlight 111. Rob verified Home Base and the setup tutorial link on both owner builds. Android 78 was submitted to closed Alpha. Confirm Google availability separately. These builds predate the blue label.
 - Release procedure updated in 1af7d29. Explicit early tester requests skip owner-only testing. Reuse a matching verified Android bundle. No phone retest needed for the procedure itself.
+- Route cameras were handed off for planning. No camera feature is included in these checks.

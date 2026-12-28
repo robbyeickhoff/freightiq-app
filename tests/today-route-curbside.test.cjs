@@ -6,7 +6,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-async function preview({ curbDurations, pair = false, startAddress, distances, extra = [], cap = 0, curb = true, learned = false, expensive = false, personal = [], review, confirmed = [],
+async function preview({ dev = false, diagnostics, activeStopId = null, curbDurations, pair = false, startAddress, distances, extra = [], cap = 0, curb = true, learned = false, expensive = false, personal = [], review, confirmed = [],
   deliveries, approachRoad, lotSteps, flowRows = [], yard = {lat:39,lng:-108},
   durations = [[0, 40, 40], [40, 0, 50], [40, expensive ? 130 : 55, 0]],
   finish = { kind: 'open' },
@@ -31,7 +31,7 @@ async function preview({ curbDurations, pair = false, startAddress, distances, e
     vm.runInNewContext(ts.transpileModule(source, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText, {
-      exports, require: name => load(name.startsWith('./') ? name.slice(2) : name), process: { env: { EXPO_PUBLIC_MAPBOX_TOKEN: 'test', EXPO_PUBLIC_ROUTE_LEARNING_PILOT: '1' } },
+      __DEV__: dev, exports, require: name => load(name.startsWith('./') ? name.slice(2) : name), process: { env: { EXPO_PUBLIC_MAPBOX_TOKEN: 'test', EXPO_PUBLIC_ROUTE_LEARNING_PILOT: '1' } },
       URLSearchParams, AbortController, setTimeout, clearTimeout,
       fetch: async (url, options) => {
         if (url.includes('/directions/v5/')) {
@@ -70,7 +70,7 @@ async function preview({ curbDurations, pair = false, startAddress, distances, e
     explanation: 'Free up space for pickups',
   }] : [];
   const result = await load('today-route-suggestion').suggestTodayRoute(
-    pair ? stops.slice(0,2) : stops, null, new AbortController().signal, finish, startAddress, startAddress ? undefined : 'first', preferences, undefined, personal, review, confirmed,
+    pair ? stops.slice(0,2) : stops, activeStopId, new AbortController().signal, finish, startAddress, startAddress ? undefined : 'first', preferences, undefined, personal, review, confirmed, diagnostics,
   );
   return { ...result, ids: Array.from(result.order, stop => stop.id), calls };
 }
@@ -592,4 +592,47 @@ test('the two-minute cap still applies to driveway access',async()=>{
     const result=await accessPreview(stops,{durations});
     assert.equal(result.appliedPreferences.length,extra===120?1:0);
   }
+});
+
+test('Dev rule checks show each independent limit and never change the suggested order', async () => {
+  const rule = { enabled:true, maxExtraSeconds:120, text:'Private driver wording',
+    entry:[4000,-10800], earlier:[4200,-10800], later:[4100,-10800] };
+  for (const [toTown, back, time, crossings] of [
+    [40,170,'pass','pass'], [40,171,'blocked','pass'],
+    [1600,40,'pass','blocked'], [1800,40,'blocked','blocked'],
+  ]) {
+    const diagnostics = [];
+    // first → inbound → town costs 90s. For the crossing cases only first/inbound share a zone.
+    const durations = [[0,40,toTown],[40,0,50],[toTown,back,0]];
+    if (crossings === 'blocked') {
+      durations[1][2] = 1600;
+      durations[2][1] = 50;
+    }
+    const options = { curb:false, confirmed:[rule], durations };
+    const plain = await preview({...options, diagnostics});
+    assert.deepEqual(diagnostics, []);
+    const traced = await preview({...options, dev:true, diagnostics});
+    assert.deepEqual(traced.ids,plain.ids);
+    assert.deepEqual(traced.calls,plain.calls);
+    assert.match(diagnostics[0],new RegExp('Time .* · '+time));
+    assert.match(diagnostics[0],new RegExp('Zone crossings .* · '+crossings));
+    assert.equal(Boolean(traced.confirmedRuleNote),time==='pass' && crossings==='pass');
+    assert.doesNotMatch(diagnostics.join(' '),/Private|unload|delivery|10800/);
+  }
+});
+
+test('Dev distinguishes a missing approach, already preferred order and subsequent skipped rules', async () => {
+  const rule = {enabled:true,maxExtraSeconds:120,text:'Test',
+    flow:{approach:[4000,-10800],exit:[4300,-10800],preferred:[[4100,-10800],[4200,-10800]]}};
+  const diagnostics = [];
+  const options = {dev:true, diagnostics, curb:false, extra:[{id:'last',name:'End',lat:43,lng:-108}],
+    finish:{kind:'stop',stopId:'last'},durations:[[0,10,50,90],[10,0,10,50],[50,10,0,10],[90,50,10,0]]};
+  const reverse = {...rule, flow:{...rule.flow,preferred:[...rule.flow.preferred].reverse()}};
+  await preview({...options,confirmed:[{...rule,enabled:false},
+    {...rule,flow:{...rule.flow,approach:[3900,-10800]}},rule,reverse,rule]});
+  assert.match(diagnostics.join(' '),/Disabled.*Approach area missing.*already in preferred order.*applied/s);
+  assert.match(diagnostics.at(-1),/Remaining rules skipped/);
+  diagnostics.length=0;
+  await preview({...options,activeStopId:'first',confirmed:[rule]});
+  assert.match(diagnostics[0],/Active stop/);
 });

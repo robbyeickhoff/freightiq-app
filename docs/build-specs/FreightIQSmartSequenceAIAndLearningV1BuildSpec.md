@@ -8,6 +8,12 @@ Live AI replays and signed-in phone acceptance remain pending. The pilot
 flag and production settings remain off until rollout is approved. Shared
 candidate activation requires its own evidence and approval.
 
+## December 27 · Monthly free routes
+
+Verified drivers get three distinct Smart Sequence routes per Mountain Time calendar month, independent of manifest imports. Check before optimization and claim when a suggestion is ready. Reruns, endpoint changes and carrying forward the same route retain its creation identity. Starting fresh or replacing the route creates a new identity. Keep AI review, personal rules and enabled shared guidance on allowed routes. Keep manual sequencing and saved rule management available at the limit.
+
+Exempt the same 24 early tester accounts on both platforms. Do not grant pilot membership or submission privileges to free accounts. See the December 27 section of the field checklist for acceptance. Backend allowances activated December 27. Updated store builds and driver acceptance remain pending.
+
 ## Objective
 
 Give a driver who is new to an area a practical, efficient stop order on the
@@ -71,6 +77,12 @@ navigation are outside this build. Drivers retain control of the route order.
    wait time before field rollout.
 
 ## Phase 3 — Turn corrections into reviewable rules
+
+December 28 · Home Base settings are available to signed-in drivers. In builds with
+route learning enabled, verified drivers can submit eligible changes for private
+review and confirm their own submission. Tester membership is independent of
+submission access. Save for Me remains local. Sending a report never approves or
+publishes it. The existing reviewer process controls shared guidance.
 
 1. December 17 owner revision. Compare the suggested and final orders on
    Done. Group each independent changed section regardless of drag history.
@@ -175,6 +187,21 @@ applicable approval gates.
   My Routing Rules. A personal rule matches coarse delivery and approach
   areas on later routes, honors pinned stops, and uses the existing
   two-minute personal detour budget. Exact-stop preferences still work.
+- My Routing Rules shows the saved count, newest first. Each card starts
+  collapsed and shows its status. New cards use available street or city
+  and selected reasons. Older cards use saved examples and wording.
+  On iPhone and Android, check that opening a card closes the previous
+  one, scrolls the details into view when needed and keeps the full order,
+  conditions, enable/disable and confirmed deletion accessible. Check
+  the count after deletion and that reopening starts collapsed.
+- Temporary Dev check on iPhone and Android · Open a preview with a
+  locally saved rule and no active stop. Compare the rule number with
+  My Routing Rules. Verify the match result, pinned deliveries, time
+  difference against the road order and zone crossing counts. A rule
+  already satisfied before shared guidance needs no detour check.
+  Repeat with diagnostics off and identical inputs to verify the order
+  stays the same. Keep the panel out of production. No diagnostic data
+  is saved or sent. Remove the temporary trace after this investigation.
 - Shared submissions can include coarse rule evidence. The private review
   summary counts independent accounts and opposing moves. Drafting,
   confirming, or sharing a rule does not publish it to other drivers.

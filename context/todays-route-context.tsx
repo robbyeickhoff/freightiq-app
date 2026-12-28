@@ -16,6 +16,9 @@ import { routeLearningPilotEnabled } from "@/utils/route-learning-pilot";
 import { archiveCorrectionReview } from "@/utils/route-correction-review";
 import { clearManifestDraft } from "@/utils/manifest-storage";
 import { clearStoredTodayRoute, readStoredTodayRoute, writeStoredTodayRoute } from "@/utils/todays-route-storage";
+import { AppState } from "react-native";
+import { saveManifestWithAllowance } from "@/utils/mobile-allowance";
+import { flushFeatureUsage } from "@/utils/mobile-feature-usage";
 import { startupRecovery, supabase } from "@/utils/supabase";
 import { stopRouteDrivingAlerts } from "@/utils/operations-driving-alerts";
 import {
@@ -50,7 +53,7 @@ type TodayRouteContextValue = {
   navigateToStop: (stop: RouteStopInput) => Promise<void>;
   arrive: (stopId: string, source?: RouteArrivalSource) => Promise<void>;
   skipActiveStop: () => Promise<void>;
-  addManifest: (stops: RouteStopInput[], expectedUserId: string, replacement?: { expectedUpdatedAt: string }) => Promise<{ added: number; duplicates: number }>;
+  addManifest: (stops: RouteStopInput[], expectedUserId: string, draftId: string, replacement?: { expectedUpdatedAt: string }) => Promise<{ added: number; duplicates: number }>;
   addStop: (stop: RouteStopInput) => Promise<AddRouteStopResult["status"] | "signed_out" | "stale">;
   carryForward: () => Promise<void>;
   clearRoute: (expected?: TodayRoute) => Promise<void>;
@@ -134,6 +137,15 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
     }
   }, []);
 
+  useEffect(() => {
+    if (!userId || !isReady) return;
+    void flushFeatureUsage(userId);
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "active") void flushFeatureUsage(userId);
+    });
+    return () => subscription.remove();
+  }, [userId, isReady]);
+
   const retryRouteLoad = useCallback(() => {
     if (status === "failed" && loadId === loadIdRef.current) void applyLoadedUser(userId);
   }, [applyLoadedUser, loadId, status, userId]);
@@ -205,14 +217,21 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
     [enqueue, persist],
   );
 
-  const addManifest = useCallback(async (stops: RouteStopInput[], expectedUserId: string, replacement?: { expectedUpdatedAt: string }) => {
+  const addManifest = useCallback(async (stops: RouteStopInput[], expectedUserId: string, draftId: string, replacement?: { expectedUpdatedAt: string }) => {
     if (userIdRef.current !== expectedUserId) throw new Error("Route account changed. Please try again.");
     return enqueue(async () => {
       if (userIdRef.current !== expectedUserId) throw new Error("Route account changed. Please try again.");
       const result = replacement
         ? replaceManifestStops(routeRef.current, stops, replacement.expectedUpdatedAt)
         : appendManifestStops(routeRef.current, stops);
-      if (result.route !== routeRef.current) await persist(result.route);
+      if (result.added > 0) {
+        const generation = loadIdRef.current;
+        await saveManifestWithAllowance(expectedUserId, draftId, async () => {
+          if (userIdRef.current !== expectedUserId || generation !== loadIdRef.current)
+            throw new Error("Route account changed. Please try again.");
+          await persist(result.route);
+        });
+      }
       if (userIdRef.current !== expectedUserId) throw new Error("Route account changed. Please try again.");
       return { added: result.added, duplicates: result.duplicates };
     });

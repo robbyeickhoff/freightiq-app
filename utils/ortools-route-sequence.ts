@@ -8,6 +8,7 @@ export async function readOrToolsOrders(
   curbCost: TravelCost | undefined,
   signal: AbortSignal,
   accessToken?: string,
+  allowanceKey?: string,
 ) {
   const endpoint = process.env.EXPO_PUBLIC_ROUTE_SOLVER_URL?.trim();
   if (!endpoint || !movable.length || signal.aborted) return;
@@ -27,6 +28,7 @@ export async function readOrToolsOrders(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(hosted && allowanceKey ? { "X-Route-Key": allowanceKey } : {}),
         ...(hosted ? { Authorization: `Bearer ${accessToken}` } : {}),
       },
       body: JSON.stringify({

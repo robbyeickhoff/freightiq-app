@@ -8,6 +8,8 @@ export type ManifestDependencies = {
   findSavedStops: (address: ManifestLookupAddress, signal: AbortSignal) => Promise<unknown[]>;
   identify: (authorization: string) => Promise<string | null>;
   ownerIds: string[];
+  checkAllowance?: (userId: string, authorization: string, feature: "sequence" | "manifest",
+    key: string | null) => Promise<string>;
   isPilot: (userId: string, authorization: string) => Promise<boolean>;
   reserve: (userId: string, kind: "extract" | "geocode" | "sequence_ai") => Promise<boolean>;
   sequenceAIModel?: string;
@@ -129,10 +131,12 @@ export function createManifestHandler(deps: ManifestDependencies) {
       /* fail closed */
     }
     if (!userId) return fail("Sign in to import a manifest.", 401);
-    if (!deps.ownerIds.includes(userId)) {
+    const authorization = req.headers.get("Authorization") ?? "";
+    let unlimited = deps.ownerIds.includes(userId);
+    if (!unlimited) {
       try {
-        if (!(await deps.isPilot(userId, req.headers.get("Authorization") ?? "")))
-          return fail("This account does not have early access.", 403);
+        unlimited = await deps.isPilot(userId, authorization);
+        if (!unlimited && !deps.checkAllowance) return fail("Access unavailable.", 403);
       } catch {
         return fail("Could not check early access. Try again.", 503);
       }
@@ -144,6 +148,21 @@ export function createManifestHandler(deps: ManifestDependencies) {
       return fail("Choose a valid manifest request within the photo size limit.");
     }
     if (!object(body)) return fail("Invalid request.");
+    // Older builds have no final claim step. Keep their pilot-only access unchanged.
+    if (!unlimited) {
+      if (body.allowanceVersion !== 1 || !deps.checkAllowance) return fail("Update FreightIQ to continue.", 403);
+      const sequence = body.action === "review_sequence" || body.action === "draft_sequence_rule";
+      const key = typeof body.allowanceKey === "string" ? body.allowanceKey : null;
+      if ((sequence || body.action === "extract") && (!key || !/^[0-9a-f]{64}$/.test(key)))
+        return fail("Missing item key.", 400);
+      try {
+        const state = await deps.checkAllowance(userId, authorization, sequence ? "sequence" : "manifest", key);
+        if (state === "limit" && body.action !== "access") return fail("Monthly allowance reached.", 409);
+        if (!["available", "included", "limit", "unlimited"].includes(state)) return fail("Verify your account.", 403);
+      } catch {
+        return fail("Could not check your monthly allowance.", 503);
+      }
+    }
     if (body.action === "access") return response({ allowed: true });
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 90_000);

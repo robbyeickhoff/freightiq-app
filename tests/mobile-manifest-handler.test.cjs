@@ -201,3 +201,15 @@ test('both owner profiles inherit tester feature settings', () => {
     assert.match(env.EXPO_PUBLIC_ROUTE_SOLVER_URL, /^https:\/\/.+\/sequence$/);
   }
 });
+
+test("verified free drivers may extract pages, limits block provider calls and legacy clients stay gated", async () => {
+  const key = "a".repeat(64);
+  const modern = {...photo,allowanceVersion:1,allowanceKey:key};
+  for (const [state,status] of [["available",200],["limit",409],["denied",403]]) {
+    const t=setup({ownerIds:[], checkAllowance:async(_user,_auth,feature)=>{assert.equal(feature,"manifest");return state;}});
+    assert.equal((await t.handler(req(photo))).status,403);
+    assert.equal((await t.handler(req(modern))).status,status);
+    assert.equal(t.counts().paid,status===200?1:0);
+    assert.equal((await t.handler(req({action:"access",allowanceVersion:1}))).status,state==="denied"?403:200);
+  }
+});

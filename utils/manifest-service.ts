@@ -20,7 +20,7 @@ import { manifestPhotoData, type ManifestPhoto } from "./manifest-storage";
 export const manifestIntakeEnabled = __DEV__ || process.env.EXPO_PUBLIC_MANIFEST_INTAKE === "1";
 async function invoke(body: Record<string, unknown>, signal?: AbortSignal) {
   const { data, error } = await supabase.functions.invoke("extract-mobile-manifest", {
-    body,
+    body: { ...body, allowanceVersion: 1 },
     signal,
   });
   if (error || !data || typeof data !== "object") {
@@ -36,12 +36,14 @@ async function invoke(body: Record<string, unknown>, signal?: AbortSignal) {
     }
     if (__DEV__ && (body.action === "saved_stops" || body.action === "geocode"))
       throw new Error(`Manifest lookup failed at ${body.action} (${status ? `HTTP ${status}` : "no HTTP status"}).`);
+    if (status === 409)
+      throw new Error("You’ve used all 3 free manifest imports this month. Your draft is saved.");
     if (status === 429)
       throw new Error(
         "Today’s manifest service limit has been reached. Your draft is saved; try tomorrow.",
       );
     if (status === 403)
-      throw new Error("Manifest intake is available to the owner test account only.");
+      throw new Error("Verify your account to import a manifest.");
     // Never surface raw provider bodies or submitted manifest contents.
     throw new Error("Manifest service is unavailable. Your draft is saved. Try again later.");
   }
@@ -52,10 +54,10 @@ export async function manifestAccess(signal?: AbortSignal): Promise<boolean> {
   const v = await invoke({ action: "access" }, signal);
   return v.allowed === true;
 }
-export async function extractManifestPhoto(userId: string, photo: ManifestPhoto, signal: AbortSignal) {
+export async function extractManifestPhoto(userId: string, photo: ManifestPhoto, signal: AbortSignal, allowanceKey: string) {
   const dataUrl = await manifestPhotoData(userId, photo);
   if (signal.aborted) throw Error("Manifest reading stopped.");
-  const value = await invoke({ action: "extract", photo: { id: photo.id, dataUrl } }, signal);
+  const value = await invoke({ action: "extract", allowanceKey, photo: { id: photo.id, dataUrl } }, signal);
   return validateManifestPage(value, photo.id);
 }
 export async function resolveManifestStop(

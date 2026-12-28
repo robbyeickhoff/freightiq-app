@@ -50,6 +50,8 @@ export async function suggestTodayRoute(
   personalPreferences: readonly RouteCorrectionEvidence[] = [],
   review?: (input: SequenceReviewInput, signal: AbortSignal) => Promise<unknown>,
   confirmedRules: readonly ConfirmedSequenceRule[] = [],
+  diagnosticLines?: string[],
+  allowanceKey?: string,
 ) {
   const token = process.env.EXPO_PUBLIC_MAPBOX_TOKEN?.trim();
   const selectedFirstId = activeStopId ?? firstStopId;
@@ -160,7 +162,7 @@ export async function suggestTodayRoute(
       : roadCost(from, to);
   }
   const solverOrders = await readOrToolsOrders(sequencingStartId, movableIds, finishId,
-    roadCost, curb?.durations ? curbCost : undefined, signal, solverAccessToken);
+    roadCost, curb?.durations ? curbCost : undefined, signal, solverAccessToken, allowanceKey);
   const roadOrder = solverOrders?.road ?? findOrder(roadCost);
   const fixedPrefix = fixedFirst ? [fixedFirst] : [];
   const fixedSuffix = lastStop ? [lastStop] : [];
@@ -191,11 +193,32 @@ export async function suggestTodayRoute(
     scoreOrder(curbCandidate, travelSeconds) <= scoreOrder(fastest, travelSeconds) + 60 &&
     scoreOrder(curbCandidate, curbCost) < scoreOrder(fastest, curbCost) - 0.01;
   const baseline = preferredCurbside ? curbCandidate : fastest;
+  // Temporary Dev-only trace. Use the same baseline and matrix as the actual checks.
+  const trace = typeof __DEV__ !== "undefined" && __DEV__ ? diagnosticLines : undefined;
+  if (activeStopId) trace?.push("Active stop · saved rules skipped");
+  else if (!confirmedRules.length && !trace?.length) trace?.push("No saved rules on this device");
+  function recordDecision(index: number, reason: string, candidate?: TodayRouteStop[]) {
+    let line = `Rule ${index + 1} · ${reason}`;
+    if (candidate) {
+      const crossings = scoreOrder(candidate, zoneCrossing);
+      const seconds = scoreOrder(candidate, travelSeconds);
+      const base = scoreOrder(fastest, travelSeconds);
+      const cap = confirmedRules[index].maxExtraSeconds;
+      const delta = seconds - base;
+      line += `\nTime ${Number.isFinite(delta) ? (delta > 0 ? "+" : "") + Number(delta.toFixed(2)) + "s" : "unavailable"} (limit +${cap}s) · ${seconds <= base + cap ? "pass" : "blocked"}`;
+      line += `\nZone crossings ${baselineCrossings} → ${crossings} · ${crossings <= baselineCrossings ? "pass" : "blocked"}`;
+    }
+    trace?.push(line);
+  }
   const confirmed = !activeStopId
     ? applyConfirmedSequenceRule(baseline, confirmedRules, fixedFirst?.id, lastStop?.id, (candidate, cap) =>
       scoreOrder(candidate, zoneCrossing) <= baselineCrossings &&
-      scoreOrder(candidate, travelSeconds) <= scoreOrder(fastest, travelSeconds) + cap)
+      scoreOrder(candidate, travelSeconds) <= scoreOrder(fastest, travelSeconds) + cap,
+      trace ? recordDecision : undefined)
     : { order: baseline };
+  if (trace && confirmed.rule && confirmed.rule !== confirmedRules.at(-1)) {
+    trace.push("Remaining rules skipped after first accepted rule");
+  }
   const ordinaryFlow = (rule: ScopedRoadPreference) =>
     rule.id !== RIDGWAY_WESTBOUND && rule.id !== FRUITA_FLOW && rule.id !== NORTH_AVENUE_ACCESS && !localArea(rule.id);
   const ordinaryPreferences = preferences.filter(ordinaryFlow);
@@ -402,6 +425,11 @@ export async function suggestTodayRoute(
   function distanceMeters(legs: ReturnType<typeof routeLegs>) {
     if (legs.some(leg => leg.meters === undefined)) return undefined;
     return legs.reduce((sum, leg) => sum + (leg.meters ?? 0), 0);
+  }
+  if (trace && !sameDeliveryOrder(baseline.map(stop => stop.id), order.map(stop => stop.id))) {
+    if (guidance) trace.push("Shared guidance changed the order after the personal check");
+    else if (usedPersonalPreference) trace.push("A previous correction changed the order");
+    else if (reviewNote) trace.push("Route review changed the order");
   }
   const legs = routeLegs(order);
   return {

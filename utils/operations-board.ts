@@ -205,7 +205,10 @@ export function findOperationsStatusNotice(
   if (!previous) return null;
   const snapshot = buildOperationsStatusSnapshot(updates, now);
   const update = updates.find(
-    (item) => previous[item.id] && previous[item.id] !== snapshot[item.id],
+    (item) =>
+      snapshot[item.id] !== "expired" &&
+      previous[item.id] &&
+      previous[item.id] !== snapshot[item.id],
   );
   if (!update) return null;
   const status = snapshot[update.id] as OperationsLifecycleStatus;
@@ -216,11 +219,9 @@ export function findOperationsStatusNotice(
         ? update.resolution_source === "community"
           ? "Other drivers reported that the condition was cleared."
           : "This update was resolved."
-        : status === "expired"
-          ? "This update reached its expiration time."
-          : status === "possibly_cleared"
-            ? "A driver reported that this condition may have cleared."
-            : "The status of your update changed.";
+        : status === "possibly_cleared"
+          ? "A driver reported that this condition may have cleared."
+          : "The status of your update changed.";
   return { updateId: update.id, status, message };
 }
 

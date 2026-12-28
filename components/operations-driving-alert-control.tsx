@@ -31,6 +31,7 @@ import {
   subscribeDrivingAlerts,
   recordDrivingFailure,
 } from "@/utils/operations-driving-alerts";
+import { drivingAlertDisclosure } from "@/utils/driving-alert-disclosure";
 import { DEFAULT_DRIVING_ALERT_DURATION, DRIVING_ALERT_DURATIONS } from "@/utils/operations-driving-alert-evaluation";
 import { supabase } from "@/utils/supabase";
 
@@ -100,7 +101,7 @@ export function OperationsDrivingAlertControl({
   const begin = () =>
     Alert.alert(
       "Start Driving Alerts?",
-      `Get nearby-condition alerts for up to ${duration} hours. Your location stays on this phone. You can stop alerts anytime.`,
+      drivingAlertDisclosure(duration),
       [
         { text: "Not Now", style: "cancel" },
         {
@@ -292,8 +293,7 @@ export function OperationsDrivingAlertControl({
         })}
       </AppCard>
       <Text style={[styles.caption, { color: colors.textSecondary }]}>
-        Alerts work during a session, including while another app is open. Your location remains
-        on this device. Notification and location permissions are required. You can stop at any time.
+        {drivingAlertDisclosure()} Notification and location permissions are required.
       </Text>
     </>
   );

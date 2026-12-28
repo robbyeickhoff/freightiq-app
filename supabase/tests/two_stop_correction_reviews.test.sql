@@ -1,5 +1,5 @@
 begin;
-insert into auth.users (id) values ('00000000-0000-4000-8000-000000000212');
+insert into auth.users (id,email_confirmed_at) values ('00000000-0000-4000-8000-000000000212',now());
 insert into public.route_learning_pilot_accounts (user_id) values ('00000000-0000-4000-8000-000000000212');
 set local role authenticated;
 set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000212';

@@ -763,3 +763,44 @@ test('retrying a failed submission preserves the opt-out', async () => {
   assert.equal(calls.length, 2);
   assert.ok(calls.every(x => x.chosenIds));
 });
+
+test('local rule labels survive storage without changing the routing instruction', async () => {
+  const { routingRuleLabel } = load(path.resolve('utils/routing-rule-label.ts'));
+  const { sequenceRuleInstruction } = load(path.resolve('utils/confirmed-sequence-rules.ts'));
+  const labels = routingRuleLabel(['10 Main St', '12 North Avenue', '14 North Ave', '16 North Ave']
+    .map(line => line + ', Grand Junction, CO 81501'), ['road-flow', 'right-turn']);
+  assert.equal(labels.areaLabel, 'North Ave · Grand Junction');
+  assert.equal(labels.reasonLabel, 'Road flow · Right turns');
+  assert.equal(routingRuleLabel(['1 Main St', '2 State St'], []).areaLabel, '');
+  assert.equal(routingRuleLabel(['1 Main St', '2 Main St'].map(line =>
+    line + ', Ouray, CO'), []).areaLabel, 'Main St · Ouray');
+  const original = draft();
+  await saveConfirmedSequenceRule('labels', { ...original, ...labels });
+  const [saved] = await readConfirmedSequenceRules('labels');
+  assert.equal(saved.areaLabel, labels.areaLabel);
+  assert.equal(saved.reasonLabel, labels.reasonLabel);
+  assert.equal(sequenceRuleInstruction(saved), sequenceRuleInstruction(original));
+});
+
+test('My Routing Rules passes the label and count to AppButton as a single string', () => {
+  const file = 'components/routing-rules-disclosure.tsx';
+  const exports = {};
+  const element = (_, props) => props;
+  const state = [];
+  const modules = {
+    react: { useEffect() {}, useState: () => [state.shift(), () => {}] },
+    'react/jsx-runtime': { jsx: element, jsxs: element },
+    '@/constants/theme': { Typography: {}, Spacing: {} },
+    '@/context/theme-context': { useAppTheme: () => ({ colors: {} }) },
+  };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    fileName: file, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText, { exports, require: key => modules[key] ?? {} });
+  for (const open of [false, true]) {
+    for (const count of [0, 4]) {
+      state.push(open, Array.from({ length: count }, (_, id) => ({ id, reasonLabel: 'Flow' })), undefined, false, '');
+      const button = exports.RoutingRulesDisclosure({ userId: 'driver' }).children[0];
+      assert.equal(button.children, (open ? 'Hide My Routing Rules' : 'My Routing Rules') + ' (' + count + ')');
+    }
+  }
+});

@@ -1,4 +1,5 @@
 import { foregroundLocation } from "@/utils/foreground-location";
+import { acknowledgeNavigationDisclosure, needsNavigationDisclosure } from "@/utils/navigation-disclosure";
 import { traceNavigation } from "@/utils/navigation-trace";
 import { arrivalWaypoint } from "@/utils/navigation-arrival";
 import { preserveFocusedNavigation } from "./+native-intent";
@@ -447,7 +448,8 @@ export default function ActiveNavigationScreen() {
         {!NavigationView && active ? <Text style={{ color: colors.textPrimary }}>Embedded navigation needs the new iPhone development build.</Text> : null}
         {!guidanceStarted && !routeChoice && choices.length > 0 && request && active ? (
           <RoutePreview
-            key={request.id}
+            key={JSON.stringify([request.id, userId])}
+            userId={userId}
             choices={choices}
             backLabel={backLabel}
             previewStops={previewStops}
@@ -550,7 +552,8 @@ export default function ActiveNavigationScreen() {
   );
 }
 
-function RoutePreview({ choices, previewStops, starting, backLabel, onCancel, onStart }: {
+function RoutePreview({ userId, choices, previewStops, starting, backLabel, onCancel, onStart }: {
+  userId: string | null;
   choices: RouteChoice[];
   backLabel: string;
   previewStops: Request["stops"];
@@ -563,6 +566,21 @@ function RoutePreview({ choices, previewStops, starting, backLabel, onCancel, on
   const insets = useSafeAreaInsets();
   const map = useRef<MapView>(null);
   const [selected, setSelected] = useState(choices[0].index);
+  const [notice, setNotice] = useState<"checking" | "needed" | "visible" | "skip">("checking");
+  useEffect(() => {
+    // Check during preview. A slow or unavailable service must not hold up guidance.
+    if (!userId || startupRecovery.offline()) {
+      setNotice("skip");
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => { if (current) setNotice("skip"); }, 1500);
+    void needsNavigationDisclosure(userId).then(needed => {
+      clearTimeout(timer);
+      if (current) setNotice(state => state === "checking" && needed ? "needed" : "skip");
+    });
+    return () => { current = false; clearTimeout(timer); };
+  }, [userId]);
   const [stepsOpen, setStepsOpen] = useState(false);
   const [stepsRouteIndex, setStepsRouteIndex] = useState(choices[0].index);
   const stepsRoute = choices.find((choice) => choice.index === stepsRouteIndex) ?? choices[0];
@@ -654,11 +672,31 @@ function RoutePreview({ choices, previewStops, starting, backLabel, onCancel, on
         <View style={styles.previewActions}>
           <DestinationBackButton label={backLabel} onPress={onCancel}
             style={{ borderColor: colors.accentStrong, backgroundColor: colors.surface }} />
-          <AppButton size="compact" disabled={starting} onPress={() => onStart(selected)}>
+          <AppButton size="compact" disabled={starting || notice === "checking"} onPress={() => {
+            if (notice === "needed") setNotice("visible");
+            else onStart(selected);
+          }}>
             {starting ? "Starting Navigation…" : "Start Navigation"}
           </AppButton>
         </View>
       </View>
+      {notice === "visible" && userId && (
+        <Modal transparent onRequestClose={() => setNotice("needed")}>
+          <View style={styles.reportBackdrop}>
+            <ScrollView bounces={false} style={[styles.reportCard, { backgroundColor: colors.surface }]} contentContainerStyle={styles.reportOptions}>
+              <Text accessibilityRole="header" style={[styles.title, { color: colors.textPrimary }]}>Built-in navigation</Text>
+              <Text style={[styles.homeCopy, { color: colors.textSecondary }]}>
+                Built-in navigation is currently included at no charge. A paid subscription may be required in the future.
+              </Text>
+              <AppButton onPress={() => {
+                setNotice("skip");
+                acknowledgeNavigationDisclosure(userId);
+                onStart(selected);
+              }}>Got It</AppButton>
+            </ScrollView>
+          </View>
+        </Modal>
+      )}
       <Modal transparent visible={stepsOpen} animationType="slide" onRequestClose={() => setStepsOpen(false)}>
         <View style={[styles.stepsBackdrop, { paddingTop: insets.top + 12 }]}>
           <View style={[styles.stepsSheet, { backgroundColor: colors.background, paddingBottom: insets.bottom }]}>

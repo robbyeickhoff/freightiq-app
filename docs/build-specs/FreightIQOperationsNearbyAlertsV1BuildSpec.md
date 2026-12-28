@@ -95,10 +95,12 @@ The feature should answer:
   status/control in Settings.
 - The feature is off until the driver deliberately starts a Driving Alerts session.
 - Enabling permissions does not silently start a session.
-- Before the first system permission prompt, show a plain explanation:
-
-  > Driving Alerts can notify you when you approach a mapped road or delivery condition while you
-  > use another app. Your location stays on this phone and is not added to Operations updates.
+- Before requesting permissions, explain that Driving Alerts uses precise location in the
+  background, including while the screen is locked, to warn about nearby conditions. Explain
+  on-device processing, the session duration and how to stop. Use the same explanation in the
+  alerts control, route offer and duration picker. Keep the choice to leave alerts off.
+- The iPhone location prompts also describe nearby map results and active turn-by-turn guidance.
+  Keep the on-device statement specific to Driving Alerts.
 
 - Starting a session must be an obvious user action. A FreightIQ **Navigate** action may offer
   **Start Driving Alerts** before handing off to a navigation app, but it must also offer

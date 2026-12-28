@@ -42,6 +42,18 @@ Deno.serve(
       if (error) throw new Error("Membership check unavailable");
       return data?.user_id === userId;
     },
+    checkAllowance: async (userId, authorization, feature, key) => {
+      const client = createClient(url, anonKey, {
+        global: { headers: { Authorization: authorization } },
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data, error } = await client.rpc("mobile_allowance", {
+        p_user_id: userId, p_feature: feature, p_item_key: key,
+      });
+      if (error?.code === "42501") return "denied";
+      if (error) throw new Error("Allowance unavailable");
+      return data;
+    },
     reserve: async (userId, kind) => {
       if (!serviceKey || !url) return false;
       const admin = createClient(url, serviceKey, {

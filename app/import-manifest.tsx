@@ -1,3 +1,6 @@
+import { MonthlyUsage } from "@/components/monthly-usage";
+import { allowance, allowanceKey, AllowanceError } from "@/utils/mobile-allowance";
+import { recordFeatureUsage } from "@/utils/mobile-feature-usage";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useDisclosureScroll } from "@/hooks/use-disclosure-scroll";
 import { TextInput } from "@/components/ui/text-input";
@@ -72,6 +75,7 @@ import {
   saveManifestDraft,
   type ManifestDraft,
 } from "@/utils/manifest-storage";
+import { confirmManifestUpload } from "@/utils/manifest-privacy";
 import {
   extractManifestPhoto,
   manifestAccess,
@@ -327,6 +331,7 @@ export default function ImportManifest() {
     try {
       await action(g, controller.signal);
     } catch (e) {
+      if (e instanceof AllowanceError && g === generation.current) reviewScroll.current?.scrollTo({ y: 0 });
       if (g === generation.current)
         setError(
           controller.signal.aborted
@@ -398,13 +403,17 @@ export default function ImportManifest() {
   async function readManifest() {
     await run("Reading manifest…", async (g, signal) => {
       let d = current.current!;
+      const key = await allowanceKey(d.userId, "manifest", d.id);
+      await allowance(d.userId, "manifest", key, "check", signal);
+      if (g !== generation.current || current.current !== d) return;
+      if (!(await confirmManifestUpload(d.photos, signal)) || current.current !== d) return;
       for (let i = 0; i < d.photos.length; i++) {
         if (signal.aborted || g !== generation.current) return;
         if (d.photos[i].result) continue;
         setBusy(`Reading page ${i + 1} of ${d.photos.length}…`);
         const photo = d.photos[i];
         try {
-          const result = await extractManifestPhoto(d.userId, photo, signal);
+          const result = await extractManifestPhoto(d.userId, photo, signal, key);
           if (signal.aborted || g !== generation.current) return;
           d = {
             ...d,
@@ -613,8 +622,10 @@ export default function ImportManifest() {
           };
         }),
         d.userId,
+        d.id,
         replacement,
       );
+      if (result.added > 0) void recordFeatureUsage(d.userId, "manifest", d.id);
       if (g !== generation.current) return;
       await clearManifestDraft(d.userId);
       current.current = null;
@@ -647,6 +658,9 @@ export default function ImportManifest() {
       <ScrollView ref={reviewScroll} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
         onLayout={reveal.onLayout} onScroll={reveal.onScroll} onScrollBeginDrag={reveal.cancel} scrollEventThrottle={16}>
         <Text accessibilityRole="header" style={[Typography.screenTitle, text]}>Import Manifest</Text>
+        {allowed === true && userId && draft?.userId === userId ? (
+          <MonthlyUsage userId={userId} feature="manifest" identity={draft.id} refreshKey={error || ""} />
+        ) : null}
         {error ? (
           <Text accessibilityRole="alert" style={{ color: colors.danger }}>
             {error}
@@ -659,7 +673,7 @@ export default function ImportManifest() {
         ) : allowed === "error" ? (
           <AppButton variant="secondary" onPress={() => setOpenRetry(value => value + 1)}>Try Again</AppButton>
         ) : !allowed ? (
-          <Text style={muted}>Manifest intake is available to the owner test account only.</Text>
+          <Text style={muted}>Verify your account to import a manifest.</Text>
         ) : !draft || draft.userId !== userId ? (
           <ActivityIndicator />
         ) : (
