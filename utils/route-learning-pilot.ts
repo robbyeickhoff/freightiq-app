@@ -81,25 +81,41 @@ export async function submitPilotCorrection(record: CorrectionReviewRecord, sign
   if (before.length !== positions.size * 2 || after.length !== before.length) return false;
   const sameAreaOrder = before.every((value, index) => value === after[index]);
   const reportKey = `${record.routeKey}:${record.recordedAt}`;
-  const { data, error } = await supabase.from("route_learning_reports").upsert({
+  const report = {
     report_key: reportKey,
     ...(candidate ? { submitted_rule_text: wording } : {}),
     reason: record.reason, additional_reasons: record.additionalReasons ?? [], before_cells: before, after_cells: after,
     ...(sameAreaOrder ? { manual_after_order: chosenPositions } : positions.size >= 3 && candidate && !("stopOrder" in candidate) && ("flow" in candidate
       ? { candidate_flow: candidate.flow }
       : { candidate_cells: [...candidate.entry, ...candidate.earlier, ...candidate.later] })),
-  }, { ignoreDuplicates: true }).select("submitted_rule_text").abortSignal(signal);
-  if (error) throw error;
-  // A retry after a lost response can hit an existing report. Never silently
-  // confirm an edit if the server retained the earlier wording.
-  let receipt = data?.[0];
-  if (!receipt) {
-    const existing = await supabase.from("route_learning_reports")
-      .select("submitted_rule_text").eq("report_key", reportKey).abortSignal(signal).single();
-    if (existing.error) throw existing.error;
-    receipt = existing.data;
+  };
+  try {
+    const { data, error } = await supabase.from("route_learning_reports")
+      .upsert(report, { ignoreDuplicates: true }).select("submitted_rule_text").abortSignal(signal);
+    if (!error && data?.[0]?.submitted_rule_text === (wording ?? null)) return true;
+  } catch {
+    // The write can commit even if the phone never receives the response.
   }
-  if (!receipt || receipt.submitted_rule_text !== (wording ?? null))
-    throw new Error("Could not verify submitted wording");
+
+  // Read once with a fresh timeout, even if the original write timed out.
+  // The driver's own receipt must match this edit. Never repeat the write here.
+  const check = new AbortController();
+  const timeout = setTimeout(() => check.abort(), 4000);
+  try {
+    const { data: receipt, error } = await supabase.from("route_learning_reports")
+      .select("submitted_rule_text,reason,additional_reasons,before_cells,after_cells,manual_after_order")
+      .eq("report_key", reportKey).abortSignal(check.signal).single();
+    if (error) throw error;
+    if (!receipt || receipt.submitted_rule_text !== (wording ?? null))
+      throw new Error("Could not verify submitted wording");
+    if (receipt.reason !== report.reason ||
+        JSON.stringify(receipt.additional_reasons) !== JSON.stringify(report.additional_reasons) ||
+        JSON.stringify(receipt.before_cells) !== JSON.stringify(before) ||
+        JSON.stringify(receipt.after_cells) !== JSON.stringify(after) ||
+        JSON.stringify(receipt.manual_after_order) !== JSON.stringify(sameAreaOrder ? chosenPositions : null))
+      throw new Error("Could not verify submitted order or reasons");
+  } finally {
+    clearTimeout(timeout);
+  }
   return true;
 }

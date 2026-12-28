@@ -466,26 +466,34 @@ test('one 25-stop change fits a single personal rule and survives reload',async(
 
 test('two-stop route and filtered pair can be reported without directional evidence',async()=>{
   const writes=[],exports={};
-  let retry = false;
+  let retry = false, attempts = 0, reads = 0, override;
+  const expired = new AbortController();
+  expired.abort();
   const supabase={from:table=>({
     upsert:(row,options)=>({select:field=>({abortSignal:async()=>{
       assert.equal(table,'route_learning_reports');
       assert.equal(options.ignoreDuplicates,true);
       assert.equal(field,'submitted_rule_text');
+      attempts++;
+      if (retry === 'lost') throw new Error('Response lost');
+      if (retry === 'timeout') return {data:null,error:new Error('Aborted')};
       if (retry) return {data:[],error:null};
       writes.push(row);
       return {data:[{submitted_rule_text:row.submitted_rule_text ?? null}],error:null};
     }})}),
-    select:field=>({eq:(key,value)=>({abortSignal:()=>({single:async()=>{
-      assert.equal(field,'submitted_rule_text');
+    select:field=>({eq:(key,value)=>({abortSignal:check=>({single:async()=>{
+      reads++;
+      assert.notEqual(check,expired.signal);
+      assert.equal(check.aborted,false);
+      assert.match(field,/submitted_rule_text,reason/);
       assert.equal(key,'report_key');
       assert.equal(value,writes[0].report_key);
-      return {data:{submitted_rule_text:writes[0].submitted_rule_text},error:null};
+      return override ?? {data:{manual_after_order:null,...writes[0]},error:null};
     }})})}),
   })};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('utils/route-learning-pilot.ts','utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS},
-  }).outputText,{exports,process:{env:{EXPO_PUBLIC_ROUTE_LEARNING_PILOT:'1'}},
+  }).outputText,{exports,AbortController,setTimeout,clearTimeout,process:{env:{EXPO_PUBLIC_ROUTE_LEARNING_PILOT:'1'}},
     require:name=>name==='./supabase'?{supabase}:load(path.resolve('utils',name+'.ts'))});
   const ids=['A','B'],chosen=['B','A'];
   const [section]=sequenceSections(ids,chosen).values();
@@ -496,6 +504,18 @@ test('two-stop route and filtered pair can be reported without directional evide
   const text = "  Driver’s edit — right turn.\nNext road  ";
   assert.ok(await exports.submitPilotCorrection(record,signal,{flow:{},text}));
   assert.equal(writes[0].submitted_rule_text,text);
+  assert.equal(reads,0);
+  retry = 'lost';
+  assert.ok(await exports.submitPilotCorrection(record,signal,{text}));
+  retry = 'timeout';
+  assert.ok(await exports.submitPilotCorrection(record,expired.signal,{text}));
+  assert.equal(attempts,3);
+  assert.equal(reads,2);
+  override={data:null,error:new Error('No receipt')};
+  await assert.rejects(exports.submitPilotCorrection(record,signal,{text}),/No receipt/);
+  override={data:{...writes[0],manual_after_order:null,reason:'other'},error:null};
+  await assert.rejects(exports.submitPilotCorrection(record,signal,{text}),/order or reasons/);
+  override=undefined;
   retry = true;
   assert.ok(await exports.submitPilotCorrection(record,signal,{flow:{},text}));
   await assert.rejects(exports.submitPilotCorrection(record,signal,{text:'Changed'}),/verify submitted wording/);
@@ -515,6 +535,14 @@ test('two-stop route and filtered pair can be reported without directional evide
   assert.ok(await exports.submitPilotCorrection(record,signal,{text,stopOrder:{}}));
   assert.equal(writes[2].submitted_rule_text,text);
   assert.deepEqual([...writes[2].manual_after_order],[2,1]);
+  // Same-area swap with a lost response, followed by a stale order.
+  retry = 'lost';
+  override={data:writes[2],error:null};
+  assert.ok(await exports.submitPilotCorrection(record,signal,{text,stopOrder:{}}));
+  override={data:{...writes[2],manual_after_order:[1,2]},error:null};
+  await assert.rejects(exports.submitPilotCorrection(record,signal,{text,stopOrder:{}}),/order or reasons/);
+  retry = false;
+  override=undefined;
   const triple={...record,suggestedIds:['A','B','C'],chosenIds:['A','C','B'],
     stops:[...record.stops,{id:'C',lat:38,lng:-108}]};
   for (const shape of [{stopOrder:{}},{flow:{}},{entry:[1,2],earlier:[3,4],later:[5,6]}]) {
