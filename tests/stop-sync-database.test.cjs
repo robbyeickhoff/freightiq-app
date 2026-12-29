@@ -47,6 +47,12 @@ test(
       await db.exec(
         fs.readFileSync("supabase/migrations/20261211031000_use_http_conflict_for_offline_stop_sync.sql", "utf8"),
       );
+      await db.exec(`
+        alter table public.mfi_reports add column approach_hint text,
+          add column check_in_notes text, add column deliver_from_details text;
+        create table public.operations_updates(message text);
+      `);
+      await db.exec(fs.readFileSync("supabase/migrations/20261229190600_filter_shared_driver_text.sql", "utf8"));
       const { rows: [syncFunction] } = await db.query(
         "select proconfig from pg_proc where oid = 'public.apply_offline_stop_change_v1(uuid,uuid,text,text,jsonb,jsonb,uuid)'::regprocedure",
       );
@@ -79,6 +85,13 @@ test(
         (await db.query("select name from public.mfi_stops")).rows[0].name,
         "Clark’s Market",
       );
+      // Replaying a rejected change must not create a report or leave a success receipt.
+      const rejected = ids();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await assert.rejects(apply(rejected, "report", { notes: "I'll shoot you" }, { report: null }, edit),
+          e => e.code === "22023" && e.message.includes("Remove direct threats"));
+      }
+      assert.equal((await db.query("select * from public.mfi_reports")).rows.length, 0);
       const report = ids(),
         posted = await apply(report, "report", { notes: "First" }, { report: null }, edit);
       await apply(report, "report", { notes: "First" }, { report: null }, edit);

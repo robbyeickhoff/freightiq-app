@@ -126,6 +126,27 @@ test("a busy database pauses the queue and retries the same change before later 
   assert.deepEqual(attempted, [first.id, first.id, second.id]);
   assert.equal((await h.q.loadStopChanges("owner")).length, 0);
 });
+test("rejected report stays local for review while other stops sync", async () => {
+  const h = harness();
+  await h.q.queueStopChange(input({ kind: "report", payload: { notes: "local draft" } }));
+  await h.q.queueStopChange(input({ stopId: "other" }));
+  const applied = [];
+  const deps = {
+    currentUser: async () => "owner",
+    apply: async (x) => {
+      applied.push(x.stopId);
+      if (x.stopId === "stop") throw { code: "22023" };
+    },
+    synced: () => {},
+  };
+  await h.q.drainStopChanges("owner", deps);
+  await h.q.drainStopChanges("owner", deps);
+  assert.deepEqual(applied, ["stop", "other"]);
+  const pending = await h.q.loadStopChanges("owner");
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].state, "review");
+  assert.equal(pending[0].payload.notes, "local draft");
+});
 for (const code of ["40001", "PT409"]) {
   test(`${code} blocks only that stop and retains details for explicit review`, async () => {
     const h = harness();
