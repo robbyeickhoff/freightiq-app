@@ -6,14 +6,21 @@ Keep today’s working route intact. Use a separate test import when parked. Rec
 
 - [x] Reader version 27 active. All seven deployed files matched local source. Sign-in enforcement verified (401). All 17 reader tests passed, including simulated repeated and single-row R0 results. The clean Pixel retry preceded activation.
 
-- [ ] iPhone and Pixel, separately after reader deployment. On a fresh multi-row scan and a single-row continuation, verify that the carrier’s separate R0 column stays out of business names, including before saved-stop matching. Keep numbers within names, PRO leading zeros, addresses and shipment counts intact. Check the two shipments at the same business still combine correctly. Existing drafts and routes should remain unchanged.
+- [x] iPhone 118 after activation · No R0 prefixes appeared in the reviewed names. The number in ELENA 3760 LEVIN remained. Page 1 showed 9 shipments and page 2 showed 1. Both Christy Sports shipments combined into one stop, leaving 9 stops ready to add.
+- [ ] iPhone · Check leading zeros in PRO numbers, raw names before matching and preservation of existing drafts and routes.
+- [ ] Pixel · Repeat after activation with a multi-row page and single-row continuation. Check R0 before matching, numbers in names, PRO leading zeros, addresses, counts, combined shipments and existing drafts and routes.
 
 ## December 29 · Map Recents
 
+- [x] iPhone 118 · Reopening the Nucla address returned to its pin. Colorado Custom Firepits opened the correct Intel from Recents, but the automatic card obscured the pin.
+- [ ] Updated iPhone and Pixel · From both saved-stop search and Recents, confirm the map centers on the marker with Intel closed. Tap the marker to open the correct Intel. Repeat with the stop layer on and off, including a clustered location. Check Add Stop and route previews still open directly.
+
 | Check on an updated build | iPhone | Pixel |
 | --- | --- | --- |
-| Check Map and Add Stop. Confirm only All, Stops, Cities and Drivers appear and try a search in each. Typing without choosing a result adds nothing. | Pending | Pending |
-| Open a street address and a saved business at the same address. Under All, check the pin and truck icons. Reopen the address and confirm the original map pin without business Intel. Reopen the saved stop and check its Intel. | Pending | Pending |
+| Select a street address on Map and reopen search under All. | Passed on 118. The Nucla address appeared with the pin icon and Address label. | Pending |
+| Confirm Recents shows “995 Main St, Nucla, CO 81424” for an address and uses the same format beneath saved business names. Reopen the original pin. | Failed on 118. Local fix passed automated checks. Retest on next build. | Pending |
+| Check Map and Add Stop. Confirm only All, Stops, Cities and Drivers appear and try a search in each. Typing without choosing a result adds nothing. | 118 showed all four filters on Map. Searches, typing only and Add Stop pending. | Pending |
+| Open a street address and a saved business at the same address. Under All, check the pin and truck icons. Reopen the address and confirm the original map pin without business Intel. Reopen the saved stop and tap its pin to check Intel. | Pending | Pending |
 | Stops shows only saved entries. Cities and Drivers hide Recents. Reopen an item to move it to the top without duplication. The 11th distinct location replaces the oldest. | Pending | Pending |
 | Switch apps and return with the session still running. Check the list survives. Check account separation and Clear. Add an entry, fully close FreightIQ and reopen to confirm an empty list. | Pending | Pending |
 
@@ -21,16 +28,16 @@ Keep today’s working route intact. Use a separate test import when parked. Rec
 
 | Check on an updated build | iPhone | Pixel |
 | --- | --- | --- |
-| Expand Your Manifest & Privacy under the title before adding photos and during review. Check all details. Cancel upload consent and confirm no upload starts. | Pending | Pending |
-| Check the introductory tip on a fresh import. During review, photos come first with the gold-outline Add Manifest Photos below. Open a thumbnail and cancel photo removal. | Pending | Pending |
-| Check page number, 1 shipment and multiple shipments beside thumbnails at normal and large text sizes. Confirm Page read for complete scans and red Unable to read photo with recovery instructions for unreadable ones. | Pending | Pending |
-| For amber Review required, cancel the centered orange Verify This Page confirmation. The page must still need review. Confirm, reopen Photos and check green Page verified. | Pending | Pending |
-| Check the top summary for 9 stops and 1 photo needing review, multiple photos, simultaneous stop issues, excluded stops and a scan in progress. Ready to add appears only after required checks pass with stops selected. | Pending | Pending |
-| A partial scan identifies the page above the gold-outline Review Photos button. Open it, compare deliveries and verify the page. Add stays disabled until all required checks pass. | Pending | Pending |
+| Expand Your Manifest & Privacy under the title before adding photos and during review. Check all details. Cancel upload consent and confirm no upload starts. | 118 confirmed placement under the title during review. Expansion, initial placement and consent cancellation pending. | Pending |
+| Check the introductory tip on a fresh import. During review, photos come first with the gold-outline Add Manifest Photos below. Open a thumbnail and cancel photo removal. | 118 confirmed photos above the stop list with the outlined Add Manifest Photos below the photos. Fresh tip and thumbnail checks pending. | Pending |
+| Check page number, 1 shipment and multiple shipments beside thumbnails at normal and large text sizes. Confirm Page read for complete scans and red Unable to read photo with recovery instructions for unreadable ones. | 118 showed both shipment counts beside thumbnails and green Page read on page 2. Large text and unreadable photo pending. | Pending |
+| For amber Review required, cancel the centered orange Verify This Page confirmation. The page must still need review. Confirm, reopen Photos and check green Page verified. | 118 showed amber Review required and centered orange Verify This Page. Review completed. Cancel and reopened status pending. | Pending |
+| Check the top summary for 9 stops and 1 photo needing review, multiple photos, simultaneous stop issues, excluded stops and a scan in progress. Ready to add appears only after required checks pass with stops selected. | 118 showed 10 stops, 1 flagged photo and 6 stop issues initially, then 9 stops and 1 flagged photo after matching. Exclusions and scan in progress pending. | Pending |
+| A partial scan identifies the page above the gold-outline Review Photos button. Open it, compare deliveries and verify the page. Add stays disabled until all required checks pass. | Passed on 118. Page 1 identified. Add stayed disabled until review finished. | Pending |
 | Unreadable and unread pages give different instructions. When several pages need review, resolving one updates the next page number. | Pending | Pending |
 | With photo and stop issues together, photo guidance comes first. After review, confirm the first stop number needing attention. Recheck Stop List appears only for stops eligible for another lookup. | Pending | Pending |
-| Confirm the ready count for one, several and excluded stops. With no stops selected, Add stays disabled. When ready, only the filled orange Add to Today’s Route and red-outline Remove Import remain at the bottom. | Pending | Pending |
-| At normal and large text sizes, check centered instructions, readable labels and twice the usual gap above Remove Import. It scrolls with the list. Cancel removal and check that the draft stays intact. | Pending | Pending |
+| Confirm the ready count for one, several and excluded stops. With no stops selected, Add stays disabled. When ready, only the filled orange Add to Today’s Route and red-outline Remove Import remain at the bottom. | 118 showed 9 ready with orange Add and separated red-outline Remove. Single, excluded and zero selections pending. | Pending |
+| At normal and large text sizes, check centered instructions, readable labels and twice the usual gap above Remove Import. It scrolls with the list. Cancel removal and check that the draft stays intact. | 118 driver approved the centered instructions, spacing and buttons. Large text, scrolling and cancel removal pending. | Pending |
 
 ## December 29 · Different businesses at one address
 
@@ -38,17 +45,20 @@ Reported on iPhone 117. The fix requires updated builds. Run each check separate
 
 | Check | iPhone | Pixel |
 | --- | --- | --- |
-| Gold Mountain Gallery at 135 W Colorado Ave shows Tribe Interior Design and Address match when the map returns that address. Neither is preselected. | Pending | Pending |
-| Choose Address match, reopen the draft and add to Today’s Route. Verify the gallery name and location, with no Tribe Stop Intel attached. | Pending | Pending |
+| Gold Mountain Gallery at 135 W Colorado Ave shows Tribe Interior Design and Address match when the map returns that address. Neither is preselected. | 118 offered both choices. Driver chose Address match. Initial selection state unconfirmed. | Pending |
+| Choose Address match, reopen the draft and add to Today’s Route. Verify the gallery name and location, with no Tribe Stop Intel attached. | 118 confirmed the gallery on Today’s Route without Tribe Intel. Separate draft reload pending. | Pending |
 | With no map result and one exact saved address, select Use location only. Confirm the saved pin is used without linking its business or changing the saved record. | Pending | Pending |
-| 300 Mahoney Dr keeps its address option and the saved stop's direction and unit warning. Without a map result, do not offer the mismatched unit as an exact pin. | Pending | Pending |
-| A single matching business and address still resolves normally. | Pending | Pending |
+| 300 Mahoney Dr keeps its address option and the saved stop's direction and unit warning. Without a map result, do not offer the mismatched unit as an exact pin. | 118 showed Address located. Unit warning and missing map result pending. | Pending |
+| A single matching business and address still resolves normally. | 118 showed saved matches including Telluride Ski and Golf and Mountain Village. Automatic selection pending. | Pending |
 
 ## Live navigation display · Both phones in progress
 
 - [x] December 29 · iPhone 117 field feedback. Driver approved the inset speed limit sign.
 - [x] Larger compass · Local unsigned iOS build and Android debug Kotlin compilation passed. Direction helpers passed all eight headings, boundaries, wraparound and invalid or low-speed readings.
-- [ ] Updated iPhone · Check the new compass against step 2 below.
+- [x] December 29 · iPhone 118. Driver approved the larger compass appearance and reported normal operation during live navigation.
+- [x] iPhone 118 · Driver verified direction letters and red north indicator in both map modes.
+- [ ] iPhone · Verify north crossing and low-speed behavior in step 2 below.
+- [ ] Updated Pixel · Driver photo showed a wide single-line speed sign and arrow control. Check stacked SPEED and LIMIT, bold speed limit, inset rim and the new compass in live navigation. Confirm large text does not clip the sign.
 - [ ] Updated Pixel · Check the new compass against step 2 below.
 
 - [x] Local iOS build and Android Kotlin compilation passed. Both compass helpers passed all eight directions, half-sector boundaries, north wraparound, invalid fixes and low speeds.

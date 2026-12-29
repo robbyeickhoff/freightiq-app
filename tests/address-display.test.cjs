@@ -6,6 +6,16 @@ function loadUtility(name) {
  return context;
 }
 const c=loadUtility('address-display');
+test('Map Recents formats both address pins and saved stop addresses without changing the pin', () => {
+  const screen = fs.readFileSync('app/(tabs)/(map)/index.tsx', 'utf8');
+  const row = screen.split('recent.map(entry => {')[1].split('return (')[0];
+  const render = new Function('entry', 'pins', 'displayRouteEndpointAddress', 'displayStopName',
+    row + 'return [label, detail]');
+  const pin = Object.freeze({name: 'Nucla Co-op', address: '995 Main Street, Nucla, Colorado 81424, United States'});
+  const labels = entry => render(entry, [], c.exports.displayRouteEndpointAddress, c.exports.displayStopName);
+  assert.deepEqual(labels({kind:'address', pin}), ['995 Main St, Nucla, CO 81424', 'Address']);
+  assert.deepEqual(labels({kind:'stop', ...pin}), ['Nucla Co-op', '995 Main St, Nucla, CO 81424']);
+});
 test('Home Base display abbreviates the street and state and removes the country',()=>{
  assert.equal(c.exports.displayRouteEndpointAddress('788 22 Road, Grand Junction, Colorado 81505, United States'),'788 22 Rd, Grand Junction, CO 81505');
 });

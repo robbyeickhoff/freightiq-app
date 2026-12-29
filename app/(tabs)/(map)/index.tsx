@@ -2109,7 +2109,8 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     // The selected stop has its own marker layer. All marker layers must
     // preserve the current route preview when that same pin is tapped.
     if (routePreviewReturnView && selectedStopId === pin.id) return;
-    void selectStop(pin);
+    // A search already identified the exact business, even at a shared address.
+    void selectStop(pin, { skipNearbyChoice: !previewVisible && selectedStopId === pin.id });
   }
 
   async function selectStop(p: Pin, options?: { skipNearbyChoice?: boolean; routeOrigin?: "list" | "map" | null }) {
@@ -2226,7 +2227,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     }
   }
 
-  function jumpToStop(p: Pin, options?: { skipNearbyChoice?: boolean; routeOrigin?: "list" | "map" | null }) {
+  function centerStop(p: Pin, duration: number) {
     const next: Region = {
       latitude: p.lat,
       longitude: p.lng,
@@ -2235,8 +2236,12 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     };
     hasUserInteractedRef.current = true;
     setRegion(next);
-    mapRef.current?.animateToRegion(next, options?.routeOrigin ? 0 : 300);
+    mapRef.current?.animateToRegion(next, duration);
     recomputeClusters(next);
+  }
+
+  function jumpToStop(p: Pin, options?: { skipNearbyChoice?: boolean; routeOrigin?: "list" | "map" | null }) {
+    centerStop(p, options?.routeOrigin ? 0 : 300);
     selectStop(p, options);
   }
 
@@ -2287,7 +2292,16 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     setResults([]);
     setTempSearchPin(null);
     setPins((prev) => mergePinsById(prev, [p]));
-    jumpToStop(p, { skipNearbyChoice: true });
+    if (routeAddMode || mergeMode) {
+      jumpToStop(p, { skipNearbyChoice: true });
+      return;
+    }
+    prepareForNewSearch();
+    setRecentsExpanded(false);
+    setSelectedStopId(p.id);
+    setSelectedStop(p);
+    rememberRecentStop(userId, p);
+    centerStop(p, 300);
   }
 
   openCollectionStopRef.current = (stop, routeOrigin) => {
@@ -3338,7 +3352,9 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     : selectedStop ? pinStatus(selectedStop.id) ?? (selectedStopHasConfirmedDeliveryZone ? "intel" : null)
     : null;
   const showSelectedStopMarker =
-    !showStopLayer && !!selectedStop && selectedStop.id !== "temp-search-result";
+    !!selectedStop && selectedStop.id !== "temp-search-result" &&
+    (!showStopLayer || (!previewVisible && !clusterPoints.some(feature =>
+      feature.properties?.stopId === selectedStop.id)));
   const selectedStopAdded = !addPickup && todayRoute.stops.some((stop) => stop.id === selectedStop?.id);
   const selectedAddressAdded = !addPickup && selectedStop?.id === "temp-search-result" &&
     (routePreviewReturnView !== null ||
@@ -3846,6 +3862,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
             <Marker
                       anchor={STOP_MARKER_ANCHOR}
               key={`selected-stop-${selectedStop.id}-${selectedPinStatus}`}
+              zIndex={1}
               coordinate={{ latitude: selectedStop.lat, longitude: selectedStop.lng }}
               stopPropagation
               tracksViewChanges={
@@ -4001,11 +4018,12 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
                 {recent.map(entry => {
                   const saved = entry.kind === "stop";
                   const location = saved ? pins.find(pin => pin.id === entry.id) ?? entry : entry.pin;
-                  const label = saved ? displayStopName(location.name) : location.address || location.name;
-                  const detail = saved ? location.address || "FreightIQ stop" : "Address";
+                  const address = displayRouteEndpointAddress(location.address || (saved ? "" : location.name));
+                  const label = saved ? displayStopName(location.name) : address;
+                  const detail = saved ? address || "FreightIQ stop" : "Address";
                   return (
                     <Pressable accessibilityRole="button" key={saved ? entry.id : `address:${entry.key}`}
-                      accessibilityLabel={saved ? `FreightIQ stop, ${label}, ${location.address ?? ""}` : `Address, ${label}`}
+                      accessibilityLabel={saved ? `FreightIQ stop, ${label}, ${address}` : `Address, ${label}`}
                       style={[styles.recentRow, { borderTopColor: colors.border }]}
                       onPress={() => openRecent(entry)}>
                       <AppIcon name={saved ? "truckFit" : "deliveryZone"}

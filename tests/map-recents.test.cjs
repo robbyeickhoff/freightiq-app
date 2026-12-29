@@ -88,3 +88,40 @@ test('map selection and reopening use the temporary preview without another look
   assert.deepEqual(previews.map(p=>[p.id,p.lat,p.lng]),Array(2).fill([address.id,address.lat,address.lng]));
   assert.deepEqual(h.useRecentStops('a').map(e=>e.kind),['address','stop']);
 });
+
+test('Map search and Recents center a saved pin before Intel, while Add Stop keeps its preview', () => {
+  const history = session();
+  const noop = () => {};
+  const centers = [], opened = [];
+  let selected, visible = true;
+  const deps = {
+    ...history, userId:'a', pins:[saved], logRecentsDev:noop, searchInputRef:{current:null},
+    Keyboard:{dismiss:noop}, setTimeout:fn=>fn(), setQuery:noop, setFreightIqResults:noop,
+    setCityResults:noop, setDriverResults:noop, setResults:noop, setTempSearchPin:noop,
+    setPins:noop, setRecentsExpanded:noop, setSelectedStopId:noop, setSelectedStop:p=>selected=p,
+    prepareForNewSearch:()=>{ visible=false; }, region:{latitudeDelta:1,longitudeDelta:1},
+    mapRef:{current:{animateToRegion:r=>centers.push([r.latitude,r.longitude])}},
+    hasUserInteractedRef:{}, setRegion:noop, recomputeClusters:noop, mergeMode:false,
+    selectStop:(pin,options)=>{visible=true;opened.push([pin, options.skipNearbyChoice]);},
+    routePreviewReturnView:null,
+  };
+  const between = (start,end) => screen.slice(screen.indexOf(start),screen.indexOf(end,screen.indexOf(start)));
+  const code = between('  function centerStop(', '  function openSearchCollection(') +
+    between('  function selectFreightIqSearchResult(', '  openCollectionStopRef.current =') +
+    between('  function openRecent(', '  async function selectResult(') +
+    between('  function selectMapMarker(', '  async function selectStop(');
+  const make = new Function(...Object.keys(deps),'routeAddMode','previewVisible','selectedStopId',
+    compile(code)+'\nreturn {selectFreightIqSearchResult,openRecent,selectMapMarker}');
+  const render = add => make(...Object.values(deps),add,visible,selected?.id);
+  render(false).selectFreightIqSearchResult(saved);
+  assert.equal(visible,false);
+  assert.equal(selected,saved);
+  render(false).openRecent(history.useRecentStops('a')[0]);
+  assert.equal(visible,false);
+  assert.deepEqual(centers,Array(2).fill([saved.lat,saved.lng]));
+  assert.deepEqual(opened,[]);
+  render(false).selectMapMarker(selected);
+  assert.deepEqual(opened,[[saved,true]]);
+  render(true).selectFreightIqSearchResult(saved);
+  assert.deepEqual(opened,[[saved,true],[saved,true]]);
+});

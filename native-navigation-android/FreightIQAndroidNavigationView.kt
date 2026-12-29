@@ -290,7 +290,8 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     gravity = Gravity.CENTER
     textSize = 23f
     setTextColor(Color.BLACK)
-    setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+    setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+    includeFontPadding = false
   }
   private val speedLimitBadge = LinearLayout(context).apply {
     orientation = LinearLayout.VERTICAL
@@ -308,8 +309,9 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     )).apply { setLayerInset(1, dp(2), dp(2), dp(2), dp(2)) }
     setPadding(dp(6), dp(4), dp(6), dp(4))
     addView(TextView(context).apply {
-      text = "SPEED LIMIT"
-      textSize = 8f
+      text = "SPEED\nLIMIT"
+      textSize = 9f
+      includeFontPadding = false
       gravity = Gravity.CENTER
       setTextColor(Color.BLACK)
       setTypeface(typeface, Typeface.BOLD)
