@@ -776,7 +776,7 @@ const styles = StyleSheet.create({
   previewPanel: { padding: 12, gap: 6 },
   previewHeader: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
   destinationTitle: { flex: 1, fontSize: 17, fontWeight: "600" },
-  previewSheet: { paddingHorizontal: 16, paddingTop: 10, gap: 8, borderTopLeftRadius: 24, borderTopRightRadius: 24, marginTop: -18 },
+  previewSheet: { paddingHorizontal: 16, paddingTop: 10, gap: 8, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
   previewChoice: { flexDirection: "row", alignItems: "stretch", borderWidth: 1, borderRadius: 18, overflow: "hidden" },
   routeSelection: { flex: 1, padding: 14, gap: 4, justifyContent: "center" },
   previewDuration: { fontSize: 23, fontWeight: "700" },

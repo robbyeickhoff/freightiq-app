@@ -20,18 +20,57 @@ Apple does not require a minimum number of TestFlight users or a mandatory testi
 
 Do not mark an item verified from memory. Record the build, device, App Store Connect location, screenshot, test result, or repository path proving completion.
 
+## December 29, 2026 · Free update 1.0.2 (119)
+
+**Hold public submission.** [Build 119](https://expo.dev/accounts/robbyeickhof/projects/mfi/builds/8d26a4ec-6a32-4636-897c-609860ab83c3) is the candidate from clean-main commit `2ebc27827a29fbcb984a5f4f188d33c7772b5bcd`. TestFlight showed Testing with both external groups. [Distribution](https://appstoreconnect.apple.com/apps/6760375145/distribution/ios/version/deliverable) showed only 1.0, build 54. No new version record, submission or public edits made. Use the [device checklist](FreightIQFieldTestChanges2026-12-21.md#apple-119-and-pixel-86) for acceptance.
+
+### Mac evidence
+
+- [x] Verified the signed IPA with deep, strict signature checks. Store profile `production-road-restriction-test`, bundle `com.robbyeickhof.mfi`, iOS 16.4+, iPhone and iPad, SDK 26.5. Apple warning 90725 concerns SDK 27 starting April 2027. Recheck [requirements](https://developer.apple.com/support/upcoming-requirements/) at submission. The bundle contains the production Supabase project and route solver. No Routing Lab or personal rule debug heading found. Field check the enabled road section editor and ensure no development prompts appear.
+- [x] Release suite 1,021 passed. Reran 81 focused checks with the local database enabled, all passed without skips. These cover access, usage, AI cost records, account changes, manifest handling, addresses and Recents.
+- [x] Apple Business shows Free Apps Agreement active through March 8, 2027 under the individual seller. Paid agreement is new and separate. US and Canada available, current rating 13+ in both, older systems 4+ globally with exceptions. Apple standard license, third-party rights declared. Both Missing Info rows concern mainland China. Verify membership, submission role, rights and any entity change at final handoff.
+- [x] Build reports no non-exempt encryption. Local route and stop protection uses Expo AES backed by Apple CryptoKit and CommonCrypto. TestFlight processed 119. No France distribution. Recheck [Apple export guidance](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption) for any additional bundled encryption or territory change before answering for a new version.
+- [x] Compared all 17 bundled privacy manifests with 115. Identical declarations. Disk space E174.1, boot time 35F9.1, file timestamps C617.1 and preferences CA92.1. No tracking flags set, tracking domains or tracking prompt found. Camera and photos now explain manifest use. Microphone key removed. Location text covers guidance and alerts. The inherited local-network string still names Expo Dev Launcher. Motion text is generic. Check that neither appears unexpectedly on a clean install.
+- [x] [Privacy](https://freightiqapp.com/privacy), [support](https://freightiqapp.com/contact), [deletion](https://freightiqapp.com/delete-account), [guidelines](https://freightiqapp.com/community-guidelines) and marketing home responded successfully. Privacy covers OpenAI, Mapbox, account-linked cost estimates and 30-day receipt / 90-day daily record retention. Live cleanup job enabled and last run succeeded. Manifest and sequence handlers use store=false. Full pages go to OpenAI after consent. Sequence review uses numbered stops and matrices, drafting uses order changes and selected reasons. No real manifest uploaded for this audit.
+
+### Required follow-up before submission
+
+1. **Public text filtering.** [Guideline 1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content) and [trust and safety section 4.7](build-specs/FreightIQAppStoreTrustSafetyBuildSpec.md) call for prevention. The shared Intel warning detects access secrets. Reports, blocking, restricted contributors, moderation and Operations posting limits exist. One moderation admin and four resolved complaints, none outstanding at inspection. Migration 20261229190600 is implemented and tested locally only. It checks new or changed Driver Report text (four fields) and Operations messages for a short list of direct threats, targeted slurs, scam pitches with links and invalid control characters. No external service, historical cleanup or change to intentional access-code sharing. Keep human review. Verify the deployment separately and check the correction experience on devices. Offline validation code 22023 currently preserves the local copy with a generic review message. Confirm who monitors incoming reports and support.
+2. **Deletion.** Settings shows consequences and requires confirmation. The active delete-account function is v12. Repository code checks identity, removes private files and neutralizes owned stops before deleting the login. Live database cascades cover reports, votes, notes, profiles, allowances and costs. Check that a partial failure after cleanup can be retried, and that only disconnected business/location details remain. Use a disposable account. See [Apple deletion guidance](https://developer.apple.com/support/offering-account-deletion-in-your-app/).
+3. **Privacy at the version change.** The [live 1.0 label](https://apps.apple.com/us/app/freightiq/id6760375145) has 13 types for App Functionality only. Preserve existing contact, content and search declarations. For 119 add Photos or Videos for manifest pages under App Functionality. Treat as linked unless de-identification before collection is documented. Add unlinked Crash Data and Performance Data for Mapbox. Include Analytics alongside App Functionality for these, both location types, User ID, Product Interaction, Other Usage Data and Other Diagnostic Data. Preserve linkage where FreightIQ links account counters or diagnostic outcomes. Confirm final provider handling, preview against [Apple definitions](https://developer.apple.com/app-store/app-privacy-details/) and obtain approval before publishing. Apple label changes go live immediately.
+4. **Review access.** TestFlight has an Apple review username, password field populated and login code guidance. The live 1.0 App Review record has older November notes. Do not assume credentials carry over. Live Apple reviewer confirmed, password configured, active, profile present, no verified MFA, unlimited access, last sign-in Dec 29. Former reviewer remains banned. Verify the actual credentials in the new version separately and test password sign-in immediately before review. Use a different free account to test limits.
+5. **Listing and launch.** Current subtitle “Real Driver Delivery Intel”, Navigation / Productivity, keywords and promo are relevant. Existing description covers Intel and the safety disclaimer but omits free limits and new workflow. Current iPhone images show the older map and Operations, iPad shows the old map. December 29 · Do not use the rejected staged set. Replacement iPhone captures from the normal 119 simulator workflow (2ebc278) are in Desktop → FreightIQ 119 - Store Review → Tutorial workflow. See FreightIQ - Revised iPhone Review.pdf in FreightIQ iCloud. Owner accepted pages 1–7 and the revised page 8. Page 8 comes from the post-119 simulator fix for the Apple Maps credit. Use only with a matching signed build. iPad training sign-in and captures, signed-build comparison and upload remain pending. Check icon, [image sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/), review contact, copyright, age answers, monitoring and emergency removal plan. Recommend retaining manual release. No public submission without owner approval.
+
+### Draft listing changes for owner review
+
+**Description addition** · Photograph a manifest, check the stops FreightIQ finds, then put them in order with Smart Sequence. The free version includes three manifest imports and three different Smart Sequence routes each month. You can still build and reorder routes by hand after reaching either limit. Only upload pages you have permission to share.
+
+**What’s New** · Import manifest photos, check deliveries and plan your route with Smart Sequence. Use turn-by-turn directions and see your heading on the compass. Search for a saved stop to see its pin first, then tap the pin to open Stop Intel.
+
+**Keywords** · delivery,driver,trucking,freight,receiving,dock,route,stop,truck,map,backing,warehouse,manifest
+
+**Promotional text** · Find the receiving entrance, check truck fit and read driver reports. Import your manifest and plan the order of your stops.
+
+### Draft App Review notes
+
+Use the email and password in the sign-in fields. Please avoid login codes and password recovery because mailbox access is unavailable. The review account has unlimited imports and sequencing. Regular free accounts receive three manifest imports and three distinct Smart Sequence routes per month.
+
+On Map, search for Colorado Custom Firepits in Telluride, Colorado. Select the result and tap its pin. Open the Delivery Zone and Driver Reports to see truck fit, delivery type and backing information. Alpine Lumber Company in Telluride is another example. Both can be inspected remotely without driving. In stop details, Report an Issue opens reporting and contributor blocking. Moderators can hide content and restrict contributors. Profile → Settings includes Blocked Contributors, Privacy Policy and Delete Account.
+
+From the map, add both stops to Today’s Route to preview the order and navigation. To try Import Manifest, use a fictional page with business names and street addresses. The app asks before sending the full page to OpenAI. Cancel keeps the draft. Review the stops before adding them. Location supports nearby results and active guidance. Driving Alerts are optional and use background location while active, including when the screen locks.
+
 ## 1. Apple Account and App Record
 
 - [ ] Apple Developer Program membership is active.
 - [ ] Required Apple agreements are accepted.
-- [ ] FreightIQ exists in App Store Connect under the correct account.
+- [x] FreightIQ exists in App Store Connect under the correct account.
 - [ ] App name, bundle identifier, SKU, primary language, seller name, countries, and release method are correct.
 - [ ] Submission users have the required App Store Connect roles.
 
 ## 2. Production Build Readiness
 
 - [ ] Candidate uses Apple's currently required Xcode and iOS SDK versions.
-- [ ] Version and build numbers are correct and unique.
+- [x] Version and build numbers are correct and unique.
 - [ ] Build uses production backend and production configuration.
 - [ ] No debug controls, test credentials, placeholder content, or unfinished features are exposed.
 - [ ] Routing Lab and unreleased functionality are hidden or removed.
@@ -40,7 +79,7 @@ Do not mark an item verified from memory. Record the build, device, App Store Co
 - [ ] Core map, search, stop preview, Delivery Zone, Quick Intel, photo, contribution, edit, vote, profile, and settings workflows work.
 - [ ] Network failure, empty state, slow loading, and denied-permission behavior are understandable and recoverable.
 - [ ] Support, privacy, and navigation links open correctly.
-- [ ] Exact production build, commit, version, and build number are recorded.
+- [x] Exact production build, commit, version, and build number are recorded.
 
 ## 3. Physical-Device Verification
 
@@ -57,9 +96,9 @@ Do not mark an item verified from memory. Record the build, device, App Store Co
 
 Apple requires apps that support account creation to let users initiate deletion of the entire account from inside the app.
 
-- [ ] Permanent account deletion is easy to find inside FreightIQ.
-- [ ] The flow clearly differs from sign-out or deactivation.
-- [ ] The user receives a warning and confirmation step.
+- [x] Permanent account deletion is easy to find inside FreightIQ.
+- [x] The flow clearly differs from sign-out or deactivation.
+- [x] The user receives a warning and confirmation step.
 - [ ] The account and associated personal data are deleted unless retention is legally required.
 - [ ] Any delayed deletion process explains timing and completion.
 - [ ] The app explains what happens to stop knowledge, votes, photos, attribution, and reputation after deletion.
@@ -89,8 +128,8 @@ Voting, reputation, editing, and deletion do not automatically satisfy Apple's e
 
 ## 6. Privacy and Data Disclosure
 
-- [ ] A public privacy-policy page is live without authentication.
-- [ ] The privacy policy is linked inside FreightIQ.
+- [x] A public privacy-policy page is live without authentication.
+- [x] The privacy policy is linked inside FreightIQ.
 - [ ] The policy describes collected data, use, sharing, retention, deletion, and user choices.
 - [ ] App Store Connect privacy answers match the production app and every included SDK or service.
 - [ ] Location, account identifiers, contact information, user-generated content, photos, diagnostics, analytics, and device identifiers are disclosed accurately when collected.
@@ -154,7 +193,7 @@ Voting, reputation, editing, and deletion do not automatically satisfy Apple's e
 - [ ] Review credentials are tested immediately before submission.
 - [ ] TestFlight **Test Information → Beta App Review Information** uses the current reusable review account rather than an operator or support mailbox.
 - [ ] TestFlight review notes explicitly direct reviewers to password sign-in and tell them not to use login-code or password-recovery paths when mailbox access is unavailable.
-- [ ] TestFlight Beta App Review Information and the public App Review Information are checked separately; updating one does not prove the other is current.
+- [x] TestFlight Beta App Review Information and the public App Review Information are checked separately; updating one does not prove the other is current.
 - [ ] Sign in with Apple compliance has been evaluated if third-party social login is offered.
 
 ## 9. App Store Product Page
@@ -164,7 +203,7 @@ Voting, reputation, editing, and deletion do not automatically satisfy Apple's e
 - [ ] Keywords and categories are appropriate.
 - [ ] App icon matches the production build.
 - [ ] Required iPhone screenshots show real app use and match the submitted build.
-- [ ] Support and privacy-policy URLs are live.
+- [x] Support and privacy-policy URLs are live.
 - [ ] Copyright is correct.
 - [ ] Age-rating questionnaire is completed honestly.
 
@@ -175,7 +214,7 @@ The listing should explain that FreightIQ provides driver-contributed delivery-l
 - [ ] Review contact information is current.
 - [ ] Demo credentials are entered and tested.
 - [ ] Review notes provide precise steps to reach the core experience.
-- [ ] A prepared stop with representative Delivery Zone and Quick Intel data is identified.
+- [x] A prepared stop with representative Delivery Zone and Quick Intel data is identified.
 - [ ] Reviewer steps do not require driving, being in Colorado, changing physical location, or waiting for new content.
 - [ ] Review notes explain permissions, account deletion, reporting, and moderation.
 - [ ] New or unusual functionality is explained.
@@ -196,7 +235,7 @@ The listing should explain that FreightIQ provides driver-contributed delivery-l
 - [ ] Standard encryption, secure network connections, authentication, and included libraries are evaluated accurately.
 - [ ] Required documentation is provided when necessary.
 - [ ] Export-compliance configuration is correct when an exemption applies.
-- [ ] The build is not left in a missing-compliance state.
+- [x] The build is not left in a missing-compliance state.
 
 ## 12. Legal, Support, and Operational Readiness
 
@@ -222,7 +261,7 @@ Do not submit until every release blocker below is verified:
 - [ ] Demo account and prepared review content work.
 - [ ] Metadata and screenshots match the candidate.
 - [ ] Export compliance is resolved.
-- [ ] Support and privacy pages work.
+- [x] Support and privacy pages work.
 - [ ] Review notes are complete and specific.
 - [ ] Release owner approves submission.
 

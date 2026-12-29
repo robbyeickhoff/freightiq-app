@@ -2,6 +2,46 @@
 
 Keep today’s working route intact. Use a separate test import when parked. Record the build number and result for each phone as checks are completed.
 
+## Apple 119 and Pixel 86
+
+December 29 · Use this pass for the new signed builds. Earlier results below retain their actual build numbers. A Dev pass or simulation does not establish acceptance on 119 or 86. Record device, OS, build, time and outcome. Complete the work route before changing accounts or permissions. Protect unsynced work and offline downloads.
+
+- [x] [Mac audit and reviewer drafts](AppleAppStoreReleaseAudit.md#mac-evidence) · Signed 119 compared with 115. All 17 privacy files unchanged. Camera and library wording updated, microphone key removed. Apple agreement, store page, live privacy label, reviewer configuration and server checks recorded. Focused rerun passed 81/81 including database checks.
+- [x] Prior evidence · 118 driver approved the compass in both modes, address-only selection without unrelated Intel, photo review and nine ready stops from ten shipments. Both Dev phones resumed guidance after lock without a duplicate start. AI usage for import, sequencing, rerun and draft was verified on both Dev accounts. Simulated Home Base return passed at different levels on each phone.
+- [x] December 29 · Superseded the rejected staged screenshot set. Rebuilt the Release simulator app from 2ebc278 with the 119 navigation and 3D Yard configuration. Verified the installed app bundle on both simulators. Used a copy of the iPhone 17 Pro Max tutorial simulator and the signed-in FreightIQ Training account. Used normal search and taps to add Alpine Lumber, Franz Klammer Lodge and Parcel & Print. Confirmed Clear Route is fully visible with three stops. Captured Intel, satellite Delivery Zone, the calculated order, route preview and simulated guidance. The practice manifest read 11 stops. Both bottom actions were visible. Checked eight original iPhone captures and rendered PDF pages. Verified the iCloud Drive copy on the Mac.
+- [x] December 29 · Owner accepted pages 1–7 and the revised page 8. Removed the preview sheet’s 18-point overlap after 119. Verified the revised Release simulator app on iPhone 17 Pro Max through Today’s Route → Start Route → Keep Off. Apple Maps and Legal, all three pins, Steps and both bottom buttons visible. All 1,023 tests, type check and focused lint passed. Pages 1–7 rendered identically in the revised PDF.
+- [ ] Next signed iPhone build · Check the Apple Maps credit and controls with one and multiple route choices. Check 3D Yard on hardware separately because simulator imagery was blurry. The three-stop screenshot does not establish whether longer lists clip Clear Route on devices.
+- [ ] iPad · Sign into FreightIQ Training on the iPad simulator and repeat the real workflow. No replacement iPad screenshots yet.
+- [ ] Owner review · Review listing copy, compare selected screens with the signed app and verify the final listing after upload.
+- [x] Local only · 1,023 tests passed, zero skipped. Isolated database tests covered the four shared report fields and Operations, including edits, unchanged historical text, rollback, allowed delivery wording, targeted abuse, threats and scam links. Offline replay was rejected without a receipt. Queue tests retained the draft for review and let another stop sync.
+- [ ] After separate deployment approval · Verify both triggers and use controlled test accounts. Confirm ordinary Intel, check-in instructions, road alerts and access-code warnings still work. Confirm a blocked submission stays out of public views. Check the correction message and successful resubmission in both apps.
+- [ ] Offline on each phone · Reconnect with a rejected test report and another stop waiting. Confirm the draft remains available, the other stop syncs and correction or discard clears the pending item without duplication. Record whether the generic review message is sufficient.
+- [ ] Before submission · Verify deletion and review access, align Apple privacy declarations and review the remaining [submission gates](AppleAppStoreReleaseAudit.md#13-final-submission-gate). No approval to publish implied.
+
+### During ordinary use
+
+| Check | iPhone 119 | Pixel 86 |
+| --- | --- | --- |
+| Confirm installed build. Reopen after update, lock, switch apps and reconnect. Correct stop and next stop remain. No unexpected login or blank screen. | Pending | Pending |
+| Search for Colorado Custom Firepits and reopen via Recents. Pin visible first, tap opens its Intel. Verify 995 Main St, Nucla, CO 81424 and original address pin. | Pending | Pending |
+| Check compass at low speed and across north, both map modes, speed sign, turn card and Next Stop. Pixel should show SPEED above LIMIT. | Pending | Pending |
+| Check weak signal, rerouting and actual GPS arrival at Home Base. Guidance ends, empty Route loads, Map → Route stays responsive. | Pending | Pending |
+
+### At home with a test route
+
+| Check | iPhone 119 | Pixel 86 |
+| --- | --- | --- |
+| Upgrade first. Separately test clean startup with safe test data, sign-up, sign-in, password reset, sign-out and restored sessions. No unexpected network, motion, microphone or Dev prompts. | Pending | Pending |
+| Use fictional pages. Deny camera, choose an image, then grant camera. Cancel consent and reopen. Check no upload or usage on cancel. Agree once, verify unread pages, R0 removal, same-address businesses and merged shipments. | Pending | Pending |
+| Deny and restore location. Check optional alerts, lock, notification, expiry and stopping while guidance continues. Check map telemetry choice, privacy link and navigation provider handoff. | Pending | Pending |
+| Edit Home Base, set first and last deliveries, sequence and apply. Verify order. Submit a private test rule with a dedicated account. Interrupt confirmation, reconnect and verify one receipt, preserved order and no public guidance. | Pending | Pending |
+| Regular free account · Check first navigation notice, three separate imports and three distinct sequences, reruns, cancellation, fourth-use limits, offline retry and manual edits. Cross-device last-use case below. | Pending | Pending |
+| Early tester · Fourth distinct use succeeds. Switch accounts and check no bleed of drafts, Intel, Recents, rules or Home Base. Verify counters and no double-count on resume. | Pending | Pending |
+| Store reviewer · Follow the appropriate password walkthrough. Check remote stop search, Delivery Zone, Driver Reports, Add to Route and preview. Confirm a test contribution stays private through refresh and offline sync from a separate driver session. | Pending | Pending |
+| Controlled test content · Report, block, unblock and check moderation. Use only a dedicated disposable account for permanent deletion. Check private data, attribution, old session and sign-in afterward. Never delete the reviewer or working account. | Pending | Pending |
+
+The Apple decision uses the iPhone candidate and applicable shared tests. Record Android separately. Retain the detailed cases below, including tests that require a controlled network or local month rollover.
+
 ## December 29 · Manifest carrier code
 
 - [x] Reader version 27 active. All seven deployed files matched local source. Sign-in enforcement verified (401). All 17 reader tests passed, including simulated repeated and single-row R0 results. The clean Pixel retry preceded activation.
@@ -125,7 +165,7 @@ December 28 local suite passed 1,012 tests with no failures or skips. Backend ac
 - [x] [Apple’s public label](https://apps.apple.com/us/app/freightiq/id6760375145) shows linked User ID, Product Interaction, Other Usage Data and Other Diagnostic Data under App Functionality only. App Store Connect required sign-in, so unpublished answers remain unverified.
 - [x] [Play Console Data safety preview](https://play.google.com/console/u/0/developers/9092050232663016094/app/4972874470058532885/app-content/data-privacy-security) lists only approximate and precise location for app functionality. The saved form omits account and activity information. No edits were saved in either store.
 - [x] December 29 · Verified the [live privacy policy](https://freightiqapp.com/privacy) includes account-linked operating costs and 30/90-day retention. The first cost cleanup ran successfully at 04:17 UTC on December 29.
-- [ ] For the version using the counters, check linked Analytics against [Apple’s categories](https://developer.apple.com/app-store/app-privacy-details/) for User ID and Usage Data, plus diagnostic outcomes. Keep the existing Apple release review below.
+- [x] 119 audit recorded the recommended changes for linked Analytics against [Apple’s categories](https://developer.apple.com/app-store/app-privacy-details/) for User ID and Usage Data, plus diagnostic outcomes. Keep the existing Apple release review below.
 - [ ] Correct [Google Data safety](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en) for the distributed testing tracks. Include User IDs and App interactions for analytics. Reconcile email, other profile data, submissions, photos, diagnostics, device identifiers, shared data and optional collection with the actual app and SDKs. Verify both previews before release.
 - [x] Repeated local app checks. All 1,012 tests passed. TypeScript, backend checks, Swift syntax, lint and both Android configuration checks passed.
 - [x] Pixel development APK compiled for arm64. Signature, development package, Mapbox key, native reroute events and camera permission verified. Microphone permission absent.
@@ -184,7 +224,7 @@ Robby reported these results during the workday. Both phones were updated. The i
 - [x] Pixel · Added pickups before sequencing and made one manual adjustment. The server received the Parcel & Print before Smugglers Brew Pub rule once despite the warning. The new confirmation behavior still needs testing on both builds.
 - [x] Release checks · Verified build 116’s signature, revised manifest permission text, removal of the microphone prompt and 17 unchanged privacy files against 115. Apple processed 116 without a privacy warning. Verified the Android 84 bundle and embedded Mapbox key. These checks do not establish runtime permission behavior.
 
-### Short at-home pass · Both signed builds
+### Historical at-home plan · 116 and 84 · See the updated pass above
 
 Use a separate test route and fictional manifest after work. Keep the working route and account intact. Record each phone separately. Detailed cases below remain open unless individually verified.
 
@@ -211,8 +251,8 @@ Keep free-account and reviewer sign-in checks separate from the driver route. Ve
 - [x] Checked the generated iOS settings for manifest-specific camera and photo
   prompts and no microphone prompt. Android excludes RECORD_AUDIO and the image
   picker library declares CAMERA. The new wording requires a new native build.
-- [ ] Compare the final signed iPhone archive with build 115. Check privacy manifests,
-  required reason APIs, actual data retention, and the absence of ad tracking.
+- [x] Compared signed candidate 119 with 115. See the Mac audit for required reason APIs, tracking declarations and retention settings. Repeat for a replacement build.
+- [ ] Verify runtime telemetry choices and provider handling before final disclosure approval.
 - [ ] At the version change, update Apple’s live label for the new collection.
   Apple asks for the currently distributed version and publishes label edits immediately.
   Include Photos or Videos for manifest pages (App Functionality). Confirm linkage
