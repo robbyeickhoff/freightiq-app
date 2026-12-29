@@ -738,7 +738,9 @@ Reasoning may explain a verified procedure, but it must never replace one.
   timestamp order. Review the entire preview. Run the same command with `deploy` in place of
   `plan` only with explicit production approval for those changes. Serialize deployments.
 - The command checks GitHub, project identity, every version and the exact dry run against a
-  fixed copy of the commit. It checks history and the remaining plan again after the push,
+  fixed copy of the commit. Only the temporary production workspace and its CLI process
+  disable the optional pg-delta catalog export. Keep local development settings intact.
+  The command checks history and the remaining plan again after the push,
   even on failure. Verify live effects, permissions and preserved data separately. Use
   `node scripts/database-release.cjs check` for a read-only zero-pending check.
 - Stop on any discrepancy. Compare recorded SQL with Git before deciding on a correction.

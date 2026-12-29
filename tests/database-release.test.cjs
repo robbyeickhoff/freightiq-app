@@ -1,6 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { release } = require("../scripts/database-release.cjs");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { release, prepareProductionConfig } = require("../scripts/database-release.cjs");
 const files = ["20260101000000_one.sql", "20260102000000_two.sql"];
 function fixture(done = 1) {
   const state = { done, writes: 0, reads: 0 };
@@ -60,5 +63,31 @@ test("rechecks after success, partial deployment or error without retrying", () 
     else deploy();
     assert.equal(state.reads, 2);
     assert.equal(state.writes, 1);
+  }
+});
+
+test("only the production copy and child environment disable the catalog export", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fi-release-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "supabase"));
+  const file = path.join(dir, "supabase/config.toml");
+  const source = path.join(__dirname, "../supabase/config.toml");
+  const original = fs.readFileSync(source, "utf8");
+  fs.copyFileSync(source, file);
+  const parent = { SUPABASE_EXPERIMENTAL_PG_DELTA: "true", OTHER: "keep" };
+  const child = prepareProductionConfig(dir, parent);
+  assert.deepEqual(child, { SUPABASE_EXPERIMENTAL_PG_DELTA: "false", OTHER: "keep" });
+  assert.equal(parent.SUPABASE_EXPERIMENTAL_PG_DELTA, "true");
+  assert.equal(fs.readFileSync(source, "utf8"), original);
+  const section = "[experimental.pgdelta]\nenabled = ";
+  assert.ok(original.includes(section + "true"));
+  assert.equal(
+    fs.readFileSync(file, "utf8"),
+    original.replace(section + "true", section + "false"),
+  );
+  for (const invalid of ["[db.migrations]\nenabled = true", original + "\n" + original]) {
+    fs.writeFileSync(file, invalid);
+    assert.throws(() => prepareProductionConfig(dir), /pg-delta/);
+    assert.equal(fs.readFileSync(file, "utf8"), invalid);
   }
 });
