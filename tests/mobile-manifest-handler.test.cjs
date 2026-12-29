@@ -246,3 +246,24 @@ test('saved database lookup and each permanent geocoder attempt have separate re
   assert.ok(paid > 0);
   assert.deepEqual(events.slice(1), Array(paid).fill('permanent_geocode'));
 });
+
+test('carrier column stays out of names on full and single-row pages without disturbing other fields', async () => {
+  async function read(names, proNumber) {
+    const shipments = names.map((consigneeName,i)=>({...row,proNumber,consigneeName,sourceRecordIndex:i+1}));
+    const t = setup({fetch:async (_,options)=>{
+      assert.match(JSON.parse(options.body).input[0].content,/R0.*PRO and CONSIGNEE/);
+      return Response.json({status:'completed',output:[{content:[{type:'output_text',
+        text:JSON.stringify({status:'complete',shipments})}]}]});
+    }});
+    const result = await (await t.handler(req(photo))).json();
+    assert.deepEqual(result.shipments.map(s=>({...s,consigneeName:null})),shipments.map(s=>({...s,consigneeName:null})));
+    return result.shipments.map(s=>s.consigneeName);
+  }
+  assert.deepEqual(await read(['R0  F AND H MINING','R0 GOLD MOUNTAIN GALLERY','R0 STORE 3760','R0 CHRISTY SPORTS'],null),
+    ['F AND H MINING','GOLD MOUNTAIN GALLERY','STORE 3760','CHRISTY SPORTS']);
+  assert.deepEqual(await read(['R0 CHRISTY SPORTS PLACERVILLE - 9'],'0123456789'),['CHRISTY SPORTS PLACERVILLE - 9']);
+  assert.deepEqual(await read(['R0'],'0123456789'),[null]);
+  const intact = ['RO WATER','ROSE','R0BOT','STUDIO R0','R01 SHOP',null];
+  assert.deepEqual(await read(intact,'0123456789'),intact);
+  assert.deepEqual(await read(['R0 DESIGN'],null),['R0 DESIGN']);
+});

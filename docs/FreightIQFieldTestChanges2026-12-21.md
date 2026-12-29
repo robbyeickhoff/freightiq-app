@@ -2,6 +2,12 @@
 
 Keep today’s working route intact. Use a separate test import when parked. Record the build number and result for each phone as checks are completed.
 
+## December 29 · Manifest carrier code
+
+- [x] Reader version 27 active. All seven deployed files matched local source. Sign-in enforcement verified (401). All 17 reader tests passed, including simulated repeated and single-row R0 results. The clean Pixel retry preceded activation.
+
+- [ ] iPhone and Pixel, separately after reader deployment. On a fresh multi-row scan and a single-row continuation, verify that the carrier’s separate R0 column stays out of business names, including before saved-stop matching. Keep numbers within names, PRO leading zeros, addresses and shipment counts intact. Check the two shipments at the same business still combine correctly. Existing drafts and routes should remain unchanged.
+
 ## December 29 · Map Recents
 
 | Check on an updated build | iPhone | Pixel |
