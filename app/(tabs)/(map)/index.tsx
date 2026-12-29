@@ -55,7 +55,7 @@ import { AppSegmentedControl } from "@/components/ui/app-segmented-control";
 import { Elevation, Spacing, Typography } from "@/constants/theme";
 import { useNavigationPreference } from "@/context/navigation-preference-context";
 import { useAppTheme } from "@/context/theme-context";
-import { clearRecentStops, logRecentsDev, rememberRecentStop, removeRecentStop, useRecentStops } from "@/utils/recent-stops";
+import { clearRecentStops, logRecentsDev, rememberRecentAddress, rememberRecentStop, removeRecentStop, useRecentStops, visibleRecents } from "@/utils/recent-stops";
 import { useTodayRoute } from "@/context/todays-route-context";
 import { findRouteStop, localDateKey } from "@/utils/todays-route";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
@@ -655,7 +655,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
   >("idle");
   const selectedReportStatsRequestIdRef = useRef(0);
 
-  const recent = useRecentStops(userId);
+  const history = useRecentStops(userId);
 
   const [mergeSourceStopId, setMergeSourceStopId] = useState<string | null>(null);
   const [mergeMode, setMergeMode] = useState(false);
@@ -790,6 +790,7 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
   const [searchReadMessage, setSearchReadMessage] = useState<string | null>(null);
   const [searchInputFocused, setSearchInputFocused] = useState(false);
   const [recentsExpanded, setRecentsExpanded] = useState(false);
+  const recent = visibleRecents(history, searchScope);
   const recentSearchEmpty = !query.trim();
   useEffect(() => {
     if (!__DEV__ || !searchInputFocused) return;
@@ -2832,6 +2833,46 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     };
   }, [endMapboxSearchSession, getMapboxSearchSessionToken, isHomeSearch, query, region, searchScope, locationGranted]);
 
+  function showAddressPin(tempPin: Pin) {
+    const { lat, lng } = tempPin;
+    searchInputRef.current?.blur();
+    Keyboard.dismiss();
+    setRecentsExpanded(false);
+    const verticalOffset = region.latitudeDelta * 0.2;
+
+    const next = {
+      ...region,
+      latitude: lat - verticalOffset,
+      longitude: lng,
+    };
+
+    hasUserInteractedRef.current = true;
+    setRegion(next);
+    mapRef.current?.animateToRegion(next, 300);
+    setQuery("");
+    setFreightIqResults([]);
+    setCityResults([]);
+    setDriverResults([]);
+    setResults([]);
+
+    setTempSearchPin(tempPin);
+    setSelectedStop(tempPin);
+    setSelectedStopId(tempPin.id);
+    selectedReportStatsRequestIdRef.current += 1;
+    setSelectedReportStatsStatus("resolved");
+    resetSelectedEntranceState();
+    setPreviewVisible(true);
+  }
+
+  function openRecent(entry: (typeof recent)[number]) {
+    if (entry.kind === "stop") {
+      selectFreightIqSearchResult(pins.find(pin => pin.id === entry.id) ?? entry);
+      return;
+    }
+    showAddressPin(entry.pin);
+    rememberRecentAddress(userId, entry.pin);
+  }
+
   async function selectResult(r: PlaceResult) {
     lastRequestId.current += 1;
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -2902,38 +2943,17 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
         suggestedName: stopNamePrefill(props.feature_type, name),
       };
 
-      const matchingStop = await findNearbyExistingStop(name, retrievedAddress, lat, lng);
-
-      const verticalOffset = region.latitudeDelta * 0.2;
-
-      const next = {
-        ...region,
-        latitude: lat - verticalOffset,
-        longitude: lng,
-      };
-
-      hasUserInteractedRef.current = true;
-      setRegion(next);
-      mapRef.current?.animateToRegion(next, 300);
-      setQuery("");
-      setFreightIqResults([]);
-      setCityResults([]);
-      setDriverResults([]);
-      setResults([]);
-
-      if (matchingStop) {
-        setTempSearchPin(null);
-        selectFreightIqSearchResult(matchingStop);
-        return;
+      // A street address alone never identifies the business at that location.
+      const isAddress = props.feature_type === "address" || props.feature_type === "secondary_address";
+      if (!isAddress) {
+        const matchingStop = await findNearbyExistingStop(name, retrievedAddress, lat, lng);
+        if (matchingStop) {
+          selectFreightIqSearchResult(matchingStop);
+          return;
+        }
       }
-
-      setTempSearchPin(tempPin);
-      setSelectedStop(tempPin);
-      setSelectedStopId(tempPin.id);
-      selectedReportStatsRequestIdRef.current += 1;
-      setSelectedReportStatsStatus("resolved");
-      resetSelectedEntranceState();
-      setPreviewVisible(true);
+      showAddressPin(tempPin);
+      if (isAddress) rememberRecentAddress(userId, tempPin);
     } catch {
       Alert.alert("Search error", "Could not open that search result.");
     } finally {
@@ -3953,7 +3973,6 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
         {isHomeSearch && userId ? <HomeBaseNavigationShortcut key={userId} userId={userId} searchResult /> : null}
 
         {userId && searchInputFocused && !query.trim() &&
-          (searchScope === "all" || searchScope === "stops") &&
           recent.length > 0 ? (
           !recentsExpanded ? (
             <AppButton size="compact" variant="secondary" style={{ alignSelf: "flex-start" }}
@@ -3973,27 +3992,31 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
                     <AppIcon name="chevronRight" color={colors.textSecondary} size={16} />
                   </View>
                 </AppButton>
-                <AppButton accessibilityLabel="Clear recent stops" onPress={() => {
+                <AppButton accessibilityLabel="Clear all recent locations" onPress={() => {
                   setRecentsExpanded(false);
                   clearRecentStops(userId);
                 }} size="compact" variant="tertiary">Clear</AppButton>
               </View>
               <ScrollView keyboardShouldPersistTaps="handled" style={{ maxHeight: 200 }}>
                 {recent.map(entry => {
-                  const stop = pins.find(pin => pin.id === entry.id) ?? entry;
+                  const saved = entry.kind === "stop";
+                  const location = saved ? pins.find(pin => pin.id === entry.id) ?? entry : entry.pin;
+                  const label = saved ? displayStopName(location.name) : location.address || location.name;
+                  const detail = saved ? location.address || "FreightIQ stop" : "Address";
                   return (
-                    <Pressable accessibilityRole="button" key={stop.id}
+                    <Pressable accessibilityRole="button" key={saved ? entry.id : `address:${entry.key}`}
+                      accessibilityLabel={saved ? `FreightIQ stop, ${label}, ${location.address ?? ""}` : `Address, ${label}`}
                       style={[styles.recentRow, { borderTopColor: colors.border }]}
-                      onPress={() => selectFreightIqSearchResult(stop)}>
+                      onPress={() => openRecent(entry)}>
+                      <AppIcon name={saved ? "truckFit" : "deliveryZone"}
+                        color={saved ? colors.accentStrong : colors.textSecondary} size={21} />
                       <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={[styles.recentName, { color: colors.textPrimary }]} numberOfLines={1}>
-                          {displayStopName(stop.name)}
+                        <Text style={[styles.recentName, { color: colors.textPrimary }]} numberOfLines={saved ? 1 : 2}>
+                          {label}
                         </Text>
-                        {stop.address ? (
-                          <Text style={[styles.recentMeta, { color: colors.textSecondary }]} numberOfLines={1}>
-                            {displayRouteEndpointAddress(stop.address)}
-                          </Text>
-                        ) : null}
+                        <Text style={[styles.recentMeta, { color: colors.textSecondary }]} numberOfLines={1}>
+                          {detail}
+                        </Text>
                       </View>
                       <AppIcon name="chevronRight" color={colors.textSecondary} size={18} />
                     </Pressable>

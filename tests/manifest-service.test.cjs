@@ -378,7 +378,7 @@ test('choosing the public address over another tenant survives recheck and repea
   t.setSaved([{...t.point, id:'tenant', name:'Another Company'}]);
   const found = await t.out.resolveManifestStop(t.stop, signal);
   assert.equal(found.resolution, undefined);
-  const choices = t.intake.manifestChoicesForStop(found);
+  const choices = t.intake.manifestReviewChoices(found);
   assert.deepEqual(Array.from(choices, c => c.id), ['tenant','provider']);
   const privateStop = t.intake.chooseManifestAddress(found, choices[1]);
   const refreshed = await t.out.resolveManifestStop(privateStop, signal);
@@ -543,4 +543,20 @@ test('another tenant at 620 is optional Intel only, including after recheck', as
   assert.equal(t.intake.manifestSameAddressIntel({...result,resolution:c}).length,0);
   assert.equal(t.intake.manifestSameAddressIntel({...result,excluded:true}).length,0);
  }
+});
+
+test('photo review summary counts outstanding pages and selected stops before showing readiness', () => {
+  const screen = fs.readFileSync('app/import-manifest.tsx', 'utf8');
+  const code = screen.slice(screen.indexOf('function photoNeedsAttention('), screen.indexOf('function photoReviewMessage('));
+  const {importSummary, photoNeedsAttention} = vm.runInNewContext(ts.transpileModule(code, {
+    compilerOptions: {target: ts.ScriptTarget.ES2022},
+  }).outputText + '\n({importSummary, photoNeedsAttention})');
+  const partial = {result: {status: 'partial'}};
+  const pages = [partial, {result: {status: 'complete'}}, {...partial, reviewedPartial: true}];
+  assert.equal(importSummary(9,9,0,pages.filter(photoNeedsAttention).length,''),'9 stops · 1 photo needs review');
+  assert.equal(importSummary(1,2,1,[{}, {result:{status:'unreadable'}}].filter(photoNeedsAttention).length,''),
+    '1 stop selected · 2 photos need review · 1 stop needs attention');
+  assert.equal(importSummary(0,2,0,0,''),'0 stops selected · Select a stop');
+  assert.equal(importSummary(9,9,0,0,'Reading…'),'9 stops · Reading…');
+  assert.equal(importSummary(9,9,0,0,''),'9 stops · Ready to add');
 });

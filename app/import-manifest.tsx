@@ -82,6 +82,34 @@ import {
   resolveManifestStop,
 } from "@/utils/manifest-service";
 
+function photoNeedsAttention(photo: ManifestDraft["photos"][number]) {
+  return !photo.result || (photo.result.status !== "complete" && !photo.reviewedPartial);
+}
+
+function importSummary(selected: number, total: number, unresolved: number, photos: number, progress: string) {
+  const count = `${selected} ${selected === 1 ? "stop" : "stops"}${selected < total ? " selected" : ""}`;
+  if (progress) return `${count} · ${progress}`;
+  const issues = [];
+  if (photos) issues.push(photos === 1 ? "1 photo needs review" : `${photos} photos need review`);
+  if (unresolved) issues.push(unresolved === 1 ? "1 stop needs attention" : `${unresolved} stops need attention`);
+  if (!selected) issues.push("Select a stop");
+  return `${count} · ${issues.join(" · ") || "Ready to add"}`;
+}
+
+function photoReviewMessage(photos: ManifestDraft["photos"]) {
+  const index = photos.findIndex(photoNeedsAttention);
+  if (index < 0) return "";
+  const page = index + 1;
+  switch (photos[index].result?.status) {
+    case "unreadable":
+      return `FreightIQ couldn’t read page ${page}. Replace it with a clearer photo or remove it.`;
+    case "partial":
+      return `Some deliveries may be missing. Compare page ${page} with the stop list, then tap Verify This Page if every delivery is listed.`;
+    default:
+      return `Page ${page} hasn’t been read yet. Open Review Photos and tap Read Remaining Pages.`;
+  }
+}
+
 function unprocessedManifestPages(draft: ManifestDraft) {
   // Only add records not already reviewed, preserving manual merge/split decisions.
   const existingRecords = new Set(
@@ -120,53 +148,41 @@ const manifestPrivacyDetails = [
   },
 ];
 
-function ManifestPrivacy({ compact }: { compact: boolean }) {
+function ManifestPrivacy() {
   const { colors } = useAppTheme();
   const [expanded, setExpanded] = useState(false);
-  const heading = [Typography.sectionTitle, { color: colors.textPrimary }];
   const body = [Typography.body, { color: colors.textSecondary }];
-  const titleRow = (
-    <>
-      <MaterialIcons name="security" size={23} color={colors.accentStrong} />
-      <Text accessibilityRole={compact ? undefined : "header"} style={[...heading, { flexShrink: 1 }]}>
-        Your Manifest &amp; Privacy
-      </Text>
-    </>
-  );
   return (
-    <AppCard clipContent={compact} contentStyle={compact ? undefined : styles.privacyCard}>
-      {!compact ? (
-        <>
-          <View style={styles.privacyHeading}>{titleRow}</View>
+    <View>
+      <AppButton
+        size="compact"
+        variant="tertiary"
+        accessibilityLabel="Your Manifest & Privacy"
+        accessibilityState={{ expanded }}
+        style={styles.privacyLink}
+        onPress={() => setExpanded(value => !value)}
+      >
+        <MaterialIcons name="security" size={19} color={colors.accentStrong} />
+        <Text style={[styles.name, { color: colors.accentStrong, flexShrink: 1 }]}>
+          Your Manifest &amp; Privacy
+        </Text>
+        <MaterialIcons name={expanded ? "expand-less" : "expand-more"} size={20} color={colors.accentStrong} />
+      </AppButton>
+      {expanded ? (
+        <View style={{ gap: 12 }}>
           <Text style={body}>
             FreightIQ reads your manifest to find delivery stops. We don’t archive manifest photos on our servers or show them to other drivers.
           </Text>
           <Text style={body}>You review and approve the stops before adding them to your route.</Text>
-        </>
-      ) : null}
-      <AppButton
-        size="compact"
-        variant="tertiary"
-        accessibilityLabel={compact ? "Your Manifest & Privacy" : undefined}
-        accessibilityState={{ expanded }}
-        style={compact ? styles.compactPrivacy : styles.privacyLink}
-        onPress={() => setExpanded(value => !value)}
-      >
-        {compact ? titleRow : (
-          <Text style={[styles.name, { color: colors.accentStrong, flexShrink: 1 }]}>
-            {expanded ? "Hide privacy details" : "How we protect your information"}
-          </Text>
-        )}
-        <MaterialIcons name={expanded ? "expand-less" : "expand-more"} size={22}
-          style={compact ? styles.privacyChevron : undefined} color={colors.accentStrong} />
-      </AppButton>
-      {expanded ? manifestPrivacyDetails.map(({ title, body: detail }) => (
-        <View key={title} style={[styles.privacySection, compact && styles.compactPrivacySection, { borderTopColor: colors.border }]}>
-          <Text accessibilityRole="header" style={heading}>{title}</Text>
-          <Text style={body}>{detail}</Text>
+          {manifestPrivacyDetails.map(({ title, body: detail }) => (
+            <View key={title} style={[styles.privacySection, { borderTopColor: colors.border }]}>
+              <Text accessibilityRole="header" style={[Typography.sectionTitle, { color: colors.textPrimary }]}>{title}</Text>
+              <Text style={body}>{detail}</Text>
+            </View>
+          ))}
         </View>
-      )) : null}
-    </AppCard>
+      ) : null}
+    </View>
   );
 }
 
@@ -550,9 +566,25 @@ export default function ImportManifest() {
         selectManifestMatch(stop, [...stop.candidates, resolution])?.id !== resolution.id);
   }
   const unresolved = selected.filter(stopNeedsAttention);
-  const pagesNeedAttention = draft?.photos.some(
-    (p) => !p.result || (p.result.status !== "complete" && !p.reviewedPartial),
-  );
+  const photoMessage = draft ? photoReviewMessage(draft.photos) : "";
+  const pagesNeedAttention = Boolean(photoMessage);
+  const canRecheck = draft?.stops.some(canRecheckStop);
+  function reviewMessage() {
+    if (busy) return busy;
+    if (findingMatches) return "Finding saved stops and addresses…";
+    if (photoMessage) return photoMessage;
+    if (!selected.length) return "Include at least one stop to add it to your route.";
+    if (unresolved.length) {
+      const first = selected.indexOf(unresolved[0]) + 1;
+      return unresolved.length === 1
+        ? `Open stop ${first} to check its details.`
+        : `${unresolved.length} stops need attention. Start with stop ${first}.`;
+    }
+    if (selected.length === 1) return "1 stop is ready to add.";
+    return selected.length === draft?.stops.length
+      ? `All ${selected.length} stops are ready to add.`
+      : `${selected.length} selected stops are ready to add.`;
+  }
   const hasUnreadPhotos = draft?.photos.some(photo => !photo.result);
   const hasUnprocessedRecords = draft && unprocessedManifestPages(draft).some(page => page.shipments.length);
   function chooseImportAction() {
@@ -603,7 +635,7 @@ export default function ImportManifest() {
       if (
         !ready.length ||
         ready.some(stopNeedsAttention) ||
-        d.photos.some((p) => !p.result || (p.result.status !== "complete" && !p.reviewedPartial))
+        d.photos.some(photoNeedsAttention)
       )
         throw new Error("Resolve or exclude the remaining entries first.");
       const result = await addManifest(
@@ -659,7 +691,10 @@ export default function ImportManifest() {
         onLayout={reveal.onLayout} onScroll={reveal.onScroll} onScrollBeginDrag={reveal.cancel} scrollEventThrottle={16}>
         <Text accessibilityRole="header" style={[Typography.screenTitle, text]}>Import Manifest</Text>
         {allowed === true && userId && draft?.userId === userId ? (
-          <MonthlyUsage userId={userId} feature="manifest" identity={draft.id} refreshKey={error || ""} />
+          <>
+            <ManifestPrivacy key={draft.id} />
+            <MonthlyUsage userId={userId} feature="manifest" identity={draft.id} refreshKey={error || ""} />
+          </>
         ) : null}
         {error ? (
           <Text accessibilityRole="alert" style={{ color: colors.danger }}>
@@ -686,7 +721,12 @@ export default function ImportManifest() {
             {draft.stops.length ? (
               <View style={styles.summary}>
                 <View style={{ flex: 1, gap: 4 }} accessibilityLiveRegion="polite">
-                  <Text style={muted}>{findingMatches ? `${draft.stops.length} stops read` : `${draft.stops.length} stops · ${unresolved.length} need attention`}</Text>
+                  <Text style={muted}>
+                    {findingMatches ? `${draft.stops.length} ${draft.stops.length === 1 ? "stop" : "stops"} read` :
+                      importSummary(selected.length, draft.stops.length, unresolved.length,
+                        draft.photos.filter(photoNeedsAttention).length,
+                        busy || (hasUnprocessedRecords ? "Resume import" : ""))}
+                  </Text>
                   {findingMatches ? <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                     <ActivityIndicator size="small" color={colors.accentStrong} />
                     <Text style={[muted, { flex: 1 }]}>Finding saved stops and addresses…</Text>
@@ -695,6 +735,7 @@ export default function ImportManifest() {
                 <AppButton
                   size="compact"
                   variant="tertiary"
+                  accessibilityState={{ expanded: showPages }}
                   onPress={() => setShowPages(!showPages)}
                 >
                   {showPages ? "Hide photos" : "Photos"}
@@ -703,25 +744,9 @@ export default function ImportManifest() {
             ) : null}
             {!draft.stops.length || showPages ? (
               <>
-                <Text style={muted}>
-                  Take or choose a clear photo of each manifest page.
-                </Text>
-                <View style={[styles.actions, { justifyContent: "center" }]}>
-                  <AppButton
-                    size="compact"
-                    variant="secondary"
-                    accessibilityLabel="Add Manifest Photos"
-                    disabled={!!busy}
-                    style={[styles.utilityAction, !busy && { borderColor: colors.accentStrong }]}
-                    onPress={openPhotoSources}
-                  >
-                    <AppIcon name="add" size={20} color={busy ? colors.disabled : colors.accentStrong} />
-                    <Text style={{ color: busy ? colors.disabled : colors.textPrimary, fontWeight: "600" }}>
-                      Add Manifest Photos
-                    </Text>
-                  </AppButton>
-                </View>
-                <ManifestPrivacy key={draft.photos.length ? "compact" : "full"} compact={draft.photos.length > 0} />
+                {!draft.photos.length && !draft.stops.length ? (
+                  <Text style={muted}>Take or choose a clear photo of each manifest page.</Text>
+                ) : null}
                 {draft.photos.map((p, index) => (
                   <View key={p.id} style={[styles.card, styles.photoCard, { borderColor: colors.border }]}>
                     <View style={styles.photoRow}>
@@ -731,6 +756,21 @@ export default function ImportManifest() {
                       >
                         <ManifestPageImage userId={draft.userId} photo={p} style={styles.thumb} thumbnail />
                       </Pressable>
+                      <View style={styles.cardSummaryCopy}>
+                        <Text style={[styles.name, text]}>Page {index + 1}</Text>
+                        {p.result && p.result.status !== "unreadable" ? (
+                          <Text style={muted}>{p.result.shipments.length} {p.result.shipments.length === 1 ? "shipment" : "shipments"}</Text>
+                        ) : null}
+                        {p.error || p.result?.status === "unreadable" ? (
+                          <Text style={{ color: colors.danger }}>Unable to read photo</Text>
+                        ) : !p.result ? (
+                          <Text style={muted}>Awaiting scan</Text>
+                        ) : p.result.status === "partial" && !p.reviewedPartial ? (
+                          <Text style={{ color: colors.accentStrong }}>Review required</Text>
+                        ) : (
+                          <Text style={{ color: colors.success }}>{p.reviewedPartial ? "Page verified" : "Page read"}</Text>
+                        )}
+                      </View>
                       <AppButton
                         size="icon"
                         accessibilityLabel={`Remove photo for page ${index + 1}`}
@@ -762,26 +802,16 @@ export default function ImportManifest() {
                         <AppIcon name="delete" size={22} color={busy ? colors.disabled : colors.danger} />
                       </AppButton>
                     </View>
-                    <Text style={text}>
-                      Page {index + 1}
-                      {p.result ? ` · ${p.result.shipments.length} shipment records` : ""}
-                    </Text>
-                    {p.error ? <Text style={{ color: colors.danger }}>{p.error}</Text> : null}
-                    {p.result?.status !== "complete" && p.result ? (
-                      <Text style={{ color: p.result.status === "partial" && p.reviewedPartial ? colors.accentStrong : colors.danger }}>
-                        {p.result.status === "partial"
-                          ? p.reviewedPartial
-                            ? "Page reviewed."
-                            : "The scan flagged this photo for review. If every delivery is listed, verify below."
-                          : "This page could not be read. Replace it with a clearer photo or remove it."}
-                      </Text>
+                    {p.error ? <Text style={[styles.reviewMessage, { color: colors.danger }]}>{p.error}</Text> : null}
+                    {p.result?.status === "unreadable" ? (
+                      <Text style={[muted, styles.reviewMessage]}>Replace this photo with a clearer one or remove it.</Text>
                     ) : null}
-                    <View style={styles.actions}>
-                      {p.result?.status === "partial" && !p.reviewedPartial ? (
+                    {p.result?.status === "partial" && !p.reviewedPartial ? (
+                      <>
+                        <Text style={[muted, styles.reviewMessage]}>Check that every delivery on this page is listed below.</Text>
                         <AppButton
-                          variant="secondary"
                           size="compact"
-                          style={styles.utilityAction}
+                          style={styles.reviewAction}
                           disabled={!!busy}
                           onPress={() =>
                             Alert.alert(
@@ -812,10 +842,25 @@ export default function ImportManifest() {
                         >
                           Verify This Page
                         </AppButton>
-                      ) : null}
-                    </View>
+                      </>
+                    ) : null}
                   </View>
                 ))}
+                <View style={[styles.actions, { justifyContent: "center" }]}>
+                  <AppButton
+                    size="compact"
+                    variant="secondary"
+                    accessibilityLabel="Add Manifest Photos"
+                    disabled={!!busy}
+                    style={[styles.utilityAction, !busy && { borderColor: colors.accentStrong }]}
+                    onPress={openPhotoSources}
+                  >
+                    <AppIcon name="add" size={20} color={busy ? colors.disabled : colors.accentStrong} />
+                    <Text style={{ color: busy ? colors.disabled : colors.textPrimary, fontWeight: "600" }}>
+                      Add Manifest Photos
+                    </Text>
+                  </AppButton>
+                </View>
                 {hasUnreadPhotos || hasUnprocessedRecords ? (
                   <AppButton
                     size="compact"
@@ -951,10 +996,11 @@ export default function ImportManifest() {
                                 ) : null}
                                 {!c.freightIqStop || c.name?.trim() ? (
                                   <Text style={[text, { fontWeight: "600" }]}>
-                                    {c.freightIqStop ? c.name : "Address match"}
+                                    {c.freightIqStop ? c.name : c.locationOnly ? "Use location only" : "Address match"}
                                   </Text>
                                 ) : null}
                                 <Text style={muted}>{manifestChoiceAddress(c)}</Text>
+                                {c.locationOnly ? <Text style={muted}>Use the saved pin without its Stop Intel.</Text> : null}
                                 {warning ? (
                                   <Text style={[styles.summaryStatus, { color: colors.accentStrong }]}>{warning}</Text>
                                 ) : null}
@@ -1031,32 +1077,16 @@ export default function ImportManifest() {
               </View>
               );
             })}
-            <View style={styles.utilityActions}>
-              {draft.stops.length ? (
-                <AppButton variant="secondary" size="compact" style={styles.utilityAction}
-                  disabled={!!busy || !draft.stops.some(canRecheckStop)} onPress={() => void recheckUnresolvedStops()}>
-                  Recheck Stop List
-                </AppButton>
-              ) : null}
-            </View>
             {draft.stops.length ? (
               <>
-                <Text accessibilityLiveRegion="polite" style={muted}>
-                  {busy || (findingMatches
-                    ? "Finding saved stops and addresses…"
-                    : !selected.length
-                      ? "Include at least one stop to add it to your route."
-                      : unresolved.length
-                        ? `${unresolved.length} selected entries still need attention.`
-                        : pagesNeedAttention
-                          ? "Review the source photos before adding these stops."
-                          : "Selected stops are ready.")}
+                <Text accessibilityLiveRegion="polite" style={[muted, styles.reviewMessage]}>
+                  {reviewMessage()}
                 </Text>
                 {pagesNeedAttention ? (
                   <AppButton
                     variant="secondary"
                     size="compact"
-                    style={[styles.utilityAction, { alignSelf: "center" }]}
+                    style={[styles.reviewAction, !busy && { borderColor: colors.accentStrong }]}
                     disabled={!!busy}
                     onPress={() => {
                       setShowPages(true);
@@ -1066,9 +1096,20 @@ export default function ImportManifest() {
                     Review Photos
                   </AppButton>
                 ) : null}
+                {canRecheck ? (
+                  <AppButton
+                    variant="secondary"
+                    size="compact"
+                    style={styles.reviewAction}
+                    disabled={!!busy}
+                    onPress={() => void recheckUnresolvedStops()}
+                  >
+                    Recheck Stop List
+                  </AppButton>
+                ) : null}
                 <AppButton
                   size="compact"
-                  style={[styles.utilityAction, { alignSelf: "center" }]}
+                  style={styles.reviewAction}
                   disabled={
                     !!busy || !selected.length || !!unresolved.length || !!pagesNeedAttention
                   }
@@ -1085,7 +1126,7 @@ export default function ImportManifest() {
                 size="compact"
                 variant="secondary"
                 disabled={!canRemoveImport}
-                style={{ alignSelf: "center", borderRadius: 22, borderColor: canRemoveImport ? colors.danger : colors.border }}
+                style={[styles.reviewAction, styles.removeImport, canRemoveImport && { borderColor: colors.danger }]}
                 textStyle={canRemoveImport ? { color: colors.danger } : undefined}
                 onPress={() => {
                   if (!canRemoveImport) return;
@@ -1418,11 +1459,6 @@ export default function ImportManifest() {
 }
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  privacyCard: { padding: 16, gap: 10 },
-  privacyHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
-  compactPrivacy: { alignSelf: "stretch", justifyContent: "flex-start", paddingHorizontal: 16, paddingVertical: 14, gap: 8 },
-  privacyChevron: { marginLeft: "auto" },
-  compactPrivacySection: { marginHorizontal: 16, paddingBottom: 12 },
   privacyLink: { alignSelf: "flex-start", paddingHorizontal: 0 },
   privacySection: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 12, gap: 4 },
   editHeader: { minHeight: 69 },
@@ -1467,7 +1503,9 @@ const styles = StyleSheet.create({
   suggestionRow: { borderTopWidth: StyleSheet.hairlineWidth },
   cardDetails: { borderTopWidth: StyleSheet.hairlineWidth, padding: 14, gap: 10 },
   summaryStatus: { fontSize: 12, lineHeight: 16, fontWeight: "600" },
-  utilityActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 4, marginTop: 4 },
+  reviewMessage: { textAlign: "center" },
+  reviewAction: { alignSelf: "center", maxWidth: "100%", borderRadius: 22 },
+  removeImport: { marginTop: 14 },
   utilityAction: { borderRadius: 22, flexShrink: 1 },
   photoCard: { padding: 12, gap: 8 },
   photoRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },

@@ -48,6 +48,7 @@ export type ManifestCandidate = {
   directionReviewRequired?: boolean;
   numberReviewRequired?: boolean;
   driverConfirmed?: boolean;
+  locationOnly?: boolean;
 };
 export type ManifestStop = {
   id: string;
@@ -775,6 +776,24 @@ export function manifestReviewChoices(stop: ManifestStop): ManifestCandidate[] {
   const choices = manifestChoicesForStop(stop);
   const saved = choices.filter(c => c.freightIqStop).map(pin => ({ pin, address: manifestCandidateAddress(pin) }));
   if (!saved.length) return choices;
+  // The same building can house different businesses. Keep the independent
+  // address visible even when a saved entrance has identical coordinates.
+  if (saved.some(({ pin }) => !manifestNamesCompatible(stop.name, pin.name))) {
+    if (choices.length !== 1 || manifestNeedsReview(stop) || manifestNameNeedsReview(stop)) return choices;
+    const { pin, address } = saved[0];
+    // Without a map result, offer only an unambiguous exact address. Never
+    // transfer the tenant's identity or imply a separate lookup succeeded.
+    if (!address || !validManifestCoordinate(pin) || !/^\d/.test(address.street) ||
+        address.street !== normalizeManifestStreet(stop.street) ||
+        manifestTown(address.city) !== manifestTown(stop.city) ||
+        address.region !== normalizeManifestRegion(stop.state) ||
+        (stop.postalCode && manifestPostalCode(address.postalCode) !== manifestPostalCode(stop.postalCode)) ||
+        manifestCandidateTownNote(stop, pin)) return choices;
+    return [...choices, {
+      id: `location:${stop.id}`, name: "", address: manifestAddress(stop),
+      lat: pin.lat, lng: pin.lng, freightIqStop: false, locationOnly: true,
+    }];
+  }
   return choices.filter(candidate => {
     if (candidate.freightIqStop) return true;
     const address = manifestCandidateAddress(candidate);

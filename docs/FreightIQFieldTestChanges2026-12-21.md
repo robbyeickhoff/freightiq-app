@@ -2,7 +2,48 @@
 
 Keep today’s working route intact. Use a separate test import when parked. Record the build number and result for each phone as checks are completed.
 
+## December 29 · Map Recents
+
+| Check on an updated build | iPhone | Pixel |
+| --- | --- | --- |
+| Check Map and Add Stop. Confirm only All, Stops, Cities and Drivers appear and try a search in each. Typing without choosing a result adds nothing. | Pending | Pending |
+| Open a street address and a saved business at the same address. Under All, check the pin and truck icons. Reopen the address and confirm the original map pin without business Intel. Reopen the saved stop and check its Intel. | Pending | Pending |
+| Stops shows only saved entries. Cities and Drivers hide Recents. Reopen an item to move it to the top without duplication. The 11th distinct location replaces the oldest. | Pending | Pending |
+| Switch apps and return with the session still running. Check the list survives. Check account separation and Clear. Add an entry, fully close FreightIQ and reopen to confirm an empty list. | Pending | Pending |
+
+## December 29 · Import review actions
+
+| Check on an updated build | iPhone | Pixel |
+| --- | --- | --- |
+| Expand Your Manifest & Privacy under the title before adding photos and during review. Check all details. Cancel upload consent and confirm no upload starts. | Pending | Pending |
+| Check the introductory tip on a fresh import. During review, photos come first with the gold-outline Add Manifest Photos below. Open a thumbnail and cancel photo removal. | Pending | Pending |
+| Check page number, 1 shipment and multiple shipments beside thumbnails at normal and large text sizes. Confirm Page read for complete scans and red Unable to read photo with recovery instructions for unreadable ones. | Pending | Pending |
+| For amber Review required, cancel the centered orange Verify This Page confirmation. The page must still need review. Confirm, reopen Photos and check green Page verified. | Pending | Pending |
+| Check the top summary for 9 stops and 1 photo needing review, multiple photos, simultaneous stop issues, excluded stops and a scan in progress. Ready to add appears only after required checks pass with stops selected. | Pending | Pending |
+| A partial scan identifies the page above the gold-outline Review Photos button. Open it, compare deliveries and verify the page. Add stays disabled until all required checks pass. | Pending | Pending |
+| Unreadable and unread pages give different instructions. When several pages need review, resolving one updates the next page number. | Pending | Pending |
+| With photo and stop issues together, photo guidance comes first. After review, confirm the first stop number needing attention. Recheck Stop List appears only for stops eligible for another lookup. | Pending | Pending |
+| Confirm the ready count for one, several and excluded stops. With no stops selected, Add stays disabled. When ready, only the filled orange Add to Today’s Route and red-outline Remove Import remain at the bottom. | Pending | Pending |
+| At normal and large text sizes, check centered instructions, readable labels and twice the usual gap above Remove Import. It scrolls with the list. Cancel removal and check that the draft stays intact. | Pending | Pending |
+
+## December 29 · Different businesses at one address
+
+Reported on iPhone 117. The fix requires updated builds. Run each check separately.
+
+| Check | iPhone | Pixel |
+| --- | --- | --- |
+| Gold Mountain Gallery at 135 W Colorado Ave shows Tribe Interior Design and Address match when the map returns that address. Neither is preselected. | Pending | Pending |
+| Choose Address match, reopen the draft and add to Today’s Route. Verify the gallery name and location, with no Tribe Stop Intel attached. | Pending | Pending |
+| With no map result and one exact saved address, select Use location only. Confirm the saved pin is used without linking its business or changing the saved record. | Pending | Pending |
+| 300 Mahoney Dr keeps its address option and the saved stop's direction and unit warning. Without a map result, do not offer the mismatched unit as an exact pin. | Pending | Pending |
+| A single matching business and address still resolves normally. | Pending | Pending |
+
 ## Live navigation display · Both phones in progress
+
+- [x] December 29 · iPhone 117 field feedback. Driver approved the inset speed limit sign.
+- [x] Larger compass · Local unsigned iOS build and Android debug Kotlin compilation passed. Direction helpers passed all eight headings, boundaries, wraparound and invalid or low-speed readings.
+- [ ] Updated iPhone · Check the new compass against step 2 below.
+- [ ] Updated Pixel · Check the new compass against step 2 below.
 
 - [x] Local iOS build and Android Kotlin compilation passed. Both compass helpers passed all eight directions, half-sector boundaries, north wraparound, invalid fixes and low speeds.
 - [x] December 29 · iPhone Dev 1.0.2 (7). GJ preview and live guidance opened. The 05:27 screenshot shows the amber pin and NEXT STOP label with the full address in white on navy between the arrival card and the next turn. No clipping on this single-line example.
@@ -20,7 +61,7 @@ Keep today’s working route intact. Use a separate test import when parked. Rec
 For each phone, record results individually. Use a test route with multiple stops.
 
 1. Check a posted limit for an even white rim around the inset rounded black line. Verify the current speed remains legible with and without a posted limit.
-2. Check the heading against a known direction of travel in both map modes. East should display E in either mode. Confirm the orientation button still works, the compass clears below about 3.4 mph or after five seconds without a fresh fix, and it returns on movement with a valid course.
+2. Check the heading against a known direction of travel in both map modes. East should display E in either mode. Check the slightly larger compass at the top of the right-hand controls. Confirm the letters are upright, tick marks are clear, and the other controls remain aligned without overlap. Tap to switch modes. North-up should keep the red tip at the top. Heading-up while traveling east should place it at the left. Watch for smooth movement through north. Below about 3.4 mph or after five seconds without a fresh fix, the letters should change to a dash and the button should still work. Check that the heading returns when moving.
 3. While parked, expand directions and scroll beyond arrival. Check the FreightIQ orange (#F39A3F) pin and NEXT STOP label, white address wrapping and correct first maneuver and distance for the next leg. Check the final stop has no extra divider. Collapse and reopen, then check the updated list after advancing a stop.
 
 ## Home Base return · Empty Today’s Route · Field checks pending

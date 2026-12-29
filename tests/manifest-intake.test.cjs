@@ -530,7 +530,7 @@ test('review shows Mountain Lodge once with a short address and keeps the origin
  assert.equal(stop.candidates.length,2);
  assert.equal(stop.resolution,undefined);
  const tenant={...saved,id:'tenant',name:'Other Business'};
- assert.deepEqual(Array.from(m.manifestReviewChoices({...stop,candidates:[saved,tenant,point]}),c=>c.id),['lodge','tenant']);
+ assert.deepEqual(Array.from(m.manifestReviewChoices({...stop,candidates:[saved,tenant,point]}),c=>c.id),['lodge','tenant','public']);
  const mailingTown={...point,address:'457 Mountain Village Blvd, Telluride, CO 81435',city:'Telluride'};
  assert.deepEqual(Array.from(m.manifestReviewChoices({...stop,candidates:[saved,mailingTown]}),c=>c.id),['lodge']);
  for(const address of ['457 Mountain Village Blvd, Mountain Village, CO 81436','457 Mountain Village Blvd Unit 2, Mountain Village, CO 81435']){
@@ -548,7 +548,7 @@ test('public directional choices remain separate and use compact addresses',()=>
  assert.equal(m.manifestCandidateTownNote(stop,choices[1]),'Different street direction');
 });
 
-test('Shumway shows The Peaks once across city labels and still requires confirmation', () => {
+test('Shumway keeps the address alongside The Peaks across city labels', () => {
  const stop = m.groupManifestPages([page('shumway', [shipment({consigneeName:'SHUMWAY CONSTRUCTION',
    streetAddress:'136 COUNTRY CLUB DR.',city:'Telluride',postalCode:'81435'})])])[0];
  const saved = {id:'peaks',name:'The Peaks Resort and Spa',city:'Mountain Village',state_code:'CO',
@@ -558,11 +558,11 @@ test('Shumway shows The Peaks once across city labels and still requires confirm
    address:'136 Country Club Dr, Telluride, CO 81435',localityVerified:true,lat:37.9408};
  stop.candidates = [saved,point];
  const ids = (...candidates) => Array.from(m.manifestReviewChoices({...stop,candidates}), c=>c.id);
- assert.deepEqual(ids(saved,point),['peaks']);
+ assert.deepEqual(ids(saved,point),['peaks','public']);
  assert.equal(m.manifestCandidateTownNote(stop,saved),'Verify city');
  assert.equal(stop.resolution,undefined);
  assert.equal(m.manifestChoicesForStop(stop).length,2);
- assert.deepEqual(ids(saved,{...saved,id:'tenant',name:'Another tenant'},point),['peaks','tenant']);
+ assert.deepEqual(ids(saved,{...saved,id:'tenant',name:'Another tenant'},point),['peaks','tenant','public']);
  for (const change of [
    {lat:37.941}, {lng:-107.852},
    {address:'136 Country Club Dr, Telluride, CO'},
@@ -589,7 +589,7 @@ test('Todd spelling variants suggest once, preserving all three shipments on eit
  const left = {...first,candidates:[storage,{...storage,id:'left-only'}]};
  const right = {...second,candidates:[{...storage}, {...storage,id:'right-only'}]};
  const [combined] = m.mergeSelectedManifestStops([left,right],left.id,right.id);
- assert.deepEqual(Array.from(m.manifestReviewChoices(combined),c=>c.id),['same']);
+ assert.deepEqual(Array.from(m.manifestReviewChoices(combined),c=>c.id),['same','location:'+combined.id]);
  assert.equal(combined.resolution,undefined);
  assert.equal(combined.confirmedSavedStop,undefined);
  assert.equal(combined.reviewed,false);
@@ -616,4 +616,33 @@ test('Todd spelling variants suggest once, preserving all three shipments on eit
  }
  assert.equal(m.manifestDuplicateSuggestions([{...first,resolution:saved},{...second,resolution:{...saved,id:'other'}}]).size,0);
  assert.equal(m.manifestDuplicateSuggestions([first,{...second,name:'Todd Pasternac'}]).size,1);
+});
+
+test('Gold Mountain keeps its own address and name when Tribe shares the pin', () => {
+  const stop = m.groupManifestPages([page('gallery',[shipment({consigneeName:'GOLD MOUNTAIN GALLERY',
+    streetAddress:'135 W COLORADO AVE',city:'Telluride',postalCode:'81435'})])])[0];
+  const saved = {id:'tribe',name:'Tribe Interior Design',address:'135 W Colorado Ave, Telluride, CO 81435',
+    lat:37.94,lng:-107.81,freightIqStop:true};
+  const point = {...saved,id:'map',name:'',freightIqStop:false};
+  for (const candidates of [[saved,point],[saved]]) {
+    const draft = {...stop,candidates};
+    const choices = m.manifestReviewChoices(draft);
+    assert.equal(choices.length,2);
+    assert.equal(choices[0],saved);
+    assert.equal(choices[1].id,candidates.length === 2 ? 'map' : 'location:'+stop.id);
+    const chosen = m.chooseManifestAddress(draft,choices[1]);
+    assert.equal(chosen.name,stop.name);
+    assert.equal(chosen.resolution.freightIqStop,false);
+    assert.equal(chosen.confirmedSavedStop,undefined);
+    assert.equal(chosen.resolution.driverConfirmed,true);
+    assert.equal(draft.resolution,undefined);
+  }
+  for (const address of ['135 W Colorado Ave Unit B, Telluride, CO 81435','135 E Colorado Ave, Telluride, CO 81435',
+    '135 W Colorado Ave, Telluride, CO 81436']) {
+    assert.ok(m.manifestReviewChoices({...stop,candidates:[{...saved,address}]}).every(c=>c.freightIqStop));
+  }
+  const mahoney = {...stop,street:'300 MAHONEY DR',candidates:[
+    {...saved,id:'festival',address:'300 S Mahoney Dr, Unit 3C, Telluride, CO 81435',name:'Telluride Film Festival'},
+    {...point,address:'300 Mahoney Dr, Telluride, CO 81435'}]};
+  assert.deepEqual(Array.from(m.manifestReviewChoices(mahoney),c=>c.id),['festival','map']);
 });

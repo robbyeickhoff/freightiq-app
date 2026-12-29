@@ -185,6 +185,86 @@ private fun travelDirection(bearing: Double?, speed: Double): String? {
   return listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[((bearing + 22.5) / 45).toInt() % 8]
 }
 
+private class NavigationCompassButton(context: Context) : Button(context) {
+  private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.25f }
+  private val arrow = Path().apply {
+    moveTo(0f, -29f)
+    lineTo(5f, -19f)
+    lineTo(-5f, -19f)
+    close()
+  }
+  private var angle = 0f
+  private var target: Float? = null
+  private var motion: android.animation.ValueAnimator? = null
+  private var mode = ""
+
+  init {
+    gravity = Gravity.CENTER
+    setPadding(0, 0, 0, 0)
+    includeFontPadding = false
+    setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 18f)
+    setTypeface(Typeface.DEFAULT_BOLD)
+    setTextColor(Color.WHITE)
+    background = GradientDrawable().apply {
+      shape = GradientDrawable.OVAL
+      setColor(Color.rgb(34, 54, 77))
+    }
+    showDirection(null)
+  }
+
+  fun showDirection(direction: String?) {
+    val label = direction ?: "–"
+    if (text.toString() != label) text = label
+    contentDescription = (direction?.let { "Travel direction, $it" } ?: "Direction unavailable") + ". " + mode
+  }
+
+  fun showMode(headingUp: Boolean) {
+    mode = if (headingUp) "Heading up. Switch to north up" else "North up. Switch to heading up"
+    showDirection(text.toString().takeUnless { it == "–" })
+  }
+
+  fun pointNorth(bearing: Double) {
+    if (!bearing.isFinite()) return
+    val next = -bearing.toFloat()
+    if (target == next) return
+    motion?.cancel()
+    val first = target == null
+    target = next
+    if (first) {
+      angle = next
+      invalidate()
+      return
+    }
+    // Take the shorter arc even when the map crosses north.
+    val delta = Math.IEEEremainder((next - angle).toDouble(), 360.0).toFloat()
+    motion = android.animation.ValueAnimator.ofFloat(angle, angle + delta).apply {
+      duration = 180
+      addUpdateListener {
+        angle = it.animatedValue as Float
+        invalidate()
+      }
+      start()
+    }
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    super.onDraw(canvas)
+    canvas.save()
+    canvas.translate(width / 2f, height / 2f)
+    canvas.scale(width / 60f, height / 60f)
+    ink.color = Color.argb(217, 255, 255, 255)
+    repeat(32) { i ->
+      val length = when { i % 8 == 0 -> 6f; i % 4 == 0 -> 4f; else -> 2.5f }
+      canvas.drawLine(0f, -27f, 0f, -27f + length, ink)
+      canvas.rotate(11.25f)
+    }
+    canvas.rotate(angle)
+    ink.color = Color.rgb(255, 74, 69)
+    canvas.drawPath(arrow, ink)
+    canvas.restore()
+  }
+}
+
 class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   ExpoView(context, appContext) {
   override val shouldUseAndroidLayout = true
@@ -264,30 +344,14 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     visibility = GONE
   }
-  private val travelCompass = TextView(context).apply {
-    gravity = Gravity.CENTER
-    textSize = 16f
-    setTextColor(Color.WHITE)
-    setTypeface(typeface, Typeface.BOLD)
-    background = GradientDrawable().apply {
-      shape = GradientDrawable.OVAL
-      setColor(Color.rgb(26, 43, 61))
-      setStroke(dp(1), currentSpeedValue.currentTextColor)
-    }
-    visibility = GONE
-  }
   private val speedDisplay = LinearLayout(context).apply {
     orientation = LinearLayout.HORIZONTAL
     addView(speedLimitBadge, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
     addView(currentSpeedBadge, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
-    addView(travelCompass, LinearLayout.LayoutParams(dp(38), dp(38)).apply {
-      gravity = Gravity.CENTER_VERTICAL
-      marginStart = dp(5)
-    })
   }
   private val hideCurrentSpeed = Runnable {
     currentSpeedBadge.visibility = GONE
-    travelCompass.visibility = GONE
+    orientationButton.showDirection(null)
   }
 
   private fun updateCurrentSpeed(location: Location?, unit: SpeedUnit, hasLimit: Boolean) {
@@ -298,10 +362,7 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
       hideCurrentSpeed.run()
       return
     }
-    val direction = travelDirection(location.bearing, metersPerSecond)
-    travelCompass.text = direction
-    travelCompass.contentDescription = direction?.let { "Travel direction, $it" }
-    travelCompass.visibility = if (direction == null) GONE else VISIBLE
+    orientationButton.showDirection(travelDirection(location.bearing, metersPerSecond))
     val usesKilometers = unit != SpeedUnit.MILES_PER_HOUR
     val multiplier = if (usesKilometers) 3.6 else 2.236936
     val speed = kotlin.math.round(metersPerSecond * multiplier).toInt()
@@ -471,17 +532,15 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     map.mapboxMap.setCamera(camera.build())
   }
 
-  private val orientationButton = mapButton("↑", "Map orientation") {
-    headingUp = !headingUp
-    preferences.edit().putBoolean("headingUp", headingUp).apply()
-    updateOrientationButton()
-    if (following) updateFollowingCamera()
-  }
-
-  private fun updateOrientationButton() {
-    orientationButton.text = if (headingUp) "↑" else "N"
-    orientationButton.contentDescription =
-      if (headingUp) "Heading up. Switch to north up" else "North up. Switch to heading up"
+  private var compassSubscription: com.mapbox.common.Cancelable? = null
+  private val orientationButton = NavigationCompassButton(context).apply {
+    showMode(headingUp)
+    setOnClickListener {
+      headingUp = !headingUp
+      preferences.edit().putBoolean("headingUp", headingUp).apply()
+      showMode(headingUp)
+      if (following) updateFollowingCamera()
+    }
   }
   private var lastPosition: Point? = null
   private var routePoints: List<Point> = emptyList()
@@ -1052,8 +1111,8 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     }
     tools.apply {
       orientation = LinearLayout.VERTICAL
-      updateOrientationButton()
-      addView(orientationButton, LinearLayout.LayoutParams(dp(52), dp(52)).apply { bottomMargin = dp(8) })
+      gravity = Gravity.CENTER_HORIZONTAL
+      addView(orientationButton, LinearLayout.LayoutParams(dp(60), dp(60)).apply { bottomMargin = dp(8) })
       addView(overview, LinearLayout.LayoutParams(dp(52), dp(52)))
       addView(mapButton("⚑", "Report a condition") {
         activeRequest?.let { emit(it, "reportCondition") }
@@ -1146,10 +1205,16 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
+    orientationButton.pointNorth(map.mapboxMap.cameraState.bearing)
+    compassSubscription = map.mapboxMap.subscribeCameraChanged {
+      orientationButton.pointNorth(it.cameraState.bearing)
+    }
     request?.let(::start)
   }
 
   override fun onDetachedFromWindow() {
+    compassSubscription?.cancel()
+    compassSubscription = null
     stop()
     super.onDetachedFromWindow()
   }

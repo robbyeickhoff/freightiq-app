@@ -368,6 +368,64 @@ private func travelDirection(course: Double, speed: Double) -> String? {
   return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Int((course + 22.5) / 45) % 8]
 }
 
+private final class NavigationCompassButton: UIButton {
+  private let marker = UIView()
+  private var bearing: Double?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    titleLabel?.font = .boldSystemFont(ofSize: 18)
+    setTitleColor(.white, for: .normal)
+    showDirection(nil)
+    let ticks = UIBezierPath()
+    for index in 0..<32 {
+      let angle = CGFloat(index) * .pi / 16
+      let length: CGFloat = index.isMultiple(of: 8) ? 6 : (index.isMultiple(of: 4) ? 4 : 2.5)
+      func point(_ radius: CGFloat) -> CGPoint {
+        CGPoint(x: 30 + sin(angle) * radius, y: 30 - cos(angle) * radius)
+      }
+      ticks.move(to: point(27))
+      ticks.addLine(to: point(27 - length))
+    }
+    let ring = CAShapeLayer()
+    ring.path = ticks.cgPath
+    ring.strokeColor = UIColor.white.withAlphaComponent(0.85).cgColor
+    ring.lineWidth = 1.25
+    layer.addSublayer(ring)
+    marker.frame = CGRect(x: 0, y: 0, width: 60, height: 60)
+    marker.isUserInteractionEnabled = false
+    let arrow = UIBezierPath()
+    arrow.move(to: CGPoint(x: 30, y: 1))
+    arrow.addLine(to: CGPoint(x: 35, y: 11))
+    arrow.addLine(to: CGPoint(x: 25, y: 11))
+    arrow.close()
+    let north = CAShapeLayer()
+    north.path = arrow.cgPath
+    north.fillColor = UIColor(red: 1, green: 0.29, blue: 0.27, alpha: 1).cgColor
+    marker.layer.addSublayer(north)
+    addSubview(marker)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  func showDirection(_ direction: String?) {
+    let text = direction ?? "–"
+    guard currentTitle != text else { return }
+    setTitle(text, for: .normal)
+    accessibilityValue = direction.map { "Travel direction, " + $0 } ?? "Direction unavailable"
+  }
+
+  func pointNorth(mapBearing: Double) {
+    guard mapBearing.isFinite, mapBearing != bearing else { return }
+    let animate = bearing != nil && !UIAccessibility.isReduceMotionEnabled
+    bearing = mapBearing
+    UIView.animate(withDuration: animate ? 0.18 : 0, delay: 0,
+                   options: [.beginFromCurrentState, .allowUserInteraction, .curveLinear]) {
+      self.marker.transform = CGAffineTransform(rotationAngle: -mapBearing * .pi / 180)
+    }
+  }
+}
+
 // Forward selection/scroll behavior to the SDK while formatting rows and headers.
 private final class NavigationStepsDelegate: NSObject, UITableViewDelegate {
   weak var original: UITableViewDelegate?
@@ -514,7 +572,7 @@ private final class DeliveryNavigationController: NavigationViewController {
   private var cameraStateSubscription: AnyCancellable?
   var verifiedSpeedLimits: [FreightIQVerifiedSpeedLimit] = []
   private var speedLimitSubscription: AnyCancellable?
-  private let travelCompass = UILabel()
+  private var compassSubscription: AnyCancelable?
   private let speedDisplay = UIStackView()
   private var speedDisplayLeading: NSLayoutConstraint?
   private var speedDisplayBesideSDKSign: NSLayoutConstraint?
@@ -532,7 +590,7 @@ private final class DeliveryNavigationController: NavigationViewController {
   var onReportCondition: (() -> Void)?
   private let conditionButton = UIButton(type: .system)
   private var lastHeadingUpBearing: CLLocationDirection?
-  private let orientationButton = UIButton(type: .system)
+  private let orientationButton = NavigationCompassButton(frame: .zero)
   private var headingUp = UserDefaults.standard.object(forKey: "navigationHeadingUp") as? Bool ?? true
   private let overviewToggle = UIButton(type: .system)
   private let recenterButton = UIButton(type: .system)
@@ -597,23 +655,6 @@ private final class DeliveryNavigationController: NavigationViewController {
     speedDisplay.addArrangedSubview(speedLimitBadge)
     speedDisplay.addArrangedSubview(currentSpeedBadge)
     navigationView.addSubview(speedDisplay)
-    travelCompass.translatesAutoresizingMaskIntoConstraints = false
-    travelCompass.textAlignment = .center
-    travelCompass.font = .boldSystemFont(ofSize: 16)
-    travelCompass.textColor = .white
-    travelCompass.backgroundColor = UIColor(red: 0.10, green: 0.17, blue: 0.24, alpha: 1)
-    travelCompass.layer.cornerRadius = 19
-    travelCompass.layer.borderColor = currentSpeedValue.textColor.cgColor
-    travelCompass.layer.borderWidth = 1.25
-    travelCompass.clipsToBounds = true
-    travelCompass.isHidden = true
-    navigationView.addSubview(travelCompass)
-    NSLayoutConstraint.activate([
-      travelCompass.widthAnchor.constraint(equalToConstant: 38),
-      travelCompass.heightAnchor.constraint(equalToConstant: 38),
-      travelCompass.leadingAnchor.constraint(equalTo: speedDisplay.trailingAnchor, constant: 5),
-      travelCompass.centerYAnchor.constraint(equalTo: speedDisplay.centerYAnchor)
-    ])
     let sdkSign = navigationView.speedLimitView
     let leading = speedDisplay.leadingAnchor.constraint(equalTo: sdkSign.centerXAnchor, constant: -22)
     speedDisplayLeading = leading
@@ -675,10 +716,10 @@ private final class DeliveryNavigationController: NavigationViewController {
 
   private func updateCurrentSpeed(_ location: CLLocation, usesKilometers: Bool) {
     currentSpeedExpiry?.cancel()
-    travelCompass.isHidden = true
     let age = -location.timestamp.timeIntervalSinceNow
     guard (0..<5).contains(age), (0...100).contains(location.speed) else {
       currentSpeedBadge.isHidden = true
+      orientationButton.showDirection(nil)
       return
     }
     let unit: UnitSpeed = usesKilometers ? .kilometersPerHour : .milesPerHour
@@ -688,14 +729,10 @@ private final class DeliveryNavigationController: NavigationViewController {
     currentSpeedUnit.text = usesKilometers ? "km/h" : "mph"
     currentSpeedBadge.accessibilityLabel = "Current speed, \(rounded) \(usesKilometers ? "kilometers per hour" : "miles per hour")"
     currentSpeedBadge.isHidden = false
-    if let direction = travelDirection(course: location.course, speed: location.speed) {
-      travelCompass.text = direction
-      travelCompass.accessibilityLabel = "Travel direction, " + direction
-      travelCompass.isHidden = false
-    }
+    orientationButton.showDirection(travelDirection(course: location.course, speed: location.speed))
     let expiry = DispatchWorkItem { [weak self] in
       self?.currentSpeedBadge.isHidden = true
-      self?.travelCompass.isHidden = true
+      self?.orientationButton.showDirection(nil)
     }
     currentSpeedExpiry = expiry
     DispatchQueue.main.asyncAfter(deadline: .now() + (5 - age), execute: expiry)
@@ -718,12 +755,13 @@ private final class DeliveryNavigationController: NavigationViewController {
       button.translatesAutoresizingMaskIntoConstraints = false
       button.tintColor = .white
       button.backgroundColor = UIColor(red: 0.14, green: 0.22, blue: 0.31, alpha: 1)
-      button.layer.cornerRadius = 25
-      let height = button.heightAnchor.constraint(equalToConstant: 50)
+      let diameter: CGFloat = button === orientationButton ? 60 : 50
+      button.layer.cornerRadius = diameter / 2
+      let height = button.heightAnchor.constraint(equalToConstant: diameter)
       // The stack collapses the recenter button while the camera is following.
       if button === recenterButton { height.priority = .defaultHigh }
       NSLayoutConstraint.activate([
-        button.widthAnchor.constraint(equalToConstant: 50),
+        button.widthAnchor.constraint(equalToConstant: diameter),
         height,
       ])
     }
@@ -735,6 +773,10 @@ private final class DeliveryNavigationController: NavigationViewController {
     let middleButtons = navigationView.floatingButtons?.dropFirst().dropLast() ?? []
     orientationButton.addTarget(self, action: #selector(toggleOrientation), for: .touchUpInside)
     applyOrientation()
+    navigationView.floatingStackView.alignment = .center
+    compassSubscription = navigationMapView.mapView.mapboxMap.onCameraChanged.observe { [weak self] event in
+      self?.orientationButton.pointNorth(mapBearing: event.cameraState.bearing)
+    }
     navigationView.floatingButtons = [orientationButton, overviewToggle] + Array(middleButtons) + [conditionButton, recenterButton]
 
     recenterButton.setImage(UIImage(systemName: "location.fill"), for: .normal)
@@ -757,7 +799,7 @@ private final class DeliveryNavigationController: NavigationViewController {
   }
 
   private func applyOrientation() {
-    orientationButton.setImage(UIImage(systemName: headingUp ? "location.north.line" : "location.north.circle"), for: .normal)
+    orientationButton.pointNorth(mapBearing: navigationMapView?.mapView.mapboxMap.cameraState.bearing ?? 0)
     orientationButton.accessibilityLabel = headingUp ? "Heading up. Switch to north up" : "North up. Switch to heading up"
     guard let map = navigationMapView,
           let source = map.navigationCamera.viewportDataSource as? MobileViewportDataSource else { return }
