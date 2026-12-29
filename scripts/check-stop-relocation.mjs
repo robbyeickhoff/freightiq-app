@@ -35,7 +35,7 @@ const migration =
     ? ""
     : readFileSync("supabase/migrations/20261005140608_move_stop_location.sql", "utf8")) +
   "\n" +
-  readFileSync("supabase/migrations/20261026191300_canada_core_compatibility_v1.sql", "utf8");
+  readFileSync("supabase/migrations/20261026202504_canada_core_compatibility_v1.sql", "utf8");
 const tests = readFileSync("supabase/tests/database/stop_relocation.sql", "utf8").replace(
   /^begin;\s*$/m,
   "",

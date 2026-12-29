@@ -38,6 +38,11 @@ Long-term product direction comes from `docs/ProductVision.md`. Engineering agen
 
 Commits, pushes, deployments, database changes, credentials, infrastructure changes, and destructive actions require the applicable explicit user approval.
 
+## Production database changes
+
+Follow EngineeringPlaybook Rule 26. Use `node scripts/database-release.cjs` for production
+migrations, including its automatic preflight and postflight. Stop on a mismatch.
+
 ## FreightIQ Git Publishing Rule
 
 When the Product Owner says `commit and push`:

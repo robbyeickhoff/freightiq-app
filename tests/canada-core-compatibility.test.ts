@@ -13,7 +13,7 @@ const coordinateLocalitySource = readFileSync(
 );
 const migration = readFileSync(
   new URL(
-    "../supabase/migrations/20261026191300_canada_core_compatibility_v1.sql",
+    "../supabase/migrations/20261026202504_canada_core_compatibility_v1.sql",
     import.meta.url,
   ),
   "utf8",

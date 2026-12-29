@@ -11,7 +11,7 @@ const context = JSON.parse(
 assert.ok(context[0].Endpoints.docker.Host.startsWith("unix://"));
 
 const migration = readFileSync(
-  "supabase/migrations/20261026191300_canada_core_compatibility_v1.sql",
+  "supabase/migrations/20261026202504_canada_core_compatibility_v1.sql",
   "utf8",
 );
 const test = readFileSync("supabase/tests/database/canada_core_compatibility.sql", "utf8").replace(

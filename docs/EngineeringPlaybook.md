@@ -726,6 +726,26 @@ Do not substitute reasoning, assumptions, or memory for documented operational p
 
 Reasoning may explain a verified procedure, but it must never replace one.
 
+### Production database migrations
+
+- Use the linked FreightIQ checkout on `clean-main` and the repository's pinned Supabase CLI.
+  Use one timestamped SQL file per change. Keep applied files immutable. Preserve historical
+  receipts. Commit and push reviewed files with approval before production deployment.
+- Check the backup, current definitions, access permissions and affected record counts. Test
+  data preservation and rollback locally. Review older pending files against later changes
+  before including them. Run `node --test tests/database-release.test.cjs`.
+- Use `node scripts/database-release.cjs plan FILE.sql [FILE.sql ...]` with exact basenames in
+  timestamp order. Review the entire preview. Run the same command with `deploy` in place of
+  `plan` only with explicit production approval for those changes. Serialize deployments.
+- The command checks GitHub, project identity, every version and the exact dry run against a
+  fixed copy of the commit. It checks history and the remaining plan again after the push,
+  even on failure. Verify live effects, permissions and preserved data separately. Use
+  `node scripts/database-release.cjs check` for a read-only zero-pending check.
+- Stop on any discrepancy. Compare recorded SQL with Git before deciding on a correction.
+  Never bypass the guard with direct production SQL, a dashboard migration, a separate
+  migration runner or a raw push. Never replay, stamp, reset or repair history to clear a
+  warning. Investigate partial results before any separately approved corrective action.
+
 ---
 
 ## Rule 27

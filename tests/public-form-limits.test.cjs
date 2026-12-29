@@ -156,7 +156,7 @@ test(
       ${secure.slice(secure.indexOf("revoke all privileges\n  on table public.early_access_requests"), secure.indexOf("update storage.buckets", secure.indexOf("early_access_requests")))}
       ${migration("20260808170330_add_founding_driver_request_type")}
       begin;
-      ${migration("20261212162205_guard_public_form_submissions")}
+      ${migration("20261213003556_guard_public_form_submissions")}
       commit;`);
       const save = (email, form = "early_access") =>
         db.query(
