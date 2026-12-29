@@ -63,7 +63,7 @@ test('owner AI review forwards only anonymous input and reserves separate usage'
   durations:matrix,distances:matrix,zones:[0,1,0],guidance:[],address:'PRIVATE_ADDRESS'};
  const seen = [];
  const t = setup({
-  sequenceAIModel:'test-model', sequenceAIExtraSeconds:45,
+  sequenceAIModel:'test-model', sequenceAIExtraSeconds:45, recordCost: metric => seen.push(metric.operation),
   reserve:async(_id,kind)=>{seen.push(kind);return true;},
   fetch:async(_url,{body})=>{
    const payload=JSON.parse(body);
@@ -76,7 +76,7 @@ test('owner AI review forwards only anonymous input and reserves separate usage'
  const result=await t.handler(req({action:'review_sequence',input}));
  assert.equal(result.status,200);
  assert.deepEqual(await result.json(),{proposal:{order:[0,2,1],explanation:'Clear the first zone.'},extraSeconds:45});
- assert.deepEqual(seen,['sequence_ai']);
+ assert.deepEqual(seen,['sequence_ai','review_sequence']);
 });
 
 test('invalid or unavailable sequence AI leaves route and manifest flows usable', async () => {
@@ -94,11 +94,13 @@ test('invalid or unavailable sequence AI leaves route and manifest flows usable'
   type:'output_text',text:JSON.stringify({pair:2,explanation:'Unsupported pair'})
  }]}]})});
  assert.deepEqual(await (await bad.handler(req(request))).json(),{proposal:null,extraSeconds:null});
- const good=setup({sequenceAIModel:'test',fetch:async()=>Response.json({status:'completed',output:[{content:[{
+ const receipts = [];
+ const good=setup({sequenceAIModel:'test',recordCost: metric => receipts.push(metric.operation),fetch:async()=>Response.json({status:'completed',output:[{content:[{
   type:'output_text',text:JSON.stringify({pair:0,explanation:'Use the earlier approach.'})
  }]}]})});
  assert.deepEqual(await (await good.handler(req(request))).json(),{
   proposal:{earlier:1,later:2,explanation:'Use the earlier approach.'},extraSeconds:null});
+ assert.deepEqual(receipts,['draft_sequence_rule']);
 });
 
 const rightTurnDefinition = [{code:'right-turn',meaning:
@@ -212,4 +214,35 @@ test("verified free drivers may extract pages, limits block provider calls and l
     assert.equal(t.counts().paid,status===200?1:0);
     assert.equal((await t.handler(req({action:"access",allowanceVersion:1}))).status,state==="denied"?403:200);
   }
+});
+
+test('AI receipts precede output validation, contain no prompt and never block parsing', async () => {
+  const calls = [];
+  const t = setup({
+    recordCost(metric, id) { calls.push([metric,id]); throw Error('offline'); },
+    fetch: async () => Response.json({id:'response1',model:'gpt-5.6-terra',service_tier:'default',
+      status:'incomplete',usage:{input_tokens:100,input_tokens_details:{cached_tokens:30},
+      output_tokens:40,output_tokens_details:{reasoning_tokens:20}},output:[]}),
+  });
+  assert.equal((await t.handler(req({...photo,platform:'ios',build:'release'}))).status,502);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),[[{actor:'owner',operation:'extract',
+    outcome:'incomplete',platform:'ios',build:'release',model:'gpt-5.6-terra',tier:'default',
+    input:100,cached:30,output:40},'response1']]);
+  const legacy = setup({recordCost(metric){ calls.push([metric]); throw Error('offline'); }});
+  assert.equal((await legacy.handler(req(photo))).status,200);
+  assert.equal(calls[1][0].input,null);
+  assert.equal(calls[1][0].build,'unknown');
+});
+
+test('saved database lookup and each permanent geocoder attempt have separate receipts', async () => {
+  const address = {street:'120 Main St',city:'Test City',state:'CO',postalCode:'80000'};
+  const events = [];
+  let paid = 0;
+  const t = setup({ recordCost: metric => events.push(metric.operation), findSavedStops: async () => [],
+    fetch: async () => { paid++; return Response.json({features:[]}); } });
+  await t.handler(req({action:'saved_stops',address}));
+  assert.deepEqual(events,['saved_lookup']);
+  await t.handler(req({action:'geocode',address}));
+  assert.ok(paid > 0);
+  assert.deepEqual(events.slice(1), Array(paid).fill('permanent_geocode'));
 });

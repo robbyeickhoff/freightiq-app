@@ -190,6 +190,7 @@ test("only an explicit, current Read Manifest submits the original decrypted pag
   t.seed();
   const requests = [];
   const service = compile("utils/manifest-service.ts")({
+    "./cost-observation": { costHints: () => ({}) },
     "./supabase": { supabase: { functions: { invoke: async (name, { body }) => {
       requests.push({ name, body });
       return { data: { sourcePhotoId: body.photo.id }, error: null };

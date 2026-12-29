@@ -1,3 +1,4 @@
+import { roadRequest } from "./cost-observation";
 import { NORTH_AVENUE_ACCESS, northAvenuePreference } from "./north-avenue-access";
 import { FRUITA_FLOW, fruitaPreference } from "./fruita-flow";
 import { applyPersonalRoutePreferences } from "./personal-route-preferences";
@@ -101,10 +102,10 @@ export async function suggestTodayRoute(
   async function readMatrix(annotations: string, requestSignal: AbortSignal, approaches?: string): Promise<RoadMatrix> {
     const query = new URLSearchParams({ access_token: token!, annotations });
     if (approaches) query.set("approaches", approaches);
-    const response = await fetch(
+    const response = await roadRequest(approaches ? "curb_matrix" : "matrix", matrixPoints.length ** 2, () => fetch(
       `https://api.mapbox.com/directions-matrix/v1/mapbox/driving/${coordinates}?${query}`,
       { signal: requestSignal },
-    );
+    ));
     if (!response.ok) throw new Error("Road travel times are unavailable.");
     return await response.json() as RoadMatrix;
   }

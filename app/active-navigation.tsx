@@ -1,3 +1,4 @@
+import { guidanceCounter } from "@/utils/cost-observation";
 import { foregroundLocation } from "@/utils/foreground-location";
 import { acknowledgeNavigationDisclosure, needsNavigationDisclosure } from "@/utils/navigation-disclosure";
 import { traceNavigation } from "@/utils/navigation-trace";
@@ -48,6 +49,7 @@ const NavigationView = hasEmbeddedNavigation
   : null;
 
 export default function ActiveNavigationScreen() {
+  const observeGuidance = useMemo(() => guidanceCounter(), []);
   const router = useRouter();
   useFocusEffect(preserveFocusedNavigation);
   const { fromLiveActivity, previewStart, direct, returnTo } =
@@ -279,6 +281,8 @@ export default function ActiveNavigationScreen() {
 
   const onState = ({ nativeEvent: event }: { nativeEvent: StateEvent }) => {
     if (endingNavigation.current || event.requestId !== request?.id || event.stopId !== active?.id) return;
+    observeGuidance(event.state, event.requestId, event.stopId);
+    if (event.state === "costReroute" || event.state === "costRecovery") return;
     if (event.state === "progress" && guidanceStarted &&
         (AppState.currentState !== "active" || directArrived || route.execution.arrival?.stopId === active.id)) return;
     if (event.state === "reportCondition") {

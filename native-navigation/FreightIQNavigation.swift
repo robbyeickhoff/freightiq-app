@@ -363,6 +363,11 @@ private final class NavigationStepCard: UIView {
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 
+private func travelDirection(course: Double, speed: Double) -> String? {
+  guard (0..<360).contains(course), (1.5...100).contains(speed) else { return nil }
+  return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Int((course + 22.5) / 45) % 8]
+}
+
 // Forward selection/scroll behavior to the SDK while formatting rows and headers.
 private final class NavigationStepsDelegate: NSObject, UITableViewDelegate {
   weak var original: UITableViewDelegate?
@@ -383,11 +388,48 @@ private final class NavigationStepsDelegate: NSObject, UITableViewDelegate {
     original?.tableView?(tableView, willDisplay: cell, forRowAt: indexPath)
     format?(cell, indexPath)
   }
+  func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+    sectionTitle?(section) == nil ? 0 : UITableView.automaticDimension
+  }
+
   func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-    let header = original?.tableView?(tableView, viewForHeaderInSection: section)
-    if let title = sectionTitle?(section) {
-      (header as? UITableViewHeaderFooterView)?.textLabel?.text = title
+    guard let address = sectionTitle?(section) else { return nil }
+    let header = UITableViewHeaderFooterView(reuseIdentifier: nil)
+    header.backgroundView = UIView()
+    header.backgroundView?.backgroundColor = .clear
+    let sunriseOrange = UIColor(red: 243/255.0, green: 154/255.0, blue: 63/255.0, alpha: 1)
+    let pin = UIImageView(image: UIImage(systemName: "mappin.circle.fill"))
+    pin.tintColor = sunriseOrange
+    pin.contentMode = .scaleAspectFit
+    let text = UILabel()
+    text.numberOfLines = 0
+    let content = NSMutableAttributedString(string: "NEXT STOP", attributes: [
+      .foregroundColor: sunriseOrange, .font: UIFontMetrics.default.scaledFont(for: .boldSystemFont(ofSize: 13))
+    ])
+    if !address.isEmpty {
+      content.append(NSAttributedString(string: "  " + address, attributes: [
+        .foregroundColor: UIColor.white, .font: UIFontMetrics.default.scaledFont(for: .boldSystemFont(ofSize: 16))
+      ]))
     }
+    text.attributedText = content
+    text.accessibilityLabel = address.isEmpty ? "Next stop" : "Next stop, " + address
+    let strip = UIStackView(arrangedSubviews: [pin, text])
+    strip.translatesAutoresizingMaskIntoConstraints = false
+    strip.backgroundColor = UIColor(red: 0.10, green: 0.17, blue: 0.24, alpha: 1)
+    strip.layer.cornerRadius = 9
+    strip.alignment = .center
+    strip.spacing = 7
+    strip.isLayoutMarginsRelativeArrangement = true
+    strip.layoutMargins = UIEdgeInsets(top: 9, left: 12, bottom: 9, right: 12)
+    let host = header.contentView
+    host.addSubview(strip)
+    NSLayoutConstraint.activate([
+      pin.widthAnchor.constraint(equalToConstant: 18), pin.heightAnchor.constraint(equalToConstant: 18),
+      strip.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 2),
+      strip.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -2),
+      strip.topAnchor.constraint(equalTo: host.topAnchor, constant: 2),
+      strip.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -2)
+    ])
     return header
   }
 }
@@ -472,6 +514,7 @@ private final class DeliveryNavigationController: NavigationViewController {
   private var cameraStateSubscription: AnyCancellable?
   var verifiedSpeedLimits: [FreightIQVerifiedSpeedLimit] = []
   private var speedLimitSubscription: AnyCancellable?
+  private let travelCompass = UILabel()
   private let speedDisplay = UIStackView()
   private var speedDisplayLeading: NSLayoutConstraint?
   private var speedDisplayBesideSDKSign: NSLayoutConstraint?
@@ -510,11 +553,21 @@ private final class DeliveryNavigationController: NavigationViewController {
     speedLimitBadge.axis = .vertical
     speedLimitBadge.alignment = .center
     speedLimitBadge.isLayoutMarginsRelativeArrangement = true
-    speedLimitBadge.layoutMargins = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
+    speedLimitBadge.layoutMargins = UIEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
     speedLimitBadge.backgroundColor = .white
-    speedLimitBadge.layer.borderColor = UIColor.black.cgColor
-    speedLimitBadge.layer.borderWidth = 1.5
-    speedLimitBadge.layer.cornerRadius = 5
+    speedLimitBadge.layer.cornerRadius = 7
+    let rim = UIView()
+    rim.translatesAutoresizingMaskIntoConstraints = false
+    rim.layer.borderColor = UIColor.black.cgColor
+    rim.layer.borderWidth = 1.25
+    rim.layer.cornerRadius = 5
+    speedLimitBadge.addSubview(rim)
+    NSLayoutConstraint.activate([
+      rim.leadingAnchor.constraint(equalTo: speedLimitBadge.leadingAnchor, constant: 2),
+      rim.trailingAnchor.constraint(equalTo: speedLimitBadge.trailingAnchor, constant: -2),
+      rim.topAnchor.constraint(equalTo: speedLimitBadge.topAnchor, constant: 2),
+      rim.bottomAnchor.constraint(equalTo: speedLimitBadge.bottomAnchor, constant: -2)
+    ])
     speedLimitBadge.isUserInteractionEnabled = false
     speedLimitBadge.isAccessibilityElement = true
     speedLimitBadge.isHidden = true
@@ -544,6 +597,23 @@ private final class DeliveryNavigationController: NavigationViewController {
     speedDisplay.addArrangedSubview(speedLimitBadge)
     speedDisplay.addArrangedSubview(currentSpeedBadge)
     navigationView.addSubview(speedDisplay)
+    travelCompass.translatesAutoresizingMaskIntoConstraints = false
+    travelCompass.textAlignment = .center
+    travelCompass.font = .boldSystemFont(ofSize: 16)
+    travelCompass.textColor = .white
+    travelCompass.backgroundColor = UIColor(red: 0.10, green: 0.17, blue: 0.24, alpha: 1)
+    travelCompass.layer.cornerRadius = 19
+    travelCompass.layer.borderColor = currentSpeedValue.textColor.cgColor
+    travelCompass.layer.borderWidth = 1.25
+    travelCompass.clipsToBounds = true
+    travelCompass.isHidden = true
+    navigationView.addSubview(travelCompass)
+    NSLayoutConstraint.activate([
+      travelCompass.widthAnchor.constraint(equalToConstant: 38),
+      travelCompass.heightAnchor.constraint(equalToConstant: 38),
+      travelCompass.leadingAnchor.constraint(equalTo: speedDisplay.trailingAnchor, constant: 5),
+      travelCompass.centerYAnchor.constraint(equalTo: speedDisplay.centerYAnchor)
+    ])
     let sdkSign = navigationView.speedLimitView
     let leading = speedDisplay.leadingAnchor.constraint(equalTo: sdkSign.centerXAnchor, constant: -22)
     speedDisplayLeading = leading
@@ -605,6 +675,7 @@ private final class DeliveryNavigationController: NavigationViewController {
 
   private func updateCurrentSpeed(_ location: CLLocation, usesKilometers: Bool) {
     currentSpeedExpiry?.cancel()
+    travelCompass.isHidden = true
     let age = -location.timestamp.timeIntervalSinceNow
     guard (0..<5).contains(age), (0...100).contains(location.speed) else {
       currentSpeedBadge.isHidden = true
@@ -617,7 +688,15 @@ private final class DeliveryNavigationController: NavigationViewController {
     currentSpeedUnit.text = usesKilometers ? "km/h" : "mph"
     currentSpeedBadge.accessibilityLabel = "Current speed, \(rounded) \(usesKilometers ? "kilometers per hour" : "miles per hour")"
     currentSpeedBadge.isHidden = false
-    let expiry = DispatchWorkItem { [weak self] in self?.currentSpeedBadge.isHidden = true }
+    if let direction = travelDirection(course: location.course, speed: location.speed) {
+      travelCompass.text = direction
+      travelCompass.accessibilityLabel = "Travel direction, " + direction
+      travelCompass.isHidden = false
+    }
+    let expiry = DispatchWorkItem { [weak self] in
+      self?.currentSpeedBadge.isHidden = true
+      self?.travelCompass.isHidden = true
+    }
     currentSpeedExpiry = expiry
     DispatchQueue.main.asyncAfter(deadline: .now() + (5 - age), execute: expiry)
   }
@@ -703,10 +782,14 @@ private final class DeliveryNavigationController: NavigationViewController {
   }
 
   private func nextStopTitle(for section: Int) -> String? {
-    guard section > 0, let progress = stepsProgress?() else { return nil }
-    guard let stop = stopForDirectionSection(section, progress: progress) else { return "Next stop" }
+    guard let progress = stepsProgress?() else { return nil }
+    let index = navigationListStopIndex(section: section, legIndex: progress.legIndex,
+      stepIndex: progress.currentLegProgress.stepIndex, legStepCount: progress.currentLeg.steps.count)
+    guard index > progress.legIndex else { return nil }
+    guard stepStops.indices.contains(index) else { return "" }
+    let stop = stepStops[index]
     let label = (stop.street.isEmpty ? stop.name : stop.street).trimmingCharacters(in: .whitespacesAndNewlines)
-    return label.isEmpty ? "Next stop" : "Next stop · \(label)"
+    return label
   }
 
   private func directionStep(at index: IndexPath, progress: RouteProgress) -> RouteStep? {
@@ -802,6 +885,28 @@ private final class DeliveryNavigationController: NavigationViewController {
     card.accessibilityLabel = [card.distance.text, step.instructions, card.detail.text].compactMap { $0 }.joined(separator: ", ")
   }
 
+  private lazy var nextTurnTap = UITapGestureRecognizer(target: self, action: #selector(toggleTurnList))
+
+  @objc private func toggleTurnList() {
+    guard let top = children.compactMap({ $0 as? TopBannerViewController }).first,
+          top.instructionsBannerView.showStepIndicator else { return }
+    top.instructionsBannerView.sendActions(for: .touchUpInside)
+  }
+
+  private func configureTurnCardTaps() {
+    guard let top = children.compactMap({ $0 as? TopBannerViewController }).first else { return }
+    // The banner is already a UIControl. Let its existing tap and swipe handlers
+    // receive touches even over the decorative arrow, grip and separators.
+    let card = top.instructionsBannerView
+    for part in card.subviews where !(part is UIControl) && part.gestureRecognizers?.isEmpty != false {
+      part.isUserInteractionEnabled = false
+    }
+    if nextTurnTap.view !== top.nextBannerView {
+      top.nextBannerView.isUserInteractionEnabled = true
+      top.nextBannerView.addGestureRecognizer(nextTurnTap)
+    }
+  }
+
   private func sizeExpandedDirections(_ banner: UIView) {
     guard let top = children.compactMap({ $0 as? TopBannerViewController }).first,
           top.isDisplayingSteps,
@@ -817,6 +922,7 @@ private final class DeliveryNavigationController: NavigationViewController {
         self?.directionRowHeight(at: index, width: width) ?? UIFontMetrics.default.scaledValue(for: 88)
       }
       stepsDelegate = proxy
+      table.estimatedSectionHeaderHeight = 42
       table.delegate = proxy
       table.reloadData()
     }
@@ -894,6 +1000,7 @@ private final class DeliveryNavigationController: NavigationViewController {
     let banner = navigationView.topBannerContainerView
     banner.layer.cornerRadius = 26
     banner.clipsToBounds = true
+    configureTurnCardTaps()
     sizeExpandedDirections(banner)
     for constraint in navigationView.constraints where constraint.firstItem as? UIView === banner {
       switch constraint.firstAttribute {
@@ -1305,6 +1412,7 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
   func navigationViewController(_ navigationViewController: NavigationViewController, willRerouteFrom location: CLLocation?) {
     guard navigationViewController === controller, let request, request.id == guidanceId,
           reportedArrivalStopId != request.stopId else { return }
+    if !isRerouting { emit("costReroute", request) }
     isRerouting = true
     clearTurnNotification()
     liveActivity.update(.init(instruction: "Rerouting…", arrow: "location.fill", distance: "", eta: nil))
@@ -1350,6 +1458,7 @@ final class FreightIQNavigationView: ExpoView, NavigationViewControllerDelegate 
         guard !Task.isCancelled, let self, self.window != nil,
               self.request?.id == request.id, self.guidanceId == request.id,
               self.rerouteRecoveryID == recoveryID else { return }
+        self.emit("costRecovery", request)
         self.startGuidance(routes, request)
       } catch {
         guard !Task.isCancelled, let self, self.request?.id == request.id else { return }

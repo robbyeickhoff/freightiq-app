@@ -1,3 +1,4 @@
+import { roadRequest } from "./cost-observation";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { normalizeAddressText } from "./address-identity";
 import { searchAddressVariations } from "./address-search";
@@ -50,7 +51,8 @@ export async function searchYardAddresses(address: string, signal: AbortSignal, 
     });
     if (!permanent) query.set("proximity", proximity ? `${proximity.lng},${proximity.lat}` : "ip");
     if (permanent) query.set("permanent", "true");
-    const response = await fetch(`https://api.mapbox.com/search/geocode/v6/forward?${query}`, { signal });
+    const request = () => fetch(`https://api.mapbox.com/search/geocode/v6/forward?${query}`, { signal });
+    const response = await (permanent ? roadRequest("yard_permanent_geocode", 1, request) : request());
     if (!response.ok) throw new Error("Couldn’t look up the address. Try again.");
     const result = await response.json() as {
       features?: { geometry?: { coordinates?: number[] }; properties?: { full_address?: string; mapbox_id?: string } }[];

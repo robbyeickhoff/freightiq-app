@@ -93,8 +93,8 @@ test('restoring guidance displays status instead of silently leaving a blank scr
   assert.ok(begin >= 0 && end > begin);
   const handler = ts.transpileModule(source.slice(begin, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   let message = '', failed = true;
-  const onState = new Function('request', 'active', 'guidanceStarted', 'setMessage', 'setFailed', 'endingNavigation', handler + ';return onState;')(
-    { id: 'trip' }, { id: 'stop' }, true, (value) => message = value, (value) => failed = value, { current: false },
+  const onState = new Function('request', 'active', 'guidanceStarted', 'setMessage', 'setFailed', 'endingNavigation', 'observeGuidance', handler + ';return onState;')(
+    { id: 'trip' }, { id: 'stop' }, true, (value) => message = value, (value) => failed = value, { current: false }, () => {},
   );
   onState({ nativeEvent: { requestId: 'trip', stopId: 'stop', state: 'loading' } });
   assert.equal(message, 'Restoring navigation…');

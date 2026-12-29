@@ -1,3 +1,4 @@
+import { readAI } from "./cost.ts";
 import { fitSequenceRuleText } from "./sequence-rule-text.ts";
 // The provider receives only anonymous matrix indices or coarse correction cells.
 const index = (value: unknown, size: number): value is number =>
@@ -72,7 +73,7 @@ export function correctionRulePairs(input: NonNullable<ReturnType<typeof parseCo
 }
 
 type DraftOutcome = "no_eligible_pairs" | "model_declined" | "invalid_model_output";
-type Provider = { fetch: typeof fetch; key: string; model: string };
+type Provider = { record?: (state: string, value?: unknown) => void; fetch: typeof fetch; key: string; model: string };
 
 export async function askSequenceAI(
   provider: Provider,
@@ -99,7 +100,7 @@ export async function askSequenceAI(
     pair: { anyOf: [{ type: "integer", enum: pairs.map((_, index) => index) }, { type: "null" }] },
     explanation: { type: "string" },
   };
-  const response = await provider.fetch("https://api.openai.com/v1/responses", {
+  const result = await readAI(provider.fetch("https://api.openai.com/v1/responses", {
     method: "POST", signal,
     headers: { Authorization: `Bearer ${provider.key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -124,9 +125,8 @@ export async function askSequenceAI(
         type: "object", additionalProperties: false, required: Object.keys(fields), properties: fields,
       } } },
     }),
-  });
-  if (!response.ok) throw new Error("Sequence analysis unavailable.");
-  const result = await response.json();
+  }), provider.record);
+  if (!result) throw new Error("Sequence analysis unavailable.");
   const parts = result.output?.flatMap((item: { content?: unknown[] }) => item.content ?? [])
     .filter((item: unknown) => object(item) && item.type === "output_text");
   const unusableOutput = () => {

@@ -1,3 +1,4 @@
+import { roadRequest } from "./cost-observation";
 import { normalizeStreet } from "./address-identity";
 import type { RouteCoordinate } from "./route-plan";
 
@@ -57,7 +58,8 @@ export async function arrivalWaypoint(stop: Destination, origin: RouteCoordinate
   async function read(path: string, points: Point[], options: string) {
     if (signal.aborted || !points.every(valid)) throw Error("Arrival lookup cancelled");
     const coords = points.map(p => p.map(n => n.toFixed(6)).join(",")).join(";");
-    const response = await request(`https://api.mapbox.com/${path}/${coords}?${options}&access_token=${encodeURIComponent(token!)}`, { signal });
+    const matrix = path.startsWith("directions-matrix/");
+    const response = await roadRequest(matrix ? "arrival_matrix" : "directions", matrix ? points.length - 1 : 1, () => request(`https://api.mapbox.com/${path}/${coords}?${options}&access_token=${encodeURIComponent(token!)}`, { signal }));
     if (!response.ok) throw Error("Arrival lookup unavailable");
     const data = await response.json();
     if (data?.code !== "Ok") throw Error("No arrival");

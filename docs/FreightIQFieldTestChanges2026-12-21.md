@@ -2,6 +2,145 @@
 
 Keep today’s working route intact. Use a separate test import when parked. Record the build number and result for each phone as checks are completed.
 
+## Live navigation display · Both phones in progress
+
+- [x] Local iOS build and Android Kotlin compilation passed. Both compass helpers passed all eight directions, half-sector boundaries, north wraparound, invalid fixes and low speeds.
+- [x] December 29 · iPhone Dev 1.0.2 (7). GJ preview and live guidance opened. The 05:27 screenshot shows the amber pin and NEXT STOP label with the full address in white on navy between the arrival card and the next turn. No clipping on this single-line example.
+- [x] iPhone Dev · Driver preferred the updated orange divider.
+- [x] December 29 · iPhone Dev 1.0.2 (7). Driver confirmed tapping the street name expanded the directions.
+- [x] December 29 · iPhone Dev 1.0.2 (7). After locking and unlocking, the driver confirmed guidance resumed at the correct stop without interruption. Navigation cost counts remain unverified.
+- [ ] iPhone Dev · Tap the turn arrow, distance, gray handle and secondary next-turn row. Check one toggle per tap, scrolling and swipe gestures.
+- [x] Pixel Dev · Tap on street name expanded directions. Tap on arrow collapsed them.
+- [ ] iPhone Dev · Check long addresses, final stop, collapse and reopen, stop advancement, speed sign and moving compass.
+- [x] December 29 · Pixel Dev 1.0.2 (1). Live guidance opened and the expanded list reached the only delivery on the saved route.
+- [x] December 29 · Pixel Dev 1.0.2 (1). After adding a second stop, the driver confirmed the orange NEXT STOP divider showed the correct address and directions continued to that stop.
+- [x] December 29 · Pixel Dev 1.0.2 (1). Driver confirmed navigation worked after locking the phone for at least 15 seconds and unlocking. Cost counts remain unverified.
+- [ ] Pixel Dev · Check speed sign and moving compass.
+
+For each phone, record results individually. Use a test route with multiple stops.
+
+1. Check a posted limit for an even white rim around the inset rounded black line. Verify the current speed remains legible with and without a posted limit.
+2. Check the heading against a known direction of travel in both map modes. East should display E in either mode. Confirm the orientation button still works, the compass clears below about 3.4 mph or after five seconds without a fresh fix, and it returns on movement with a valid course.
+3. While parked, expand directions and scroll beyond arrival. Check the FreightIQ orange (#F39A3F) pin and NEXT STOP label, white address wrapping and correct first maneuver and distance for the next leg. Check the final stop has no extra divider. Collapse and reopen, then check the updated list after advancing a stop.
+
+## Home Base return · Empty Today’s Route · Field checks pending
+
+- Pixel field report after the last stop and Home Base navigation. The header and tabs
+  remained visible with a center spinner even after Map → Route. iPhone showed the empty
+  route. Which manifest check stalled is unknown. Track separately from the Dev blank window.
+- [x] Pixel recovery confirmed by the driver on the existing build. Force-closing FreightIQ
+  and reopening it restored Today’s Route. The new fix was not installed during this check.
+- [x] Removed the shared screen wait. 284 focused tests passed. Ten local render checks
+  with simulated hooks covered pending access, pending draft, denial, draft and no draft
+  in both route views. TypeScript and focused lint passed.
+- [x] December 28 MST · Pixel 8 production build 84 recorded Home Base arrival, stack back
+  and screen removal at 7:55:38 PM. Android recorded manual task removal at 9:13:48 PM.
+  No matching Android manifest request appeared around arrival. The logs do not identify
+  which check was pending or why. The driver confirmed recovery after relaunch.
+- [x] December 29 · Pixel 8 Dev, isolated reproduction with the actual Route screens
+  (82b026e and working copy) and both manifest hooks. Used synthetic empty route, offline
+  controls, Home Base destination, simulated arrival/back and controlled service responses.
+  With no prior result, stalling access or draft loading reproduced the old spinner even
+  after Map → Route. Stalling only the access refresh after an initial success did not.
+- [x] Pixel 8 Dev · Revised screen showed map, offline placeholders and Home Base through
+  both stalls, simulated return and background/resume. Opened the test map and Home Base
+  destinations. Failed access hid import. Normal access showed Import Manifest. A 12-second
+  delay kept the screen usable and then showed draft Review. Existing draft also showed Review.
+  Screenshots and events saved privately on the Mac. No actual navigation or live draft writes.
+- [x] December 29 · Pixel Dev 1.0.2 (1). Driver confirmed completing the first stop advanced guidance to the second. Completing the second returned to the correct completed route screen.
+- [x] December 29 · Pixel Dev 1.0.2 (1). Driver cleared the completed route and started Home Base guidance. Simulated arrival by invoking the native markArrival handler on the active direct Home Base trip. Guidance closed. Today’s Route showed no stops, saved draft Review, one offline stop and Home Base. Map → Route returned to the same screen without a persistent spinner. GPS detection was bypassed.
+- [ ] Pixel · Verify real GPS arrival and repeat under poor connectivity, including Map → Route.
+- [x] December 29 · iPhone Dev 1.0.2 (7). Driver completed and cleared the route. Dev closed during the first debugger attachment before arrival. Cause unconfirmed. Relaunched and restarted direct Home Base guidance. With ETA displayed, simulated the matching arrived event at the app’s onState handler. The active navigation view unmounted and the Route tab showed Build today’s route, Find Stops on Map, Import Manifest and Navigate to Home Base without a spinner. Map → Route passed again.
+- [ ] iPhone · Verify GPS detection, native arrival shutdown and weak connectivity in the field. The app-level event bypassed the native reportArrival handler.
+- On each phone verify map access, saved offline controls when available and Home Base
+  work without waiting for manifest checks. Verify Import Manifest stays hidden without
+  access and a saved draft shows Review once loaded. Confirm completed stops stay completed.
+
+## December 28 · Individual usage costs · Dev checks completed for AI, field checks pending
+
+December 28 local suite passed 1,012 tests with no failures or skips. Backend active. The development builds below are separate from TestFlight 116 and Play 84. See December 29 physical Dev results below. Use dedicated test accounts and record the builds, date and results. Preserve the active work route.
+
+- [x] Local AI fixtures covered all three operations, unavailable usage, incomplete output, old clients and a failed tracking write. Local database checks covered duplicate delivery, cached input pricing, unknown rates, account isolation, deletion and cleanup SQL. The local scheduler was simulated.
+- [x] Local phone simulations covered two 11-stop runs with Home Base (144 normal and 144 curbside elements each time), canceled and failed calls, guidance progress, reattachment, reroute recovery and offline account switching.
+- [x] December 28 Mountain Time. Applied 20261229010309_private_cost_tracking and verified all seven files of extract-mobile-manifest v26, with JWT verification enabled. Unsigned access returned 401. Rollback-only checks counted two identical AI receipts once, 144 iOS matrix elements and one Android guidance start. Zero test receipts remained. All 25 verified grants matched before and after. Allowance use stayed unchanged.
+- [x] Private tables have row security and block ordinary reads. Only the backend can submit AI receipts. Daily cleanup is scheduled at 04:17 UTC for 30-day keys and 90 UTC days of totals. Report ran with no live rows yet. No manifest contents, stop names, prompts, coordinates, credentials or route identifiers in the new counters.
+- [x] Updated the local website policy with account-linked operating cost estimates, retries, outcomes, platform, development or release status, excluded content, offline reporting and 30/90-day retention. Verified the rendered privacy page, 8 security tests and a clean production build. The original working folder had stale generated types for retired tutorial previews. Publication verified below.
+- [x] [Apple’s public label](https://apps.apple.com/us/app/freightiq/id6760375145) shows linked User ID, Product Interaction, Other Usage Data and Other Diagnostic Data under App Functionality only. App Store Connect required sign-in, so unpublished answers remain unverified.
+- [x] [Play Console Data safety preview](https://play.google.com/console/u/0/developers/9092050232663016094/app/4972874470058532885/app-content/data-privacy-security) lists only approximate and precise location for app functionality. The saved form omits account and activity information. No edits were saved in either store.
+- [x] December 29 · Verified the [live privacy policy](https://freightiqapp.com/privacy) includes account-linked operating costs and 30/90-day retention. The first cost cleanup ran successfully at 04:17 UTC on December 29.
+- [ ] For the version using the counters, check linked Analytics against [Apple’s categories](https://developer.apple.com/app-store/app-privacy-details/) for User ID and Usage Data, plus diagnostic outcomes. Keep the existing Apple release review below.
+- [ ] Correct [Google Data safety](https://support.google.com/googleplay/android-developer/answer/10787469?hl=en) for the distributed testing tracks. Include User IDs and App interactions for analytics. Reconcile email, other profile data, submissions, photos, diagnostics, device identifiers, shared data and optional collection with the actual app and SDKs. Verify both previews before release.
+- [x] Repeated local app checks. All 1,012 tests passed. TypeScript, backend checks, Swift syntax, lint and both Android configuration checks passed.
+- [x] Pixel development APK compiled for arm64. Signature, development package, Mapbox key, native reroute events and camera permission verified. Microphone permission absent.
+- [x] iPhone development app compiled for arm64 with Mapbox Navigation 3.37.0. Verified the copied app’s signature, development bundle ID, Mapbox key, native reroute events, manifest camera and photo prompts, and no microphone prompt. Both development JavaScript exports contain the cost counters.
+- [x] December 29 · Updated Dev apps installed from current local source with 3D Yard included. Both connected to the development server. Store apps left intact. The December 28 packages predate the display and route fixes.
+- [x] Saved-route startup in Dev 1.0.2. Driver confirmed the prior GJ route on iPhone (7). Pixel 8 (1) showed Pioneer Materials West and Offline Route Saved. This checks startup only. Home Base return and weak connectivity remain pending.
+- [x] December 29 · Two distinct Dev accounts. Live guidance counts before preview, during Home Base preview and after starting once were 18 → 18 → 19 on iPhone and 4 → 4 → 5 on Pixel. Both held on recheck. These count guidance starts, not provider charges.
+- [x] December 29 · Both Dev phones resumed Home Base guidance after a 15-second lock. Live checks at 05:53 MST, including a per-account recheck, showed unchanged guidance starts (iPhone 19, Pixel 5) and directions calls (iPhone 18, Pixel 3). The separate iOS reroute total rose from 4 to 6 during the broader test window. No pre-lock reroute snapshot to attribute the change to resume.
+- [x] December 29 · iPhone Dev, driver selected yesterday’s manifest and reported 11 stops. Two completed extraction calls, 6,540 input tokens, zero cached, 956 output, no missing usage. Owner report estimate $0.024552 before credits. Pixel Dev had no extraction calls. This verifies AI reporting only, not the monthly import count.
+- [x] December 29 · iPhone Dev, first suggestion before applying. One normal and one curbside matrix returned 144 elements each. One completed GPT-4.1 mini review used 1,564 input tokens and 58 output tokens, none cached or missing. The initial report lacked that rate. Retested below. Manual estimate $0.0007184 at https://developers.openai.com/api/docs/models/gpt-4.1-mini. Pixel Dev recorded neither calculation nor review. Unlimited iPhone account had zero sequence allowance claims and two distinct Dev routes this month before the rerun.
+- [x] December 29 · iPhone Dev rerun after Cancel. Standard and curbside totals each rose from 144 to 288 elements. Two AI reviews in total. Monthly distinct Dev route count held at two. Unlimited account, so this did not exercise free limits.
+- [x] iPhone Dev · Personal rule checks started collapsed on the existing suggestion after refresh. Expanded and collapsed via the row. Apply Order remained available. TypeScript, focused lint and 44 tests passed.
+- [ ] Pixel Dev · Confirm personal rule checks start collapsed when diagnostics exist. On both platforms check a fresh rerun resets the row and release builds omit it.
+- [x] December 29 · Driver applied the iPhone order and reported all 11 stops on Pixel Dev. Android recorded two completed extraction calls, 6,540 input tokens, zero cached, 1,172 output, no missing usage and an estimated $0.027144 before credits. Each phone recorded 11 saved lookups and nine geocoding calls under separate unlimited accounts. Pixel baseline before sequencing was zero standard, curbside and AI review calls today and one distinct Dev route this month.
+- [x] December 29 · Pixel Dev first 11-stop suggestion before applying. One standard and one curbside matrix returned 144 elements each. One completed GPT-4.1 mini review used 1,564 input tokens (1,408 cached) and 79 output, no missing usage. Estimated $0.0003296 at the rates above. Monthly distinct Dev routes increased from one to two. iPhone stayed at two. Neither unlimited account consumed a sequence allowance.
+- [x] December 29 · Pixel Dev rerun after Cancel, same 11 stops and settings. Before applying, standard and curbside totals each increased from 144 to 288 elements and completed AI reviews from one to two. No missing AI usage. Monthly distinct Dev routes stayed at two. iPhone totals were unchanged. Both accounts were unlimited, so free-account enforcement was outside this test.
+- [x] December 29 · iPhone Dev, move 9 → 11. One completed GPT-4.1 mini draft, 360 input tokens, zero cached, 54 output, no missing usage. Manual estimate $0.0002304 at the rates above. Zero review submissions for that account today. Pixel Dev had zero drafts before the Pixel test.
+- [x] December 29 · Pixel Dev recorded one completed GPT-4.1 mini draft, 360 input tokens, zero cached, 61 output and no missing usage. Manual estimate $0.0002416 at the rates above. iPhone Dev remained at one draft. Both accounts had zero submissions for review today.
+- [x] December 29 · Updated the [owner report](../scripts/driver-cost-report.sql) for GPT-4.1 mini and its April 14 snapshot using [standard prices](https://developers.openai.com/api/docs/models/gpt-4.1-mini) of $0.40 input, $0.10 cached input and $1.60 output per million tokens from the December 28 start of tracking. Ran it read-only against both live Dev accounts and independently recalculated totals from tokens. Ten completed calls across six daily rows, no missing or unpriced AI usage in this test. Estimates exclude credits and Mapbox.
+- [x] Local regression suite passed 1,013 tests with zero skips. TypeScript passed. Pricing tests cover the snapshot with cached input and the alias without cached input. Unknown models and missing usage still have no dollar estimate.
+- [x] Both Dev accounts read the same prior 11-stop manifest, optimized twice and drafted once without submitting. The driver used the prior manifest instead of a synthetic page. The Home Base guidance checks were separate.
+- [ ] Field check the cost of advancing to another stop and rerouting. Test late delivery, offline replay, failed requests and account changes on physical phones. Local duplicate, access, deletion, retention, reporting failure and offline tests passed.
+
+| December 29 Dev AI estimate | iPhone | Pixel |
+| --- | ---: | ---: |
+| Manifest, two calls | $0.0245520 | $0.0271440 |
+| Smart Sequence, two reviews | $0.0010272 | $0.0007216 |
+| One rule draft | $0.0002304 | $0.0002416 |
+| Total | $0.0258096 | $0.0281072 |
+
+- [ ] Compare the [owner report](../scripts/driver-cost-report.sql) with matching UTC days after provider reporting catches up. Check late receipts and missing prices. Count reroute starts separately from guidance legs. Separate estimated individual cost from the actual account invoice and shared free tiers.
+
+| Field check | iPhone | Pixel |
+| --- | --- | --- |
+| Separate release from dev, work from test account, and known tags from unknown clients | Dev confirmed, release pending | Dev confirmed, release pending |
+| Preview, start, complete and advance. Lock, resume, reroute and edit without counting progress callbacks as new legs | Preview, start and resume passed. Other counts pending | Preview, start and resume passed. Other counts pending |
+| Run 11 stops plus Home Base. Expect 144 normal and 144 curbside elements for two complete square responses. Repeat and verify additional calculations with one distinct route | Passed, two runs and no extra distinct route | Passed, two runs and no extra distinct route |
+| Separate arrival matrix, directions, paid geocoding and saved-stop checks. Distinguish failed or canceled requests | 9 geocodes, 11 saved lookups. Other checks pending | 9 geocodes, 11 saved lookups. Other checks pending |
+| Reconnect offline, replay a receipt and switch accounts. Verify no duplicates, lost route, cross-account totals or changes to tester access | Pending | Pending |
+
+## December 28 · Route continuity after updating
+
+Robby reported these results during the workday. Both phones were updated. The iPhone update came through TestFlight. Record OS versions and confirm the Pixel version code on the phone at home.
+
+| Field check after update | iPhone 116 | Pixel 84 |
+| --- | --- | --- |
+| Existing route resumed without rebuilding it | Passed | Passed |
+| Correct active stop confirmed | Pending | Passed |
+| Live navigation running on the resumed route | Passed | Passed |
+| Completed a stop successfully | Pending | Passed |
+| Advanced to the correct next stop | Pending | Pending |
+
+### Earlier today, before these updates
+
+- [x] iPhone · Imported 11 deliveries. Six saved-stop matches needed review due to name or address variations. Other addresses resolved. With Home Base and both end deliveries selected, Smart Sequence matched the intended order exactly.
+- [x] Pixel · Added pickups before sequencing and made one manual adjustment. The server received the Parcel & Print before Smugglers Brew Pub rule once despite the warning. The new confirmation behavior still needs testing on both builds.
+- [x] Release checks · Verified build 116’s signature, revised manifest permission text, removal of the microphone prompt and 17 unchanged privacy files against 115. Apple processed 116 without a privacy warning. Verified the Android 84 bundle and embedded Mapbox key. These checks do not establish runtime permission behavior.
+
+### Short at-home pass · Both signed builds
+
+Use a separate test route and fictional manifest after work. Keep the working route and account intact. Record each phone separately. Detailed cases below remain open unless individually verified.
+
+| Check | iPhone 116 | Pixel 84 |
+| --- | --- | --- |
+| Reopen after locking and switching apps. Verify current stop, next stop and no blank screen. Check reconnect while parked. | Pending | Pending |
+| Deny camera and select a photo instead. Allow camera and take a test page. Check no microphone prompt. Cancel Manifest Privacy, verify the draft remains, then agree and read. | Pending | Pending |
+| Verify Home Base in Settings and Route Setup, choose first and last deliveries, optimize and apply. Confirm the endpoints and no tester limits. | Pending | Pending |
+| Check a normal rule receipt and an interrupted response with a dedicated test account. Verify a single submission and preserved order per the confirmation section below. Keep test guidance out of public use. | Pending | Pending |
+| Check location denial and recovery, Driving Alerts on lock and stop, map telemetry choice and the privacy link. Use a fresh permission state separately if needed. | Pending | Pending |
+
+Keep free-account and reviewer sign-in checks separate from the driver route. Verify account isolation, monthly usage and the one-time navigation notice on the signed builds. Use only a disposable account for deletion. Earlier development results remain recorded below. Assess real weak-signal guidance and automatic arrival during normal driving.
+
 ## Apple privacy and photo permissions · December 28
 
 - [x] Website deployment 5y1mGKz2H4aHXqKVr88WKrCVLu6m. Verified the live login

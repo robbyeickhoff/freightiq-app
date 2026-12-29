@@ -27,7 +27,7 @@ import { refreshSequenceStopPins } from "@/utils/sequence-stop-pins";
 import { drivingDistance, drivingTime } from "@/utils/route-plan";
 import type { TodayRouteStop } from "@/utils/todays-route";
 
-type PreviewSection = "setup" | "compare" | "legs";
+type PreviewSection = "diagnostics" | "setup" | "compare" | "legs";
 
 function RouteOrderCard({ label, stops, seconds, meters, note, featured = false, expanded, onToggle }: {
   expanded: boolean;
@@ -288,12 +288,20 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreated
                         .filter(Boolean).join("\n")} />
                 ) : null}
                 {__DEV__ && suggestion && preview?.diagnostics?.length ? (
-                  <AppCard contentStyle={{ padding: Spacing.sm, gap: Spacing.xs }}>
-                    <Text style={{ ...text, fontWeight: "600" }}>Dev · Personal rule checks</Text>
-                    <Text style={{ ...Typography.supporting, color: colors.textSecondary }}>
-                      Numbered as listed in My Routing Rules, newest first.
-                    </Text>
-                    <Text selectable style={text}>{preview.diagnostics.join("\n\n")}</Text>
+                  <AppCard clipContent onLayout={event => reveal.layout("diagnostics", event)}>
+                    <SequenceChoiceRow label="Dev · Personal rule checks" expanded={section === "diagnostics"}
+                      disabled={applying} onPress={() => toggleSection("diagnostics")} />
+                    {section === "diagnostics" ? (
+                      <>
+                        <SequenceRowDivider />
+                        <View style={{ padding: Spacing.sm, gap: Spacing.xs }}>
+                          <Text style={{ ...Typography.supporting, color: colors.textSecondary }}>
+                            Numbered as listed in My Routing Rules, newest first.
+                          </Text>
+                          <Text selectable style={text}>{preview.diagnostics.join("\n\n")}</Text>
+                        </View>
+                      </>
+                    ) : null}
                   </AppCard>
                 ) : null}
                 <AppCard clipContent onLayout={event => reveal.layout("setup", event)}>

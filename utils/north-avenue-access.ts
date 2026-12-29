@@ -1,3 +1,4 @@
+import { roadRequest } from "./cost-observation";
 import type { ScopedRoadPreference } from "./route-learning-scope";
 import type { TodayRouteStop } from "./todays-route";
 
@@ -64,8 +65,8 @@ export async function northAvenuePreference(
   const timeout = setTimeout(abort, 2500);
   async function check(from: Point, to: Point, entering: boolean) {
     const path = [from, to].map(p => [p.lng, p.lat].join(",")).join(";");
-    const response = await fetch(`https://api.mapbox.com/directions/v5/mapbox/driving/${path}?steps=true&overview=false&geometries=geojson&access_token=${encodeURIComponent(token)}`,
-      { signal: controller.signal });
+    const response = await roadRequest("directions", 1, () => fetch(`https://api.mapbox.com/directions/v5/mapbox/driving/${path}?steps=true&overview=false&geometries=geojson&access_token=${encodeURIComponent(token)}`,
+      { signal: controller.signal }));
     if (!response.ok) return;
     const data = await response.json();
     const steps = data.routes?.[0]?.legs?.[0]?.steps;

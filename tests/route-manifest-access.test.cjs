@@ -110,3 +110,14 @@ test("draft review stays visible during a refresh and a failed initial read can 
   await flush();
   assert.equal(render().hasDraft, false);
 });
+
+test("empty Today’s Route and Home Base render independently of manifest checks", () => {
+  const source = readFileSync("app/(tabs)/(map)/todays-route.tsx", "utf8");
+  assert.doesNotMatch(source, /checkingEmptyRoute|Loading route options/);
+  assert.match(source, /\{route\.stops\.length === 0 \? \(\s*<ScrollView[^>]*emptyState/);
+  assert.match(source, /const routeSummary = route\.stops\.length === 0 \|\|/);
+  const summary = source.slice(source.indexOf("{routeSummary ? ("), source.indexOf("style={styles.routeUtilities}"));
+  assert.match(summary, /offlineAction/);
+  assert.match(summary, /\{canImportManifest \? \([\s\S]*?manifestLabel[\s\S]*?\) : null\}\s*\{userId && isReady \? <HomeBaseNavigationShortcut/);
+  assert.match(source, /const canImportManifest = manifestAccess === true;/);
+});

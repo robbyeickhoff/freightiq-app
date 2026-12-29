@@ -282,6 +282,23 @@ Create a navigation experience that feels consistent throughout the application.
       Preview Return workstream.
 - [ ] Validate navigation through continued real-world testing.
 
+##### Live Navigation Polish · Implemented locally, awaiting phone checks
+
+See [field checks](FreightIQFieldTestChanges2026-12-21.md#live-navigation-display--both-phones-pending) before marking these complete.
+
+- [ ] On iPhone and Android, add a thin black line just inside the white speed limit sign.
+      Follow the rounded corners and leave a narrow, even white rim on all four sides,
+      like the Apple Maps 40 mph reference. Keep the adjacent current speed display unchanged.
+- [ ] Add a live compass to iPhone and Android navigation that shows the driver's
+      direction of travel in both map modes. For example, when driving east, the compass
+      should read E even when the vehicle arrow points straight up in heading-up mode.
+      Keep the existing orientation button behavior unchanged.
+- [ ] On iPhone and Android, make the “Next stop” divider in the expanded turn list
+      easier to spot between arrival and the first turn toward the next stop. Keep the
+      turn instructions visually prominent. Use a slightly taller navy strip with gently
+      rounded corners. Place a small FreightIQ orange location pin on the left, followed
+      by an orange “NEXT STOP” label and the address in bold white.
+
 ---
 
 #### Route Builder V1

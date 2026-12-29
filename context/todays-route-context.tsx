@@ -18,6 +18,7 @@ import { clearManifestDraft } from "@/utils/manifest-storage";
 import { clearStoredTodayRoute, readStoredTodayRoute, writeStoredTodayRoute } from "@/utils/todays-route-storage";
 import { AppState } from "react-native";
 import { saveManifestWithAllowance } from "@/utils/mobile-allowance";
+import { flushCosts, observeCosts } from "@/utils/mobile-cost-usage";
 import { flushFeatureUsage } from "@/utils/mobile-feature-usage";
 import { startupRecovery, supabase } from "@/utils/supabase";
 import { stopRouteDrivingAlerts } from "@/utils/operations-driving-alerts";
@@ -139,11 +140,16 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     if (!userId || !isReady) return;
+    const removeObserver = observeCosts(userId);
+    void flushCosts(userId);
     void flushFeatureUsage(userId);
     const subscription = AppState.addEventListener("change", state => {
-      if (state === "active") void flushFeatureUsage(userId);
+      if (state === "active") {
+        void flushFeatureUsage(userId);
+        void flushCosts(userId);
+      }
     });
-    return () => subscription.remove();
+    return () => { removeObserver(); subscription.remove(); };
   }, [userId, isReady]);
 
   const retryRouteLoad = useCallback(() => {

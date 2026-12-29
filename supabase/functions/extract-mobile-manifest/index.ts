@@ -1,3 +1,4 @@
+import { costKey } from "../_shared/cost.ts";
 // eslint-disable-next-line import/no-unresolved -- Supabase Edge Runtime resolves pinned Deno npm imports.
 import { createClient } from "npm:@supabase/supabase-js@2.98.0";
 import { createManifestHandler } from "./handler.ts";
@@ -11,6 +12,17 @@ const sequenceAIExtraSeconds = sequenceReviewCap !== undefined && /^\d+$/.test(s
   && Number(sequenceReviewCap) <= 600 ? Number(sequenceReviewCap) : undefined;
 Deno.serve(
   createManifestHandler({
+    recordCost(metric, responseId) {
+      const job = (async () => {
+        const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
+        const { error } = await admin.rpc("record_service_cost", {
+          ...metric, receipt: await costKey(responseId),
+        }).abortSignal(AbortSignal.timeout(5000));
+        if (error) throw error;
+      })().catch(() => console.warn("cost_receipt_unavailable"));
+      (globalThis as typeof globalThis & { EdgeRuntime?: { waitUntil(p: Promise<void>): void } })
+        .EdgeRuntime?.waitUntil(job);
+    },
     ownerIds: (Deno.env.get("MOBILE_MANIFEST_OWNER_IDS") ?? "")
       .split(",")
       .map((id) => id.trim())

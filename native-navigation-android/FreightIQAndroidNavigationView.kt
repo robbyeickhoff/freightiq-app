@@ -180,6 +180,11 @@ class AndroidGuidanceStop : Record {
   @Field var longitude: Double = Double.NaN
 }
 
+private fun travelDirection(bearing: Double?, speed: Double): String? {
+  if (bearing == null || bearing !in 0.0..<360.0 || speed !in 1.5..100.0) return null
+  return listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[((bearing + 22.5) / 45).toInt() % 8]
+}
+
 class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   ExpoView(context, appContext) {
   override val shouldUseAndroidLayout = true
@@ -211,12 +216,17 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     orientation = LinearLayout.VERTICAL
     gravity = Gravity.CENTER
     minimumWidth = dp(44)
-    setPadding(dp(4), dp(3), dp(4), dp(3))
-    background = GradientDrawable().apply {
-      setColor(Color.WHITE)
-      cornerRadius = dp(5).toFloat()
-      setStroke(dp(1), Color.BLACK)
-    }
+    background = android.graphics.drawable.LayerDrawable(arrayOf(
+      GradientDrawable().apply {
+        setColor(Color.WHITE)
+        cornerRadius = dp(7).toFloat()
+      },
+      GradientDrawable().apply {
+        cornerRadius = dp(5).toFloat()
+        setStroke((1.25f * resources.displayMetrics.density + 0.5f).toInt(), Color.BLACK)
+      }
+    )).apply { setLayerInset(1, dp(2), dp(2), dp(2), dp(2)) }
+    setPadding(dp(6), dp(4), dp(6), dp(4))
     addView(TextView(context).apply {
       text = "SPEED LIMIT"
       textSize = 8f
@@ -254,21 +264,44 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     visibility = GONE
   }
+  private val travelCompass = TextView(context).apply {
+    gravity = Gravity.CENTER
+    textSize = 16f
+    setTextColor(Color.WHITE)
+    setTypeface(typeface, Typeface.BOLD)
+    background = GradientDrawable().apply {
+      shape = GradientDrawable.OVAL
+      setColor(Color.rgb(26, 43, 61))
+      setStroke(dp(1), currentSpeedValue.currentTextColor)
+    }
+    visibility = GONE
+  }
   private val speedDisplay = LinearLayout(context).apply {
     orientation = LinearLayout.HORIZONTAL
     addView(speedLimitBadge, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
     addView(currentSpeedBadge, LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+    addView(travelCompass, LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+      gravity = Gravity.CENTER_VERTICAL
+      marginStart = dp(5)
+    })
   }
-  private val hideCurrentSpeed = Runnable { currentSpeedBadge.visibility = GONE }
+  private val hideCurrentSpeed = Runnable {
+    currentSpeedBadge.visibility = GONE
+    travelCompass.visibility = GONE
+  }
 
   private fun updateCurrentSpeed(location: Location?, unit: SpeedUnit, hasLimit: Boolean) {
     removeCallbacks(hideCurrentSpeed)
     val metersPerSecond = location?.speed
     val age = location?.let { System.currentTimeMillis() - it.timestamp }
     if (metersPerSecond == null || metersPerSecond !in 0.0..100.0 || age == null || age !in 0L..<5000L) {
-      currentSpeedBadge.visibility = GONE
+      hideCurrentSpeed.run()
       return
     }
+    val direction = travelDirection(location.bearing, metersPerSecond)
+    travelCompass.text = direction
+    travelCompass.contentDescription = direction?.let { "Travel direction, $it" }
+    travelCompass.visibility = if (direction == null) GONE else VISIBLE
     val usesKilometers = unit != SpeedUnit.MILES_PER_HOUR
     val multiplier = if (usesKilometers) 3.6 else 2.236936
     val speed = kotlin.math.round(metersPerSecond * multiplier).toInt()
@@ -319,7 +352,12 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
   private var routeStepsForList: List<LegStep> = emptyList()
   private var upcomingStart = 0
   private var upcomingStreet = ""
-  private var displayedSteps: List<LegStep>? = null
+  private var directionsRoute: NavigationRoute? = null
+  private var directionStops: List<AndroidGuidanceStop> = emptyList()
+  private data class StepSection(
+    val street: String, val steps: List<LegStep>, val firstDistance: Double?, val nextStop: Boolean
+  )
+  private var displayedSteps: List<StepSection>? = null
   private val stepsScroll = ScrollView(context).apply {
     visibility = GONE
     isSmoothScrollingEnabled = true
@@ -608,7 +646,10 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
 
     val start = step?.let { (it.stepIndex + 2).coerceIn(0, routeSteps.size) } ?: routeSteps.size
     val street = current.stops.getOrNull(leg.legIndex)?.street.orEmpty()
-    if (routeStepsForList !== routeSteps || upcomingStart != start || upcomingStreet != street) {
+    if (directionsRoute !== progress.navigationRoute || directionStops !== current.stops ||
+      routeStepsForList !== routeSteps || upcomingStart != start || upcomingStreet != street) {
+      directionsRoute = progress.navigationRoute
+      directionStops = current.stops
       routeStepsForList = routeSteps
       upcomingStart = start
       upcomingStreet = street
@@ -739,22 +780,76 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     else -> "${kotlin.math.round(meters * 3.28084 / 10).toInt() * 10} ft"
   }
 
-  private fun renderUpcomingSteps() {
-    val upcoming = routeStepsForList.subList(upcomingStart, routeStepsForList.size)
-    val distanceToFirst = routeStepsForList.getOrNull(upcomingStart - 1)?.distance()
-    val destinationStreet = upcomingStreet
-    if (displayedSteps != upcoming) {
-      displayedSteps = upcoming
-      stepRows.removeAllViews()
-      if (upcoming.isEmpty()) {
-        stepRows.addView(TextView(context).apply {
-          text = "No further steps before this stop."
-          setTextColor(Color.WHITE)
-          setPadding(dp(16), dp(12), dp(16), dp(12))
-        })
+  private val sunriseOrange = Color.rgb(243, 154, 63)
+  private val stopPin by lazy {
+    val size = dp(18)
+    Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { bitmap ->
+      val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = sunriseOrange }
+      Canvas(bitmap).apply {
+        scale(size / 18f, size / 18f)
+        drawPath(Path().apply {
+          moveTo(9f, 18f)
+          cubicTo(7f, 15f, 2f, 11f, 2f, 7f)
+          cubicTo(2f, -2f, 16f, -2f, 16f, 7f)
+          cubicTo(16f, 11f, 11f, 15f, 9f, 18f)
+        }, paint)
+        paint.color = Color.rgb(26, 43, 61)
+        drawCircle(9f, 7f, 2.5f, paint)
       }
-      upcoming.forEach { step ->
-        stepRows.addView(LinearLayout(context).apply {
+    }
+  }
+
+  private fun addNextStopDivider(street: String) {
+    val title = "NEXT STOP"
+    val caption = android.text.SpannableString(if (street.isBlank()) title else "$title  $street")
+    caption.setSpan(android.text.style.ForegroundColorSpan(sunriseOrange), 0, title.length, 0)
+    caption.setSpan(android.text.style.RelativeSizeSpan(0.82f), 0, title.length, 0)
+    stepRows.addView(TextView(context).apply {
+      text = caption
+      textSize = 16f
+      setTypeface(typeface, Typeface.BOLD)
+      setTextColor(Color.WHITE)
+      gravity = Gravity.CENTER_VERTICAL
+      setCompoundDrawablesRelativeWithIntrinsicBounds(android.graphics.drawable.BitmapDrawable(resources, stopPin), null, null, null)
+      compoundDrawablePadding = dp(7)
+      setPadding(dp(12), dp(9), dp(12), dp(9))
+      background = GradientDrawable().apply {
+        setColor(Color.rgb(26, 43, 61))
+        cornerRadius = dp(9).toFloat()
+      }
+    }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+  }
+
+  private fun renderUpcomingSteps() {
+    val sections = buildList {
+      if (upcomingStart < routeStepsForList.size) {
+        add(StepSection(upcomingStreet, routeStepsForList.drop(upcomingStart),
+          routeStepsForList.getOrNull(upcomingStart - 1)?.distance(), false))
+      }
+      // Preview only the legs already supplied by guidance. The departure step
+      // gives the distance to the first maneuver after each stop.
+      val legs = directionsRoute?.directionsRoute?.legs().orEmpty()
+      for (i in 1 until minOf(legs.size, directionStops.size)) {
+        val steps = legs[i].steps().orEmpty()
+        if (steps.size > 1) {
+          add(StepSection(directionStops[i].street.trim(), steps.drop(1), steps.first().distance(), true))
+        }
+      }
+    }
+    if (displayedSteps == sections) return
+    displayedSteps = sections
+    stepRows.removeAllViews()
+    if (sections.isEmpty()) {
+      stepRows.addView(TextView(context).apply {
+        text = "No further steps before this stop."
+        setTextColor(Color.WHITE)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+      })
+    }
+    for (section in sections) {
+      if (section.nextStop) addNextStopDivider(section.street)
+      section.steps.forEachIndexed { index, step ->
+        val row = LinearLayout(context).apply {
           gravity = Gravity.CENTER_VERTICAL
           minimumHeight = dp(82)
           background = stepCardSurface()
@@ -781,30 +876,28 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
           }, LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
           importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
           isFocusable = true
-        }, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        }
+        stepRows.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        val distance = formatDistance(if (index == 0) section.firstDistance else section.steps[index - 1].distance())
+        val icon = maneuverIcon(step.maneuver())
+        val indicator = row.getChildAt(0) as TextView
+        if (indicator.text.toString() != icon) indicator.text = icon
+        val labels = row.getChildAt(1) as LinearLayout
+        val distanceLabel = labels.getChildAt(0) as TextView
+        if (distanceLabel.text.toString() != distance) distanceLabel.text = distance
+        val arrivalStreet = section.street.substringBefore(',').trim()
+          .takeIf { step.maneuver()?.type() == "arrive" && it.isNotEmpty() }
+        if (step.maneuver()?.type() == "arrive") {
+          val label = labels.getChildAt(1) as TextView
+          val instruction = abbreviatedRoadText(stepLabel(step))
+          val text = listOfNotNull(instruction, arrivalStreet).joinToString("\n")
+          if (label.text.toString() != text) label.text = text
+        }
+        row.contentDescription = listOf(distance, step.maneuver()?.instruction(), arrivalStreet)
+          .filterNot { it.isNullOrBlank() }.joinToString(", ")
       }
-      stepsScroll.scrollTo(0, 0)
     }
-    upcoming.forEachIndexed { index, step ->
-      val row = stepRows.getChildAt(index) as LinearLayout
-      val distance = formatDistance(if (index == 0) distanceToFirst else upcoming[index - 1].distance())
-      val icon = maneuverIcon(step.maneuver())
-      val indicator = row.getChildAt(0) as TextView
-      if (indicator.text.toString() != icon) indicator.text = icon
-      val labels = row.getChildAt(1) as LinearLayout
-      val distanceLabel = labels.getChildAt(0) as TextView
-      if (distanceLabel.text.toString() != distance) distanceLabel.text = distance
-      val arrivalStreet = destinationStreet.substringBefore(',').trim()
-        .takeIf { step.maneuver()?.type() == "arrive" && it.isNotEmpty() }
-      if (step.maneuver()?.type() == "arrive") {
-        val label = labels.getChildAt(1) as TextView
-        val instruction = abbreviatedRoadText(stepLabel(step))
-        val text = listOfNotNull(instruction, arrivalStreet).joinToString("\n")
-        if (label.text.toString() != text) label.text = text
-      }
-      row.contentDescription = listOf(distance, step.maneuver()?.instruction(), arrivalStreet)
-        .filterNot { it.isNullOrBlank() }.joinToString(", ")
-    }
+    stepsScroll.scrollTo(0, 0)
   }
 
   private var latestSpeedLimitFix: Location? = null
@@ -1070,6 +1163,7 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     val current = activeRequest
     val position = rawReroutePosition
     val stops = current?.stops.orEmpty()
+    if (state is RerouteState.FetchingRoute && current != null && !current.preview && !arrived) emit(current, "costReroute")
     if (state is RerouteState.Failed && current != null && position != null &&
       stops.isNotEmpty() && System.currentTimeMillis() - rawRerouteTimestamp in 0L..15_000L &&
       !arrived && !advisoryReroutePending) {
@@ -1086,7 +1180,10 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
         override fun onRoutesReady(routes: List<NavigationRoute>, routerOrigin: String) {
           if (activeRequest !== current || recoveryGeneration != generation) return
           advisoryReroutePending = false
-          routes.firstOrNull()?.let { startGuidance(current, it) }
+          routes.firstOrNull()?.let {
+            emit(current, "costRecovery")
+            startGuidance(current, it)
+          }
         }
       })
     }
@@ -1114,6 +1211,8 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     lastRestriction = null
     lastProgressAt = 0L
     pendingRoutes = emptyList()
+    directionsRoute = null
+    directionStops = emptyList()
     routeStepsForList = emptyList()
     upcomingStart = 0
     upcomingStreet = ""
@@ -1123,7 +1222,7 @@ class FreightIQAndroidNavigationView(context: Context, appContext: AppContext) :
     trackedRoadStep = null
     latestSpeedLimitFix = null
     removeCallbacks(hideCurrentSpeed)
-    currentSpeedBadge.visibility = GONE
+    hideCurrentSpeed.run()
     speedLimitBadge.visibility = GONE
     recoveryGeneration++
     rawReroutePosition = null

@@ -9,7 +9,6 @@ import type { BottomTabNavigationProp } from "expo-router/js-tabs";
 import { useIsFocused, useNavigation, type ParamListBase } from "expo-router/react-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import {
-  ActivityIndicator,
   AppState,
   Alert,
   Modal,
@@ -266,8 +265,6 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
   const manifestAccess = useManifestAccess(userId);
   const canImportManifest = manifestAccess === true;
   const manifestDraft = useManifestDraftSummary(userId, canImportManifest && isReady);
-  const checkingEmptyRoute = route.stops.length === 0 &&
-    (manifestAccess === null || (canImportManifest && manifestDraft === null));
   const hasPendingManifest = Boolean(manifestDraft?.hasDraft);
   const { fontScale } = useWindowDimensions();
   const usesAccessibilityLayout = fontScale >= 1.5;
@@ -1158,11 +1155,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         </Pressable>
       ) : null}
 
-      {checkingEmptyRoute ? (
-        <View style={[styles.emptyState, { flex: 1 }]}>
-          <ActivityIndicator color={colors.accentStrong} accessibilityLabel="Loading route options" />
-        </View>
-      ) : route.stops.length === 0 ? (
+      {route.stops.length === 0 ? (
         <ScrollView contentContainerStyle={styles.emptyState}>
           <View style={[styles.emptyIcon, { backgroundColor: colors.accentMuted }]}>
             <AppIcon name={canImportManifest ? "manifest" : "navigation"} color={colors.accentStrong} size={32} />
@@ -1607,7 +1600,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         />
       )}
 
-      {routeSummary && !checkingEmptyRoute ? (
+      {routeSummary ? (
         <View style={styles.summaryActions}>
           {!routeComplete && offlineAction ? <View style={styles.offlineRow}>{offlineAction}</View> : null}
           {canImportManifest ? (
@@ -1621,7 +1614,7 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
         </View>
       ) : null}
       {!sequencing && upcoming.length > 0 ? <View style={styles.routeUtilities}>
-        {canImportManifest && !checkingEmptyRoute ? (
+        {canImportManifest ? (
           <View style={styles.manifestToolbar}>
             <AppButton
               accessibilityLabel={manifestLabel}

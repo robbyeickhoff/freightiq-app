@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {registerHooks} from 'node:module';
 registerHooks({resolve(id,ctx,next){
-  return next(id.endsWith('/address-identity') ? id+'.ts' : id,ctx);
+  return next((id.endsWith('/address-identity') || id.endsWith('/cost-observation')) ? id+'.ts' : id,ctx);
 }});
 const {arrivalWaypoint, deliveryStreet, streetKey} = await import('../utils/navigation-arrival.ts');
 const stop = {name:'Delivery',address:'225 E Serapio Dr, Telluride, CO', lng:-107.880915,lat:37.96462};

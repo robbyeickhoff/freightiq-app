@@ -1,3 +1,4 @@
+import { costHints } from "./cost-observation";
 import { directionalSearchStreet, normalizeStreet } from "./address-identity";
 import { supabase } from "./supabase";
 import { searchSavedStops } from "./saved-stop-search";
@@ -20,7 +21,7 @@ import { manifestPhotoData, type ManifestPhoto } from "./manifest-storage";
 export const manifestIntakeEnabled = __DEV__ || process.env.EXPO_PUBLIC_MANIFEST_INTAKE === "1";
 async function invoke(body: Record<string, unknown>, signal?: AbortSignal) {
   const { data, error } = await supabase.functions.invoke("extract-mobile-manifest", {
-    body: { ...body, allowanceVersion: 1 },
+    body: { ...body, ...costHints(), allowanceVersion: 1 },
     signal,
   });
   if (error || !data || typeof data !== "object") {

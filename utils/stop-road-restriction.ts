@@ -1,3 +1,4 @@
+import { roadRequest } from "./cost-observation";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { RouteCoordinate } from "./route-plan";
 import { parseSavedRoadRestriction, roadRestrictionForNavigation } from "./stop-road-restriction-validation";
@@ -81,7 +82,7 @@ export async function nearbyRoads(point: RouteCoordinate): Promise<NearbyRoad[]>
 
 async function directions(start: RouteCoordinate, end: RouteCoordinate, options: Record<string, string>) {
   const params = new URLSearchParams({ access_token: token(), geometries: "geojson", overview: "full", steps: "true", ...options });
-  const response = await fetch(`https://api.mapbox.com/directions/v5/mapbox/driving/${pathPoint(start)};${pathPoint(end)}?${params}`);
+  const response = await roadRequest("directions", 1, () => fetch(`https://api.mapbox.com/directions/v5/mapbox/driving/${pathPoint(start)};${pathPoint(end)}?${params}`));
   if (!response.ok) throw new Error("Could not calculate directions. Check your connection and try again.");
   return (await response.json()).routes?.[0];
 }

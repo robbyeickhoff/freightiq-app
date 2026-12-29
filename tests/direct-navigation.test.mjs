@@ -84,7 +84,7 @@ function routeExit(endExecution, overrides = {}) {
   }).outputText;
   const result = { backs: 0, errors: 0, busy: false, ending: false };
   const bindings = {
-    navigation: { isFocused: () => true }, traceNavigation: () => {},
+    navigation: { isFocused: () => true }, traceNavigation: () => {}, observeGuidance: () => {},
     guidanceStarted: false, keptPickup: false, clearOnStart: { current: null }, ...overrides,
     savingRef: { current: false }, endingNavigation: { current: false },
     setBusy: value => { result.busy = value; }, setIsEnding: value => { result.ending = value; },

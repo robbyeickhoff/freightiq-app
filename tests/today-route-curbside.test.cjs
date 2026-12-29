@@ -6,7 +6,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-async function preview({ dev = false, diagnostics, activeStopId = null, curbDurations, pair = false, startAddress, distances, extra = [], cap = 0, curb = true, learned = false, expensive = false, personal = [], review, confirmed = [],
+async function preview({ receipts, dev = false, diagnostics, activeStopId = null, curbDurations, pair = false, startAddress, distances, extra = [], cap = 0, curb = true, learned = false, expensive = false, personal = [], review, confirmed = [],
   deliveries, approachRoad, lotSteps, flowRows = [], yard = {lat:39,lng:-108},
   durations = [[0, 40, 40], [40, 0, 50], [40, expensive ? 130 : 55, 0]],
   finish = { kind: 'open' },
@@ -53,6 +53,8 @@ async function preview({ dev = false, diagnostics, activeStopId = null, curbDura
         return { ok: curb, json: async () => ({ durations: curbDurations ?? [[0, durations[0][1] + 35, durations[0][2]], durations[1], durations[2]] }) };
       },
     });
+    if (name === 'cost-observation' && receipts)
+      exports.installObservation({record: (...event) => receipts.push(event)});
     return exports;
   }
   const stops = deliveries ?? [
@@ -635,4 +637,13 @@ test('Dev distinguishes a missing approach, already preferred order and subseque
   diagnostics.length=0;
   await preview({...options,activeStopId:'first',confirmed:[rule]});
   assert.match(diagnostics[0],/Active stop/);
+});
+
+test('11 deliveries plus Home Base count both full matrices on each run', async () => {
+  const deliveries = Array.from({length:11}, (_,i) => ({id:String(i),name:'Stop '+i,lat:40+i/100,lng:-108}));
+  const durations = Array.from({length:12},(_,i)=>Array.from({length:12},(_,j)=>Math.abs(i-j)*60));
+  const receipts = [];
+  for(let i=0;i<2;i++) await preview({deliveries,durations,curbDurations:durations,startAddress:'Yard',receipts});
+  for(const kind of ['matrix','curb_matrix'])
+    assert.deepEqual(receipts.filter(([op])=>op===kind),Array(2).fill([kind,'completed',144]));
 });

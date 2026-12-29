@@ -1,3 +1,4 @@
+import { observe, readAI, type CostSink } from "../_shared/cost.ts";
 import { geocodeManifestAddress } from "./geocoding.ts";
 import { askSequenceAI, parseCorrectionAIInput, parseSequenceAIInput } from "../_shared/sequence-ai.ts";
 
@@ -18,6 +19,7 @@ export type ManifestDependencies = {
   model: string;
   mapboxToken: string;
   permanentGeocoding: boolean;
+  recordCost?: CostSink;
   fetch: typeof fetch;
 };
 const headers = {
@@ -163,6 +165,7 @@ export function createManifestHandler(deps: ManifestDependencies) {
         return fail("Could not check your monthly allowance.", 503);
       }
     }
+    const track = observe(userId, body, deps.recordCost);
     if (body.action === "access") return response({ allowed: true });
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 90_000);
@@ -185,7 +188,8 @@ export function createManifestHandler(deps: ManifestDependencies) {
         }
         const deadline = setTimeout(() => controller.abort(), mode === "review_sequence" ? 4000 : 6500);
         try {
-          const proposal = await askSequenceAI({ fetch: deps.fetch, key: deps.openAIKey, model },
+          const proposal = await askSequenceAI({ fetch: deps.fetch, key: deps.openAIKey, model,
+            record: (state, value) => track(mode, state, value) },
             mode, input, controller.signal, draftOutcome);
           if (proposal) draftOutcome?.("draft_ready");
           return response({ proposal, extraSeconds: deps.sequenceAIExtraSeconds ?? null });
@@ -211,7 +215,7 @@ export function createManifestHandler(deps: ManifestDependencies) {
           return fail("Manifest reading is not configured yet.", 503);
         if (!(await deps.reserve(userId, "extract")))
           return fail("Today’s manifest reading limit has been reached. Try tomorrow.", 429);
-        const result = await deps.fetch("https://api.openai.com/v1/responses", {
+        const value = await readAI(deps.fetch("https://api.openai.com/v1/responses", {
           method: "POST",
           signal: controller.signal,
           headers: {
@@ -242,9 +246,8 @@ export function createManifestHandler(deps: ManifestDependencies) {
               },
             },
           }),
-        });
-        if (!result.ok) return fail("The page could not be read. Retry this page later.", 502);
-        const value = await result.json();
+        }), (state, result) => track("extract", state, result));
+        if (!value) return fail("The page could not be read. Retry this page later.", 502);
         if (value.status !== "completed" || !Array.isArray(value.output))
           return fail("The page reading was incomplete. Retry this page.", 502);
         const texts = value.output
@@ -280,13 +283,27 @@ export function createManifestHandler(deps: ManifestDependencies) {
         const address = a as ManifestLookupAddress;
         if (body.action === "saved_stops") {
           if (!(await deps.reserve(userId, "geocode"))) return fail("Address lookup limit reached. Try again tomorrow.", 429);
-          return response({ candidates: await deps.findSavedStops(address, controller.signal) });
+          const candidates = await deps.findSavedStops(address, controller.signal).catch(error => {
+            track("saved_lookup", "unconfirmed");
+            throw error;
+          });
+          track("saved_lookup", "completed");
+          return response({ candidates });
         }
         if (!deps.mapboxToken || !deps.permanentGeocoding)
           return fail("Address lookup is not configured for saved route locations yet.", 503);
         try {
           return response(await geocodeManifestAddress(address, {
-            fetch: deps.fetch, token: deps.mapboxToken, signal: controller.signal,
+            fetch: async (...args) => {
+              try {
+                const result = await deps.fetch(...args);
+                track("permanent_geocode", result.ok ? "completed" : "http_error");
+                return result;
+              } catch (error) {
+                track("permanent_geocode", "unconfirmed");
+                throw error;
+              }
+            }, token: deps.mapboxToken, signal: controller.signal,
             reserve: () => deps.reserve(userId, "geocode"),
           }));
         } catch (error) {

@@ -1,3 +1,4 @@
+import { roadRequest } from "./cost-observation";
 import type { TodayRoute, TodayRouteStop } from "./todays-route";
 
 export type RouteCoordinate = { latitude: number; longitude: number };
@@ -44,7 +45,7 @@ export async function calculateRoutePlan(
   const parts = await Promise.all(chunks.map(async (chunk) => {
     const coordinates = [chunk.origin, ...chunk.stops.map((stop) => ({ latitude: stop.lat, longitude: stop.lng }))];
     const path = coordinates.map((point) => `${point.longitude},${point.latitude}`).join(";");
-    const response = await request(`https://api.mapbox.com/directions/v5/mapbox/driving/${path}?geometries=geojson&overview=full&steps=false&alternatives=false&continue_straight=true&access_token=${encodeURIComponent(token)}`, { signal });
+    const response = await roadRequest("directions", 1, () => request(`https://api.mapbox.com/directions/v5/mapbox/driving/${path}?geometries=geojson&overview=full&steps=false&alternatives=false&continue_straight=true&access_token=${encodeURIComponent(token)}`, { signal }));
     if (!response.ok) throw new Error("Could not calculate the full route. Check your connection and try again.");
     const data = await response.json();
     const result = data.routes?.[0];

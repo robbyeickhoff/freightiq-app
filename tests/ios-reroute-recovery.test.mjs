@@ -53,6 +53,8 @@ struct Result {
   var lastProgressAt = Date(); var lastRawLocation: CLLocation? = CLLocation()
   var liveActivity = Activity(); var rerouteRecoveryID = UUID()
   var rerouteRecovery: Task<Void, Never>?; var window: Bool? = true; var started = 0
+  var events: [String] = []
+  func emit(_ state: String, _ request: Request) { events.append(state) }
   func clearTurnNotification() {}
   func startGuidance(_ routes: NavigationRoutes, _ request: Request) { started += 1; rerouteFailed = false }
 ${source.slice(begin, end)}
@@ -67,7 +69,7 @@ ${source.slice(begin, end)}
     precondition(Harness.provider.calls.count == 1, "Only one fallback may run")
     precondition(Harness.provider.calls[0].coordinates.count == 3, "Keep origin and both stops")
     precondition(Harness.provider.calls[0].coordinates[0].latitude == 39, "Use current GPS")
-    precondition(h.started == 1 && h.rerouteRecovery == nil)
+    precondition(h.started == 1 && h.rerouteRecovery == nil && h.events == ["costRecovery"])
     Harness.provider.fail = true
     h.isRerouting = true
     h.navigationViewController(c, didFailToRerouteWith: Failure.network)

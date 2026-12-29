@@ -1,8 +1,13 @@
+import { registerHooks } from "node:module";
 import assert from "node:assert/strict";
 import test from "node:test";
-// @ts-expect-error Node's test runner needs the explicit TypeScript extension.
-import { calculateRoutePlan, estimatedArrivals, orderedNavigationStops, routePlanChunks, routePlanTotals } from "../utils/route-plan.ts";
 import type { TodayRoute, TodayRouteStop } from "../utils/todays-route";
+
+registerHooks({resolve(id, context, next) {
+  return next(id === "./cost-observation" ? id + ".ts" : id, context);
+}});
+// @ts-expect-error Node's test runner needs the explicit TypeScript extension.
+const { calculateRoutePlan, estimatedArrivals, orderedNavigationStops, routePlanChunks, routePlanTotals } = await import("../utils/route-plan.ts");
 
 const stops = (count: number): TodayRouteStop[] => Array.from({ length: count }, (_, index) => ({
   id: `${index}`, name: `Stop ${index}`, address: "Local test", lat: 39 + index / 1000, lng: -108,

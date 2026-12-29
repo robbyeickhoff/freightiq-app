@@ -1,3 +1,4 @@
+import { costHints } from "./cost-observation";
 import { allowanceKey as routeAllowanceKey } from "./mobile-allowance";
 import { supabase } from "./supabase";
 import type { SequenceReviewInput } from "./route-sequence-review";
@@ -12,7 +13,7 @@ async function request(action: string, input: unknown, signal: AbortSignal, time
   const timeout = setTimeout(abort, timeoutMs);
   try {
     const { data, error } = await supabase.functions.invoke("extract-mobile-manifest", {
-      body: { action, input, allowanceVersion: 1, allowanceKey },
+      body: { action, input, ...costHints(), allowanceVersion: 1, allowanceKey },
       signal: controller.signal,
     });
     if (!error && !controller.signal.aborted && data && typeof data === "object") return data;
