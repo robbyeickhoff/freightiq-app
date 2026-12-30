@@ -22,7 +22,7 @@ Do not mark an item verified from memory. Record the build, device, App Store Co
 
 ## December 29, 2026 · Free update 1.0.2 (119)
 
-**Hold public submission.** [Build 119](https://expo.dev/accounts/robbyeickhof/projects/mfi/builds/8d26a4ec-6a32-4636-897c-609860ab83c3) is the candidate from clean-main commit `2ebc27827a29fbcb984a5f4f188d33c7772b5bcd`. TestFlight showed Testing with both external groups. [Distribution](https://appstoreconnect.apple.com/apps/6760375145/distribution/ios/version/deliverable) showed only 1.0, build 54. No new version record, submission or public edits made. Use the [device checklist](FreightIQFieldTestChanges2026-12-21.md#apple-119-and-pixel-86) for acceptance.
+**Hold public submission.** [Build 119](https://expo.dev/accounts/robbyeickhof/projects/mfi/builds/8d26a4ec-6a32-4636-897c-609860ab83c3) is the candidate from clean-main commit `2ebc27827a29fbcb984a5f4f188d33c7772b5bcd`. TestFlight showed Testing with both external groups. [Distribution](https://appstoreconnect.apple.com/apps/6760375145/distribution/ios/version/deliverable) showed only 1.0, build 54. This was the pre-draft inspection. A later [1.0.2 draft](https://appstoreconnect.apple.com/apps/6760375145/distribution/ios/version/inflight) showed Prepare for Submission with manual release selected. See the device checklist for sign-in and publication status. Use the [device checklist](FreightIQFieldTestChanges2026-12-21.md#apple-119-and-pixel-86) for acceptance.
 
 ### Mac evidence
 
@@ -35,15 +35,17 @@ Do not mark an item verified from memory. Record the build, device, App Store Co
 
 ### Required follow-up before submission
 
-1. **Public text filtering.** [Guideline 1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content) and [trust and safety section 4.7](build-specs/FreightIQAppStoreTrustSafetyBuildSpec.md) call for prevention. The shared Intel warning detects access secrets. Reports, blocking, restricted contributors, moderation and Operations posting limits exist. One moderation admin and four resolved complaints, none outstanding at inspection. Migration 20261229190600 is implemented and tested locally only. It checks new or changed Driver Report text (four fields) and Operations messages for a short list of direct threats, targeted slurs, scam pitches with links and invalid control characters. No external service, historical cleanup or change to intentional access-code sharing. Keep human review. Verify the deployment separately and check the correction experience on devices. Offline validation code 22023 currently preserves the local copy with a generic review message. Confirm who monitors incoming reports and support.
+1. **Public text filtering.** [Guideline 1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content) and [trust and safety section 4.7](build-specs/FreightIQAppStoreTrustSafetyBuildSpec.md) call for prevention. The shared Intel warning detects access secrets. Reports, blocking, restricted contributors, moderation and Operations posting limits exist. One moderation admin and four resolved complaints, none outstanding at inspection. Migration 20261229190600 is live. Both triggers were verified enabled on December 29. It checks new or changed Driver Report text (four fields) and Operations messages for a short list of direct threats, targeted slurs, scam pitches with links and invalid control characters. No external service, historical cleanup or change to intentional access-code sharing. Keep human review. Check the correction experience on devices. Offline validation code 22023 currently preserves the local copy with a generic review message. Confirm who monitors incoming reports and support.
 2. **Deletion.** Settings shows consequences and requires confirmation. The active delete-account function is v12. Repository code checks identity, removes private files and neutralizes owned stops before deleting the login. Live database cascades cover reports, votes, notes, profiles, allowances and costs. Check that a partial failure after cleanup can be retried, and that only disconnected business/location details remain. Use a disposable account. See [Apple deletion guidance](https://developer.apple.com/support/offering-account-deletion-in-your-app/).
-3. **Privacy at the version change.** The [live 1.0 label](https://apps.apple.com/us/app/freightiq/id6760375145) has 13 types for App Functionality only. Preserve existing contact, content and search declarations. For 119 add Photos or Videos for manifest pages under App Functionality. Treat as linked unless de-identification before collection is documented. Add unlinked Crash Data and Performance Data for Mapbox. Include Analytics alongside App Functionality for these, both location types, User ID, Product Interaction, Other Usage Data and Other Diagnostic Data. Preserve linkage where FreightIQ links account counters or diagnostic outcomes. Confirm final provider handling, preview against [Apple definitions](https://developer.apple.com/app-store/app-privacy-details/) and obtain approval before publishing. Apple label changes go live immediately.
-4. **Review access.** TestFlight has an Apple review username, password field populated and login code guidance. The live 1.0 App Review record has older November notes. Do not assume credentials carry over. Live Apple reviewer confirmed, password configured, active, profile present, no verified MFA, unlimited access, last sign-in Dec 29. Former reviewer remains banned. Verify the actual credentials in the new version separately and test password sign-in immediately before review. Use a different free account to test limits.
-5. **Listing and launch.** Current subtitle “Real Driver Delivery Intel”, Navigation / Productivity, keywords and promo are relevant. Existing description covers Intel and the safety disclaimer but omits free limits and new workflow. Current iPhone images show the older map and Operations, iPad shows the old map. December 29 · Do not use the rejected staged set. Replacement iPhone captures from the normal 119 simulator workflow (2ebc278) are in Desktop → FreightIQ 119 - Store Review → Tutorial workflow. See FreightIQ - Revised iPhone Review.pdf in FreightIQ iCloud. Owner accepted pages 1–7 and the revised page 8. Page 8 comes from the post-119 simulator fix for the Apple Maps credit. Use only with a matching signed build. iPad training sign-in and captures, signed-build comparison and upload remain pending. Check icon, [image sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/), review contact, copyright, age answers, monitoring and emergency removal plan. Recommend retaining manual release. No public submission without owner approval.
+3. **Privacy published December 29.** Verified the [US](https://apps.apple.com/us/app/freightiq/id6760375145) and [Canadian](https://apps.apple.com/ca/app/freightiq/id6760375145) public labels at 22:01 UTC. App Functionality covers 16 types including linked Photos or Videos and unlinked Search History, Crash Data and Performance Data. Apple also displays eight unlinked Analytics entries for precise and coarse location, User ID, Product Interaction, Other Usage Data and all three diagnostic types. No tracking declared. Compare the final signed app against this published label before submission.
+4. **Review access.** TestFlight has an Apple review username, password field populated and login code guidance. Replaced the November notes in the 1.0.2 draft and verified the saved text after reloading. The four contact fields and reviewer username match TestFlight. The earlier comparison used a redacted value. Re-entering the active Apple email cleared the Save button after a one-character edit enabled it. No credentials were changed. The Keychain password passed direct production sign-in and identity verification on December 29. Closed the isolated test session. On December 29 the owner signed into the 13-inch iPad simulator manually with the reviewer login. The map loaded and stayed visible through landscape and back to portrait. December 30 · Initial taps failed until the installed app was reopened. The session persisted. Both Telluride stops, satellite zones, Driver Reports, report/block choices, Settings entries, preview and simulated navigation worked. Cancel kept the sample manifest awaiting scan. A second iPad simulator reproduced the blocked taps manually. The invisible iPadOS Save Password layer intercepted Search and Route. Both simulators logged a keyboard presentation failure. December 30 · Physical iPhone Dev (7) passed Search, Route and map pan immediately after signing back in. Apple’s Save Password prompt appeared. Physical iPad behavior remains unverified. Retest first-login responsiveness and route estimates on the signed candidate. Live Apple reviewer confirmed, password configured, active, profile present, no verified MFA, unlimited access, last sign-in Dec 29. Former reviewer remains banned. Test the saved password in the app immediately before review. Use a different free account to test limits.
+5. **Listing and launch.** Current subtitle “Real Driver Delivery Intel”, Navigation / Productivity, keywords and promo are relevant. The 1.0.2 draft now includes the two free limits, new workflow and safety disclaimer. Manual release and the listing fields persisted after sign-in. Current iPhone images show the older map and Operations, iPad shows the old map. December 29 · Do not use the rejected staged set. Replacement iPhone captures from the normal 119 simulator workflow (2ebc278) are in Desktop → FreightIQ 119 - Store Review → Tutorial workflow. See FreightIQ - Revised iPhone Review.pdf in FreightIQ iCloud. Owner accepted pages 1–7 and the revised page 8. Page 8 comes from the post-119 simulator fix for the Apple Maps credit. Use only with a matching signed build. The reviewer session is separate from Training. The iPad map captures are login evidence only. Five iPad originals captured through the reviewer workflow on December 30 are in Desktop → FreightIQ 119 - Store Review → iPad - owner review. Owner approved all five iPad screenshots December 30. Signed-build comparison and upload remain pending. The revised preview requires the post-119 fix. Check icon, [image sizes](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/), review contact, copyright, age answers, monitoring and emergency removal plan. Recommend retaining manual release. No public submission without owner approval.
 
-### Draft listing changes for owner review
+### Listing changes entered for owner review
 
-**Description addition** · Photograph a manifest, check the stops FreightIQ finds, then put them in order with Smart Sequence. The free version includes three manifest imports and three different Smart Sequence routes each month. You can still build and reorder routes by hand after reaching either limit. Only upload pages you have permission to share.
+**Description addition** · Photograph your manifest, check the stops FreightIQ finds, then plan the order of your deliveries with Smart Sequence. Only upload pages you have permission to share.
+
+The free version includes three manifest imports and three different Smart Sequence routes each month. You can still build and reorder routes by hand after reaching either limit.
 
 **What’s New** · Import manifest photos, check deliveries and plan your route with Smart Sequence. Use turn-by-turn directions and see your heading on the compass. Search for a saved stop to see its pin first, then tap the pin to open Stop Intel.
 
@@ -51,7 +53,7 @@ Do not mark an item verified from memory. Record the build, device, App Store Co
 
 **Promotional text** · Find the receiving entrance, check truck fit and read driver reports. Import your manifest and plan the order of your stops.
 
-### Draft App Review notes
+### App Review notes saved in the 1.0.2 draft
 
 Use the email and password in the sign-in fields. Please avoid login codes and password recovery because mailbox access is unavailable. The review account has unlimited imports and sequencing. Regular free accounts receive three manifest imports and three distinct Smart Sequence routes per month.
 
@@ -122,7 +124,7 @@ FreightIQ includes driver-contributed text, photos, stop information, edits, and
 - [ ] Terms or contribution rules prohibit abusive, illegal, dangerous, and unrelated content.
 - [ ] Photo rules address privacy, people, license plates, customer information, and unsafe imagery.
 - [ ] Moderation ownership is established before public release.
-- [ ] Review notes explain reporting and moderation controls.
+- [x] Review notes explain reporting and moderation controls.
 
 Voting, reputation, editing, and deletion do not automatically satisfy Apple's explicit reporting, moderation, blocking, response, and contact expectations.
 
@@ -191,32 +193,32 @@ Voting, reputation, editing, and deletion do not automatically satisfy Apple's e
 - [ ] A stable demo account is available.
 - [ ] The demo account does not require inaccessible SMS, email confirmation, employee approval, or location-specific activation.
 - [ ] Review credentials are tested immediately before submission.
-- [ ] TestFlight **Test Information → Beta App Review Information** uses the current reusable review account rather than an operator or support mailbox.
-- [ ] TestFlight review notes explicitly direct reviewers to password sign-in and tell them not to use login-code or password-recovery paths when mailbox access is unavailable.
+- [x] TestFlight **Test Information → Beta App Review Information** uses the current reusable review account rather than an operator or support mailbox.
+- [x] TestFlight review notes explicitly direct reviewers to password sign-in and tell them not to use login-code or password-recovery paths when mailbox access is unavailable.
 - [x] TestFlight Beta App Review Information and the public App Review Information are checked separately; updating one does not prove the other is current.
 - [ ] Sign in with Apple compliance has been evaluated if third-party social login is offered.
 
 ## 9. App Store Product Page
 
 - [ ] App name and subtitle are final.
-- [ ] Description explains FreightIQ without unsupported safety, routing, or performance claims.
-- [ ] Keywords and categories are appropriate.
+- [x] Description explains FreightIQ without unsupported safety, routing, or performance claims.
+- [x] Keywords and categories are appropriate.
 - [ ] App icon matches the production build.
 - [ ] Required iPhone screenshots show real app use and match the submitted build.
 - [x] Support and privacy-policy URLs are live.
 - [ ] Copyright is correct.
-- [ ] Age-rating questionnaire is completed honestly.
+- [x] December 29 · Saved [Apple’s two new declarations](https://developer.apple.com/news/?id=yxkh08us) and verified both in a fresh App Information tab. Shared Location Yes covers map pins in Operations. Dating and Relationships No. Calculated rating stayed 13+ without an override.
 
 The listing should explain that FreightIQ provides driver-contributed delivery-location intelligence. It must not imply guaranteed truck-safe routing, legal access, site safety, or perfect information unless the released product supports those claims.
 
 ## 10. App Review Information
 
 - [ ] Review contact information is current.
-- [ ] Demo credentials are entered and tested.
-- [ ] Review notes provide precise steps to reach the core experience.
+- [x] Demo credentials entered and reviewer sign-in tested on the iPad simulator December 29. Repeat on the submission build before review.
+- [x] Review notes provide precise steps to reach the core experience.
 - [x] A prepared stop with representative Delivery Zone and Quick Intel data is identified.
-- [ ] Reviewer steps do not require driving, being in Colorado, changing physical location, or waiting for new content.
-- [ ] Review notes explain permissions, account deletion, reporting, and moderation.
+- [x] Reviewer steps do not require driving, being in Colorado, changing physical location, or waiting for new content.
+- [x] Review notes explain permissions, account deletion, reporting, and moderation.
 - [ ] New or unusual functionality is explained.
 
 ### Suggested Review Path
