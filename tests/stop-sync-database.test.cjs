@@ -59,11 +59,11 @@ test(
       assert.ok(syncFunction.proconfig.includes("lock_timeout=500ms"));
     let id = 1;
       const ids = () => `10000000-0000-4000-8000-${String(id++).padStart(12, "0")}`;
-      const apply = async (change, kind, payload, expected = {}, after = null) =>
+      const apply = async (change, kind, payload, expected = {}, after = null, stop = "stop") =>
         (
           await db.query(
             "select public.apply_offline_stop_change_v1($1,'00000000-0000-4000-8000-000000000001',$2,$3,$4::jsonb,$5::jsonb,$6) as result",
-            [change, "stop", kind, JSON.stringify(payload), JSON.stringify(expected), after],
+            [change, stop, kind, JSON.stringify(payload), JSON.stringify(expected), after],
           )
         ).rows[0].result;
       const creation = ids(),
@@ -138,6 +138,65 @@ test(
       await assert.rejects(db.query(
         "select public.apply_offline_stop_change_v1($1,'00000000-0000-4000-8000-000000000002','stop','details','{\"name\":\"Not mine\"}','{\"name\":\"Wrong expected name\"}')",
         [ids()]),e=>e.code==='42501' && !e.detail);
+      // A different driver created the visible stop. Retry the exact original
+      // operation after upgrading, using the old client's four linked edits.
+      await db.exec(`
+        insert into public.mfi_stops(id,name) values('shared','Hardware');
+        select set_config('request.user','00000000-0000-4000-8000-000000000001',false);
+        alter table auth.users add column email_confirmed_at timestamptz default now(),
+          add column deleted_at timestamptz, add column is_anonymous boolean default false,
+          add column banned_until timestamptz;
+        alter table public.mfi_stops add column updated_at timestamptz;
+        create function private.is_contributor_restricted(uuid) returns boolean language sql
+          as $$ select current_setting('test.restricted',true) is not distinct from 'yes' $$;
+        create function private.is_store_reviewer(uuid) returns boolean language sql
+          as $$ select current_setting('test.reviewer',true) is not distinct from 'yes' $$;
+      `);
+      const pinId = ids(), pin = { lat: 39, lng: -108 };
+      const empty = { entrance_lat: null, entrance_lng: null };
+      const retry = (point = pin, change = pinId) => apply(change, "zone", point, empty, null, "shared");
+      const denied = e => e.code === "42501";
+      const upgrade = fs.readFileSync("supabase/migrations/20261230170800_allow_missing_delivery_zone_sync.sql", "utf8");
+      await assert.rejects(retry(), denied);
+      await db.exec("begin");
+      await db.exec(upgrade);
+      assert.equal((await retry()).saved, true);
+      await db.exec("rollback");
+      await assert.rejects(retry(), denied);
+      await db.exec(upgrade);
+      for (const [block, reset] of [
+        ["set test.reviewer='yes'", "reset test.reviewer"],
+        ["set test.restricted='yes'", "reset test.restricted"],
+        ["update auth.users set is_anonymous=true", "update auth.users set is_anonymous=false"],
+        ["update auth.users set banned_until=now()+interval '1 day'", "update auth.users set banned_until=null"],
+        ["update auth.users set email_confirmed_at=null", "update auth.users set email_confirmed_at=now()"],
+        ["update auth.users set deleted_at=now()", "update auth.users set deleted_at=null"],
+        ["update mfi_stops set moderation_status='hidden'", "update mfi_stops set moderation_status='visible'"],
+        ["update mfi_stops set removed_at=now()", "update mfi_stops set removed_at=null"],
+        ["update mfi_stops set entrance_lat=39 where id='shared'", "update mfi_stops set entrance_lat=null where id='shared'"],
+      ]) {
+        await db.exec(block);
+        await assert.rejects(retry(), denied);
+        await db.exec(reset);
+      }
+      for (const point of [{lat:39}, {lat:91,lng:0}, {lat:0,lng:-181}, {lat:"39",lng:1}]) {
+        await assert.rejects(retry(point), e => e.code === "22023");
+      }
+      const saved = await retry();
+      assert.deepEqual(saved.state, { entrance_lat: 39, entrance_lng: -108 });
+      assert.deepEqual(await retry(), saved);
+      await assert.rejects(retry({ lat: 40, lng: -107 }, ids()), denied);
+      await assert.rejects(retry({ lat: null, lng: null }, ids()), denied);
+      let prior = pinId;
+      for (const notes of ["Dock", "Dock 53 ft", "Dock 53 ft back alley"]) {
+        const change = ids();
+        await apply(change, "report", { notes }, { report: null }, prior, "shared");
+        prior = change;
+      }
+      assert.deepEqual((await db.query("select notes from mfi_reports where stop_id='shared'")).rows,
+        [{ notes: "Dock 53 ft back alley" }]);
+      assert.equal((await db.query("select * from private.offline_stop_change_receipts where stop_id='shared'")).rows.length, 4);
+      await apply(ids(), "zone", {lat:null,lng:null}, {entrance_lat:37.1,entrance_lng:-107.1});
       await db.exec("select set_config('request.user','',false)");
       await assert.rejects(
         apply(ids(), "details", { name: "No auth" }, { name: "Clark’s Market" }),
