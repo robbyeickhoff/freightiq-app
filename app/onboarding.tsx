@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Location from "expo-location";
 import { useRouter } from "expo-router";
-import { useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { useRef, useState } from "react";
+import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppButton } from "@/components/ui/app-button";
@@ -15,10 +16,28 @@ export default function OnboardingScreen() {
   const router = useRouter();
   const { colors } = useAppTheme();
   const [step, setStep] = useState(0);
+  const finishing = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const offerLocation = Platform.OS === "ios" && step === 1;
 
-  async function finishOnboarding() {
-    await AsyncStorage.setItem(ONBOARDING_SEEN_KEY, "true");
-    router.replace("/auth");
+  async function finishOnboarding(useLocation = false) {
+    if (finishing.current) return;
+    finishing.current = true;
+    setBusy(true);
+    setSaveFailed(false);
+    try {
+      if (useLocation) {
+        // Wait for the system sheet before presenting sign-in. GPS starts on the map.
+        await Location.requestForegroundPermissionsAsync().catch(() => undefined);
+      }
+      await AsyncStorage.setItem(ONBOARDING_SEEN_KEY, "true");
+      router.replace("/auth");
+    } catch {
+      finishing.current = false;
+      setBusy(false);
+      setSaveFailed(true);
+    }
   }
 
   function handleNext() {
@@ -27,7 +46,7 @@ export default function OnboardingScreen() {
       return;
     }
 
-    void finishOnboarding();
+    void finishOnboarding(offerLocation);
   }
 
   return (
@@ -51,14 +70,24 @@ export default function OnboardingScreen() {
             <>
               <Text style={[styles.title, { color: colors.textPrimary }]}>Real driver intel</Text>
               <Text style={[styles.body, { color: colors.textSecondary }]}>Every stop is built from real delivery experience—not assumptions. Drivers who have already made the delivery share what they learned to help the next driver arrive prepared.</Text>
+              {offerLocation && (
+                <Text style={[styles.body, { color: colors.textSecondary }]}>
+                  Use your location to open the map near you after sign-in and see nearby stops. You can also turn this on later from the map.
+                </Text>
+              )}
             </>
           )}
 
+          {saveFailed && (
+            <Text accessibilityRole="alert" style={[styles.body, { color: colors.danger }]}>
+              Couldn’t finish setup. Please try again.
+            </Text>
+          )}
           <View style={styles.buttonStack}>
-            <AppButton fullWidth onPress={handleNext}>
-              {step === 0 ? "Continue" : "Get Started"}
+            <AppButton fullWidth loading={busy} onPress={handleNext}>
+              {step === 0 ? "Continue" : offerLocation ? "Use My Location" : "Get Started"}
             </AppButton>
-            <AppButton fullWidth onPress={() => void finishOnboarding()} variant="tertiary">
+            <AppButton fullWidth disabled={busy} onPress={() => void finishOnboarding()} variant="tertiary">
               Skip
             </AppButton>
           </View>

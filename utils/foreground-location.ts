@@ -1,6 +1,7 @@
 import * as Location from "expo-location";
 
 const messages = {
+  undetermined: "Location access has not been requested.",
   denied: "Allow FreightIQ to use your location in Settings.",
   services: "Turn on Location Services on your device and try again.",
   temporary: "FreightIQ couldn't get your location yet. Please try again.",
@@ -15,7 +16,7 @@ export class LocationIssue extends Error {
 type Options = {
   signal: AbortSignal;
   accuracy: Location.Accuracy;
-  prompt?: boolean;
+  prompt: boolean | "ifUndetermined";
   permissionOnly?: boolean;
   onPermission?: (granted: boolean) => void;
 };
@@ -57,6 +58,9 @@ export async function foregroundLocation(options: Options) {
     try {
       let permission = await Location.getForegroundPermissionsAsync();
       check(signal);
+      if (permission.status === "undetermined" && options.prompt === false) {
+        throw new LocationIssue("undetermined");
+      }
       // iOS can report denied while device-wide services are off.
       const enabled = await Location.hasServicesEnabledAsync();
       check(signal);
@@ -65,7 +69,7 @@ export async function foregroundLocation(options: Options) {
         continue;
       }
       if (!prompted && permission.canAskAgain &&
-          (permission.status === "undetermined" || (options.prompt && !permission.granted))) {
+          (permission.status === "undetermined" || (options.prompt === true && !permission.granted))) {
         prompted = true;
         permission = await Location.requestForegroundPermissionsAsync();
         check(signal);

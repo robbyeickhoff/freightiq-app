@@ -12,7 +12,7 @@ const fix = { coords:{latitude:39,longitude:-108} };
 const map = read("app/(tabs)/(map)/index.tsx");
 const locate = compile(map.slice(map.indexOf("  const locate = useCallback"), map.indexOf("  useEffect(() => {\n    if (!mapFocused || !appIsActive || mapSuspended) return;",map.indexOf("  const locate = useCallback")))+"\nreturn locate;");
 const wait = (callback, ms) => setTimeout(callback, ms===15000 ? 100 : 0);
-function setup(overrides={}) {
+function setup(overrides={},os="ios") {
   const events=[], alerts=[], moves=[];
   const Location = {
     Accuracy:{ Balanced:3 },
@@ -25,7 +25,7 @@ function setup(overrides={}) {
   const api={};
   new Function("require","exports","setTimeout",compile(read("utils/foreground-location.ts")))(()=>Location,api,wait);
   const controls={
-    ...api,Location,useCallback:f=>f,locationRequest:{current:null},needsInitialFix:{current:true},
+    ...api,Location,Platform:{OS:os},useCallback:f=>f,locationRequest:{current:null},needsInitialFix:{current:true},
     hasUserInteractedRef:{current:false},setLocationGranted:v=>events.push(v),
     setMapInitialRegion:()=>{},setRegion:()=>{},recomputeClusters:()=>{},
     mapRef:{current:{animateToRegion:r=>moves.push(r)}},regionRef:{current:{latitudeDelta:1,longitudeDelta:1}},
@@ -104,4 +104,95 @@ test("navigation and route startup use a fresh fix and stop waiting on cancellat
   await assert.rejects(pending,/cancelled/);
   for(const file of ["app/active-navigation.tsx","hooks/use-route-plan.ts"])
     assert.match(read(file),/await foregroundLocation\(\{\s*signal: .*accuracy: Location.Accuracy.High/);
+});
+
+test("iOS first map and resume stay silent until Center is tapped",async()=>{
+  let prompts=0, fixes=0;
+  const s=setup({
+    getForegroundPermissionsAsync:async()=>({status:"undetermined",granted:false,canAskAgain:true}),
+    requestForegroundPermissionsAsync:async()=>{prompts++;return granted;},
+    getCurrentPositionAsync:async()=>{fixes++;return fix;},
+  });
+  await s.run(false);
+  s.controls.hasUserInteractedRef.current=true;
+  await s.run(false);
+  assert.equal(prompts,0);
+  assert.equal(fixes,0);
+  assert.deepEqual(s.alerts,[]);
+  assert.equal(s.moves.length,0);
+  await s.run(true);
+  assert.equal(prompts,1);
+  assert.equal(fixes,1);
+  assert.equal(s.moves.length,1);
+});
+test("Android first map and explicit navigation still request undecided permission",async()=>{
+  let prompts=0;
+  const s=setup({
+    getForegroundPermissionsAsync:async()=>({status:"undetermined",granted:false,canAskAgain:true}),
+    requestForegroundPermissionsAsync:async()=>{prompts++;return granted;},
+  },"android");
+  await s.run(false);
+  assert.equal(prompts,1);
+  assert.equal(s.moves.length,1);
+  await s.api.foregroundLocation({signal:new AbortController().signal,accuracy:4,prompt:true});
+  assert.equal(prompts,2);
+});
+test("declining Center keeps the map available and does not prompt again on focus",async()=>{
+  let permission={status:"undetermined",granted:false,canAskAgain:true}, prompts=0;
+  const s=setup({
+    getForegroundPermissionsAsync:async()=>permission,
+    requestForegroundPermissionsAsync:async()=>{prompts++;permission=denied;return denied;},
+  });
+  await s.run(true);
+  assert.match(s.alerts[0][1],/Settings/);
+  await s.run(false);
+  assert.equal(prompts,1);
+  assert.equal(s.alerts.length,1);
+  assert.equal(s.moves.length,0);
+  permission=granted;
+  await s.run(false);
+  assert.equal(s.moves.length,1);
+});
+
+test("onboarding waits for Apple's sheet once, permits Skip and leaves Android unchanged",async()=>{
+  const screen=read("app/onboarding.tsx");
+  const logic=compile(screen.slice(screen.indexOf("  const finishing"),screen.indexOf("  return (\n    <SafeAreaView"))+
+    "\nreturn {handleNext,finishOnboarding};");
+  for(const scenario of ["grant","deny","unavailable","skip","android"]){
+    const events=[];
+    let resolve;
+    const response=new Promise(done=>{resolve=done;});
+    const controls={
+      Platform:{OS:scenario==="android"?"android":"ios"},step:1,
+      useRef:current=>({current}),useState:value=>[value,()=>{}],
+      Location:{requestForegroundPermissionsAsync:async()=>{
+        events.push("request");
+        if(scenario==="unavailable")throw Error("unavailable");
+        return response;
+      }},
+      AsyncStorage:{setItem:async()=>{events.push("seen");}},ONBOARDING_SEEN_KEY:"seen",
+      router:{replace:path=>events.push(path)},
+    };
+    const page=new Function(...Object.keys(controls),logic)(...Object.values(controls));
+    if(scenario==="skip")await page.finishOnboarding();
+    else page.handleNext();
+    if(scenario==="grant"||scenario==="deny"){
+      page.handleNext();
+      await page.finishOnboarding();
+      assert.deepEqual(events,["request"]);
+      resolve(scenario==="grant"?granted:denied);
+    }
+    await new Promise(done=>setImmediate(done));
+    const requests=["skip","android"].includes(scenario)?[]:["request"];
+    assert.deepEqual(events,[...requests,"seen","/auth"],scenario);
+  }
+});
+
+test("offline route startup cannot ask for iOS location while constructing its GPS input",()=>{
+  const swift=read("native-navigation/FreightIQNavigation.swift");
+  const start=swift.indexOf("private final class FreightIQNavigationLocationInput");
+  const end=swift.indexOf("func locationManager(",start);
+  assert.ok(start>=0 && end>start);
+  assert.doesNotMatch(swift.slice(start,end),/request(?:WhenInUse|Always)Authorization/);
+  assert.match(read("app/active-navigation.tsx"),/await foregroundLocation\(\{[^}]*prompt: true/);
 });

@@ -516,7 +516,8 @@ private final class FreightIQNavigationLocationInput: NSObject, CLLocationManage
 
   override init() {
     super.init()
-    manager.requestWhenInUseAuthorization()
+    // Offline coverage creates this input even on an empty route.
+    // Active navigation obtains permission and a GPS fix before starting guidance.
     let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
     manager.allowsBackgroundLocationUpdates = modes.contains("location")
     manager.delegate = self

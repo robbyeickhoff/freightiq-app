@@ -1662,7 +1662,8 @@ export default function HomeScreen({ routeAddMode = false, addPickup, routeAddBa
     const options = {
       signal,
       accuracy: Location.Accuracy.Balanced,
-      prompt: manual,
+      // On iOS, asking on first map focus can interrupt Apple's Save Password sheet.
+      prompt: manual || (Platform.OS === "ios" ? false : "ifUndetermined" as const),
       onPermission: (granted: boolean) => {
         setLocationGranted(granted);
         if (!granted || manual || !needsInitialFix.current || hasUserInteractedRef.current || cacheChecked) return;
