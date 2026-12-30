@@ -488,3 +488,82 @@ test("existing report retains its server ID and links only the exact same-stop e
   const second = await h.q.queueStopChange(reportEdit(opened, "second"));
   assert.equal(second.afterId, first.id);
 });
+
+for (const platform of ["ios", "android"]) {
+  const pin = input({ kind: "zone", expected: { entrance_lat: null, entrance_lng: null },
+    payload: { lat: 39, lng: -108 } });
+  const deps = { currentUser: async () => "owner", synced: () => {} };
+  for (const legacy of [false, true]) {
+    test(platform + " keeps the blocked pin and syncs three reports in order, legacy=" + legacy, async () => {
+      const h = harness(platform);
+      const zone = await h.q.queueStopChange(pin);
+      const reports = [];
+      for (const note of ["Dock", "53 ft", "Approach"]) {
+        reports.push(await h.q.queueStopChange(reportEdit(null, note)));
+      }
+      if (legacy) {
+        h.values.set(slot(), JSON.stringify([{ ...zone, state: "review" }, ...reports]));
+      }
+      const sent = [];
+      await h.reload().drainStopChanges("owner", { ...deps, apply: async item => {
+        if (item.kind === "zone") {
+          assert.equal(legacy, false);
+          throw { code: "42501" };
+        }
+        sent.push(item);
+      }});
+      assert.deepEqual(sent.map(x => x.afterId), [null, reports[0].id, reports[1].id]);
+      assert.deepEqual(sent.map(x => x.payload.notes), ["Dock", "53 ft", "Approach"]);
+      const remaining = await h.reload().loadStopChanges("owner");
+      assert.equal(remaining.length, 1);
+      assert.equal(remaining[0].state, "review");
+      assert.deepEqual(remaining[0].payload, zone.payload);
+      await h.q.updateStopChange("owner", zone.id, { state: "waiting" });
+      await h.q.drainStopChanges("owner", { ...deps, apply: async item => sent.push(item) });
+      assert.equal(sent.length, 4);
+      assert.equal(sent[3].id, zone.id);
+      assert.equal((await h.q.loadStopChanges("owner")).length, 0);
+    });
+  }
+  test(platform + " pin conflict and discard preserve report conflicts and their own receipt", async () => {
+    const h = harness(platform);
+    const first = await h.q.queueStopChange(reportEdit(null, "Earlier"));
+    const zone = await h.q.queueStopChange(pin);
+    const report = await h.q.queueStopChange(reportEdit(null, "Keep"));
+    const last = await h.q.queueStopChange(reportEdit(null, "Last"));
+    const sent = [];
+    await h.q.drainStopChanges("owner", { ...deps, apply: async item => {
+      sent.push(item.id);
+      if (item.id !== first.id) throw { code: "PT409", details: '{"report":null}' };
+    }});
+    assert.deepEqual(sent, [first.id, zone.id, report.id]);
+    const q = h.reload();
+    await q.discardStopChangeChain("owner", [zone.id]);
+    const left = await q.loadStopChanges("owner");
+    assert.equal(left.length, 2);
+    assert.equal(left[0].afterId, first.id);
+    assert.equal(left[0].state, "review");
+    assert.equal(left[1].id, last.id);
+    assert.equal(left[1].afterId, report.id);
+  });
+}
+
+test("a second pending pin between reports cannot orphan the next report", async () => {
+  const h = harness("android");
+  const pin = input({ kind: "zone" });
+  const zone = await h.q.queueStopChange(pin);
+  const first = await h.q.queueStopChange(reportEdit(null, "Dock"));
+  const secondZone = await h.q.queueStopChange(pin);
+  const second = await h.q.queueStopChange(reportEdit(null, "Approach"));
+  const sent = [];
+  await h.q.drainStopChanges("owner", {
+    currentUser: async () => "owner", synced: () => {}, apply: async item => {
+      if (item.id === zone.id) throw { code: "42501" };
+      sent.push([item.id, item.afterId]);
+    },
+  });
+  assert.deepEqual(sent, [[first.id, null], [second.id, first.id]]);
+  const pending = await h.reload().loadStopChanges("owner");
+  assert.equal(pending.length, 2);
+  assert.equal(pending[1].id, secondZone.id);
+});

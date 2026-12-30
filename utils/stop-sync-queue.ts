@@ -52,18 +52,46 @@ function locked<T>(fn: () => Promise<T>): Promise<T> {
   storageLock = next.catch(() => undefined);
   return next;
 }
+// Reports edit the driver's own Intel. Only skip a blocked run of zone pins,
+// retaining the prior receipt (including an already synced report) for comparison.
+// Work on the decoded snapshot so retry and discard see the same dependencies.
+function separateBlockedZones(items: StopChange[]) {
+  const blockedStops = new Set<string>();
+  const zones = new Map<string, StopChange>();
+  for (const item of items) {
+    if (item.kind === "zone" && item.state === "review") blockedStops.add(item.stopId);
+    if (!blockedStops.has(item.stopId)) continue;
+    const previous = item.afterId && zones.get(item.afterId);
+    if (previous && previous.stopId === item.stopId) {
+      if (item.kind === "report") item.afterId = item.reportReceiptId ?? previous.afterId;
+      if (item.kind === "zone") zones.set(item.id, previous);
+    } else if (item.kind === "zone") {
+      zones.set(item.id, item);
+    }
+  }
+  return items;
+}
+
+async function openChanges(userId: string, storage: Storage) {
+  const { items, save } = await openStopQueue(userId, storage);
+  return {
+    items: separateBlockedZones(items),
+    save: (next: StopChange[]) => save(separateBlockedZones(next)),
+  };
+}
+
 export async function loadStopChanges(
   userId: string,
   storage: Storage = AsyncStorage,
 ): Promise<StopChange[]> {
-  return locked(async () => (await openStopQueue(userId, storage)).items);
+  return locked(async () => (await openChanges(userId, storage)).items);
 }
 export async function queueStopChange(
   input: Omit<StopChange, "id" | "afterId" | "reportReceiptId" | "state" | "createdAt">,
   storage: Storage = AsyncStorage,
 ) {
   return locked(async () => {
-    const { items, save } = await openStopQueue(input.userId, storage);
+    const { items, save } = await openChanges(input.userId, storage);
     const previous = [...items].reverse().find((x) => x.stopId === input.stopId);
     const source = input.kind === "report" ? reportSources.get(input.expected.report) : undefined;
     // The first save may have finished while the editor was open. The server
@@ -93,7 +121,7 @@ export async function updateStopChange(
   storage: Storage = AsyncStorage,
 ) {
   return locked(async () => {
-    const { items, save } = await openStopQueue(userId, storage);
+    const { items, save } = await openChanges(userId, storage);
     await save(
       patch === null
         ? items.filter((x) => x.id !== id)
@@ -116,7 +144,7 @@ export async function discardStopChangeChain(
   storage: Storage = AsyncStorage,
 ) {
   return locked(async () => {
-    const { items, save } = await openStopQueue(userId, storage);
+    const { items, save } = await openChanges(userId, storage);
     const root = items.find((item) => item.id === ids[0] && item.state === "review");
     if (!root || JSON.stringify(stopChangeChain(items, root)) !== JSON.stringify(ids)) {
       throw new Error("The review changed. Reopen it before discarding.");
@@ -147,10 +175,16 @@ export async function drainStopChanges(
   try {
     const items = await loadStopChanges(userId, deps.storage);
     const blocked = new Set<string>();
+    const blockedZones = new Set<string>();
     for (const item of items) {
       if (blocked.has(item.stopId)) continue;
+      if (blockedZones.has(item.stopId) && item.kind !== "report") {
+        // Never bypass a creation, relocation or stop details dependency.
+        if (item.kind !== "zone") blocked.add(item.stopId);
+        continue;
+      }
       if (item.state === "review") {
-        blocked.add(item.stopId);
+        (item.kind === "zone" ? blockedZones : blocked).add(item.stopId);
         continue;
       }
       if ((await deps.currentUser()) !== userId) return;
@@ -182,7 +216,11 @@ export async function drainStopChanges(
           },
           deps.storage,
         );
-        blocked.add(item.stopId);
+        if (item.kind === "zone") {
+          blockedZones.add(item.stopId);
+          item.state = "review";
+          separateBlockedZones(items);
+        } else blocked.add(item.stopId);
       }
     }
   } finally {

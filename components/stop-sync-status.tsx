@@ -1,3 +1,4 @@
+import { RawColors } from "@/constants/theme";
 import { AppButton } from "@/components/ui/app-button";
 import { AppIcon } from "@/components/ui/app-icon";
 import { useEffect, useRef, useState } from "react";
@@ -38,7 +39,8 @@ export function StopSyncStatus() {
 }
 
 function DriverSyncStatus({ user }: { user: string }) {
-  const { colors } = useAppTheme();
+  const { colors, colorScheme } = useAppTheme();
+  const linkColor = colorScheme === "light" ? RawColors.sunriseDeep : colors.accentStrong;
   const router = useRouter();
 
   const [items, setItems] = useState<StopChange[]>([]);
@@ -171,7 +173,7 @@ function DriverSyncStatus({ user }: { user: string }) {
         >
           <Text accessibilityLiveRegion="polite" style={{ color: colors.textPrimary, fontWeight: "600" }}>
             {items.length
-              ? `${items.length} ${items.length === 1 ? "change" : "changes"} · ${review ? "Needs review" : "Waiting to sync"}`
+              ? `${items.length} ${items.length === 1 ? "change" : "changes"} · ${review ? "Sync paused" : "Waiting to sync"}`
               : notice}
           </Text>
           {items.length ? (
@@ -188,43 +190,42 @@ function DriverSyncStatus({ user }: { user: string }) {
         onRequestClose={() => setOpen(false)}
         onShow={() => reviewScroll.current?.scrollTo({ y: reviewScrollY.current, animated: false })}
       >
-        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background, padding: 20 }}>
-          <Pressable onPress={() => setOpen(false)} style={{ paddingVertical: 12 }}>
-            <Text style={{ color: colors.accent, fontWeight: "600" }}>Done</Text>
-          </Pressable>
-          <Text style={{ color: colors.textPrimary, fontSize: 24, fontWeight: "700" }}>
-            {review ? "Review saved edits" : "Saved on this phone"}
-          </Text>
-          {!review ? (
-            <Text style={{ color: colors.textSecondary, marginTop: 8 }}>
-              Edits sync while FreightIQ is open.
-            </Text>
-          ) : null}
-          {items.length && !review ? (
-            <Pressable
-              accessibilityRole="button"
-              style={{ paddingVertical: 12 }}
-              onPress={() => {
-                setHiddenQueue(queueKey);
-                setOpen(false);
-              }}
-            >
-              <Text style={{ color: colors.accent, fontWeight: "600" }}>Hide banner</Text>
-            </Pressable>
-          ) : null}
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background, paddingHorizontal: 16 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" }}>
+            <AppButton variant="tertiary" size="compact" textStyle={{ color: linkColor }}
+              style={{ paddingHorizontal: 0, minHeight: 48 }} onPress={() => setOpen(false)}>
+              Done
+            </AppButton>
+            {!review && items.length > 0 && (
+              <AppButton variant="tertiary" size="compact" textStyle={{ color: linkColor }}
+                style={{ paddingHorizontal: 0, minHeight: 48 }} onPress={() => {
+                  setHiddenQueue(queueKey);
+                  setOpen(false);
+                }}>
+                Hide banner
+              </AppButton>
+            )}
+          </View>
           <ScrollView
             ref={reviewScroll}
+            contentContainerStyle={{ paddingBottom: 32 }}
             onScroll={(event) => {
               reviewScrollY.current = event.nativeEvent.contentOffset.y;
             }}
             scrollEventThrottle={16}
           >
+            <Text accessibilityRole="header" style={{ color: colors.textPrimary, fontSize: 26, fontWeight: "700" }}>
+              {items.length ? "Saved edits" : "No pending edits"}
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 16, marginTop: 6, marginBottom: 6 }}>
+              {review
+                ? "Some edits couldn’t sync. They’re saved on this phone. Tap a stop to review them."
+                : items.length ? "Keep FreightIQ open to sync your edits." : "You can close this screen."}
+            </Text>
             {Array.from(groups, ([stopId, group]) => {
               const first = group[0];
               const isOpen = expanded.has(stopId);
-              const status = group.some((edit) => edit.state === "review")
-                ? "Needs review"
-                : "Waiting to sync";
+              const paused = group.some((edit) => edit.state === "review");
               return (
                 <View
                   key={stopId}
@@ -233,11 +234,11 @@ function DriverSyncStatus({ user }: { user: string }) {
                     borderColor: colors.border,
                     borderRadius: 16,
                     borderWidth: 1,
-                    padding: 12,
+                    padding: 16,
                     marginTop: 12,
                   }}
                 >
-                  <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8, flexWrap: "wrap" }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityState={{ expanded: isOpen }}
@@ -261,8 +262,8 @@ function DriverSyncStatus({ user }: { user: string }) {
                         <Text style={{ color: colors.textPrimary, fontSize: 18, fontWeight: "600" }}>
                           {first.name}
                         </Text>
-                        <Text style={{ color: colors.textSecondary, marginTop: 4 }}>
-                          {group.length} saved {group.length === 1 ? "edit" : "edits"} · {status}
+                        <Text style={{ color: paused ? linkColor : colors.textSecondary, marginTop: 4, fontWeight: "600" }}>
+                          {group.length} saved {group.length === 1 ? "edit" : "edits"} · {paused ? "Sync paused" : "Waiting to sync"}
                         </Text>
                       </View>
                       <View style={{ transform: [{ rotate: isOpen ? "90deg" : "0deg" }] }}>
@@ -273,7 +274,8 @@ function DriverSyncStatus({ user }: { user: string }) {
                       size="compact"
                       variant="tertiary"
                       accessibilityLabel={`View Stop Intel for ${first.name}`}
-                      style={{ paddingHorizontal: 2 }}
+                      style={{ paddingHorizontal: 2, minHeight: 44 }}
+                      textStyle={{ color: linkColor }}
                       onPress={() => {
                         setOpen(false);
                         router.push({
@@ -308,18 +310,14 @@ function DriverSyncStatus({ user }: { user: string }) {
                             : "Retry Sync";
                         const confirmDiscard = () =>
                           Alert.alert(
-                            !canKeep
-                              ? "Discard these saved edits from this phone?"
-                              : discardIds.length === 1
-                                ? "Keep the server version and discard this edit from this phone?"
-                                : `Keep the server version and discard ${discardIds.length} edits from this phone?`,
-                            canKeep
-                              ? undefined
-                              : "You cannot undo this. No changes will be sent to FreightIQ.",
+                            discardIds.length === 1
+                              ? "Discard this edit?"
+                              : `Discard these ${discardIds.length} edits?`,
+                            `This removes the selected edits for ${first.name} from this phone. FreightIQ’s saved information stays the same. You can’t undo this.`,
                             [
                               { text: "Cancel", style: "cancel" },
                               {
-                                text: canKeep ? "Keep Server Version" : "Discard saved edits",
+                                text: "Discard",
                                 style: "destructive",
                                 onPress: () => {
                                   void (async () => {
@@ -347,55 +345,49 @@ function DriverSyncStatus({ user }: { user: string }) {
                             key={item.id}
                             style={{ marginTop: 12, borderTopWidth: 1, borderColor: colors.border }}
                           >
-                            {differences.map(({ label, before, after }) => (
-                              <View key={label} style={{ marginTop: 12 }}>
-                                <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>{label}</Text>
-                                <Text style={{ color: colors.textSecondary }}>
-                                  {item.conflict ? "Last checked" : "Before this edit"}: {before}
-                                </Text>
-                                <Text style={{ color: colors.accentStrong }}>Your edit: {after}</Text>
-                              </View>
-                            ))}
-                            {linked.flatMap((edit) =>
-                              changedFields(edit, edit.expected).map(({ label, before, after }) => (
-                                <View key={edit.id + label} style={{ marginTop: 12 }}>
-                                  <Text style={{ color: colors.textPrimary, fontWeight: "600" }}>
-                                    {label}
-                                  </Text>
-                                  <Text style={{ color: colors.textSecondary }}>
-                                    Before this edit: {before}
-                                  </Text>
-                                  <Text style={{ color: colors.accentStrong }}>Queued next: {after}</Text>
+                            {[item, ...linked].map((edit, index) => {
+                              const fields = index ? changedFields(edit, edit.expected) : differences;
+                              if (!fields.length) return null;
+                              return (
+                                <View key={edit.id} style={{ marginTop: 14, gap: 10 }}>
+                                  {index > 0 && (
+                                    <Text style={{ color: colors.textSecondary, fontWeight: "600" }}>
+                                      Next saved edit
+                                    </Text>
+                                  )}
+                                  {fields.map(({ label, before, after, hasServerValue }) => (
+                                    <View key={label} style={{ gap: 3 }}>
+                                      <Text style={{ color: colors.textSecondary, fontSize: 14 }}>{label}</Text>
+                                      <Text style={{ color: colors.textPrimary, fontSize: 16, fontWeight: "600" }}>
+                                        {after}
+                                      </Text>
+                                      {(hasServerValue || (!index && item.conflict)) && (
+                                        <Text style={{ color: colors.textSecondary }}>
+                                          {!index && item.conflict ? "In FreightIQ" : "Previously"}: {before}
+                                        </Text>
+                                      )}
+                                    </View>
+                                  ))}
                                 </View>
-                              )),
-                            )}
-                            {reviewing && !canKeep && (
-                              <Text style={{ color: colors.textSecondary, marginTop: 12 }}>
-                                {item.conflict
-                                  ? "No competing value was found for these changes."
-                                  : "No server comparison available."}
-                              </Text>
+                              );
+                            })}
+                            {reviewing && (
+                              <View style={{ backgroundColor: colors.accentMuted, borderRadius: 12, padding: 12, marginTop: 16 }}>
+                                <Text style={{ color: colors.textPrimary, fontSize: 15 }}>
+                                  {item.conflict && differences.length
+                                    ? "This stop changed. Compare your edits with FreightIQ before applying them."
+                                    : item.kind === "zone"
+                                      ? "Check the pin in Stop Intel, then tap Retry Sync."
+                                      : "Check your edit in Stop Intel, then tap Retry Sync."}
+                                </Text>
+                              </View>
                             )}
                             {(!isLinked || reviewing) && (
-                              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 }}>
-                                {reviewing && (
-                                  <AppButton
-                                    size="compact"
-                                    variant="secondary"
-                                    disabled={!canKeep}
-                                    style={{
-                                      flexGrow: 1,
-                                      borderColor: canKeep ? colors.accentStrong : colors.border,
-                                    }}
-                                    onPress={confirmDiscard}
-                                  >
-                                    Keep Server Version
-                                  </AppButton>
-                                )}
+                              <View style={{ alignItems: "center", marginTop: 16 }}>
                                 {item.conflict ? (
                                   <AppButton
                                     size="compact"
-                                    style={{ flexGrow: 1 }}
+                                    style={{ minHeight: 44, maxWidth: "100%" }}
                                     onPress={() =>
                                       Alert.alert(
                                         discardIds.length > 1
@@ -441,7 +433,7 @@ function DriverSyncStatus({ user }: { user: string }) {
                                 ) : (
                                   <AppButton
                                     size="compact"
-                                    style={{ flexGrow: 1 }}
+                                    style={{ minHeight: 44, maxWidth: "100%" }}
                                     onPress={() => {
                                       void updateStopChange(user, item.id, {
                                         state: "waiting",
@@ -458,14 +450,15 @@ function DriverSyncStatus({ user }: { user: string }) {
                                 )}
                               </View>
                             )}
-                            {reviewing && !item.conflict && (
+                            {reviewing && (canKeep || !item.conflict) && (
                               <AppButton
                                 size="compact"
-                                variant="tertiary"
+                                variant="secondary"
+                                style={{ alignSelf: "center", borderColor: colors.dangerText, marginTop: 20, minHeight: 44, maxWidth: "100%" }}
                                 onPress={confirmDiscard}
-                                textStyle={{ color: colors.danger }}
+                                textStyle={{ color: colors.dangerText }}
                               >
-                                Discard saved edits
+                                {canKeep ? "Keep FreightIQ Version" : discardIds.length === 1 ? "Discard This Edit" : `Discard ${discardIds.length} Edits`}
                               </AppButton>
                             )}
                           </View>
@@ -505,20 +498,21 @@ function changedFields(item: StopChange, server: Record<string, any>) {
       composeLegacyContact({ ...after, checkInNotes: "" }),
     );
     add("Check-in notes", before.checkInNotes, after.checkInNotes);
-  } else if (item.kind === "zone") {
-    add("Delivery Zone latitude", server.entrance_lat, saved.lat);
-    add("Delivery Zone longitude", server.entrance_lng, saved.lng);
   } else {
-    const labels = {
-      name: "Business",
-      address: "Address",
-      lat: "Latitude",
-      lng: "Longitude",
-      entrance_lat: "Delivery Zone latitude",
-      entrance_lng: "Delivery Zone longitude",
+    const pin = (label: string, lat: string, lng: string, nextLat: string, nextLng: string) => {
+      if (!(nextLat in saved || nextLng in saved)) return;
+      if (server[lat] === saved[nextLat] && server[lng] === saved[nextLng]) return;
+      const existing = server[lat] != null || server[lng] != null;
+      add(label, existing ? "Pin set" : null,
+        saved[nextLat] == null ? "Remove pin" : existing ? "Move pin" : "Add pin");
     };
-    for (const [key, label] of Object.entries(labels)) {
-      if (saved[key] != null || (item.kind === "move" && key in saved)) add(label, server[key], saved[key]);
+    if (item.kind === "zone") {
+      pin("Delivery Zone", "entrance_lat", "entrance_lng", "lat", "lng");
+    } else {
+      if (saved.name != null) add("Business", server.name, saved.name);
+      if (saved.address != null) add("Address", server.address, saved.address);
+      pin("Stop location", "lat", "lng", "lat", "lng");
+      pin("Delivery Zone", "entrance_lat", "entrance_lng", "entrance_lat", "entrance_lng");
     }
   }
   const display = (value: unknown) =>
@@ -556,7 +550,7 @@ export function PendingStopStatus({ stopId }: { stopId: string }) {
           setStatus(
             items.length
               ? items.some((x) => x.state === "review")
-                ? "Needs review · Saved on this phone"
+                ? "Sync paused · Saved on this phone"
                 : "Waiting to sync · Saved on this phone"
               : "",
           );
