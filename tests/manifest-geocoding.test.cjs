@@ -439,3 +439,13 @@ test('a town spelling fix is not applied to a fallback search', async () => {
   assert.equal(result.candidates[0].localityReviewRequired, true);
   assert.equal(result.autoCandidateId, null);
 });
+
+test('a business loop map result cannot silently switch to the main Interstate', async () => {
+  const address = { ...input, street: '2135 I 70 BUSINESS LOOP' };
+  for (const name of ['2135 I-70BL', '2135 I-70']) {
+    const hit = feature({ name, full_address: name + ', Postal Town, Colorado 80000, United States' });
+    hit.properties.context.address.name = name;
+    const { result } = await run(address, () => [hit]);
+    assert.equal(result.candidates.length, name.endsWith('BL') ? 1 : 0);
+  }
+});

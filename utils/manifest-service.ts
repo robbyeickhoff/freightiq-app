@@ -1,5 +1,5 @@
 import { costHints } from "./cost-observation";
-import { directionalSearchStreet, normalizeStreet } from "./address-identity";
+import { directionalSearchStreet, interstateLoopStreet, normalizeStreet } from "./address-identity";
 import { supabase } from "./supabase";
 import { searchSavedStops } from "./saved-stop-search";
 import { readGuardedFreightIq, type FreightIqStopReadRow } from "./freightiq-stop-reads";
@@ -77,8 +77,9 @@ export async function resolveManifestStop(
   // Editing the delivery clears its resolution before the next lookup.
   if (!fresh && stop.resolution?.driverConfirmed && !stop.resolution.freightIqStop &&
       validManifestCoordinate(stop.resolution)) return stop;
+  // The directory searches by prefix. Check results against the original stop.
   const address = {
-    street: manifestLookupStreet(stop.street),
+    street: interstateLoopStreet(manifestLookupStreet(stop.street)),
     city: stop.city,
     state: stop.state,
     postalCode: stop.postalCode,

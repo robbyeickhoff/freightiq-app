@@ -480,10 +480,21 @@ export function normalizeAddressText(value: string): string {
       (match, prefix: string, word: string) => Object.hasOwn(NUMBERED_STREET_ORDINALS, word)
         ? prefix + NUMBERED_STREET_ORDINALS[word] : match);
 }
+// Only an explicit Interstate business loop can use BL. Keeping BL attached to
+// the number prevents a missing road suffix from matching the main Interstate.
+// Leave the house, direction and any suite exactly as supplied for lookup.
+export function interstateLoopStreet(street: string): string {
+  return street.replace(
+    /^(\d+[a-z]?\s+(?:(?:north|south|east|west|n|s|e|w|ne|nw|se|sw)\s+)?)(?:i\s*-?\s*|interstate\s+)(\d{1,3})(?:[\s-]*bl|\s+business\s+loop)\b/i,
+    "$1I-$2BL",
+  );
+}
+
 export function normalizeStreet(value: string): string {
   const street = value.trim();
   const unit = street.match(/^(?:unit|suite|ste|apt|apartment|#)\.?\s*([a-z0-9-]+)\s*,?\s*(?=\d)/i);
-  const normalized = normalizeAddressText(unit ? `${street.slice(unit[0].length)} unit ${unit[1]}` : street);
+  const line = unit ? `${street.slice(unit[0].length)} unit ${unit[1]}` : street;
+  const normalized = normalizeAddressText(interstateLoopStreet(line));
   const words = normalized.split(" ");
   const last = words.at(-1) ?? "";
   const before = words.at(-2) ?? "";

@@ -560,3 +560,32 @@ test('photo review summary counts outstanding pages and selected stops before sh
   assert.equal(importSummary(9,9,0,0,'Reading…'),'9 stops · Reading…');
   assert.equal(importSummary(9,9,0,0,''),'9 stops · Ready to add');
 });
+
+test('Interstate business loop spelling matches the saved pin without changing the manifest', async () => {
+  const t = service({ candidates: [], precise: false });
+  const pin = { id: 'teltech', name: 'TelTech Communications', lat: 39.07, lng: -108.6,
+    address: '2135 I-70BL, Grand Junction, CO 81501', city: 'Grand Junction', state_code: 'CO' };
+  t.setSaved(({ street }) => ['2135 I-70BL', '2135 I-70BL STE 6'].includes(street) ? [pin] : []);
+  const resolve = (street, name = 'TELTECH COMMUNICATIONS') => t.out.resolveManifestStop({
+    ...t.stop, street, name, city: pin.city, postalCode: '81501',
+  }, new AbortController().signal);
+  for (const street of ['2135 I 70 BUSINESS LOOP', '2135 I-70 BL', '2135 Interstate 70 Business Loop']) {
+    const result = await resolve(street);
+    assert.equal(result.resolution?.id, pin.id, street);
+    assert.equal(result.street, street);
+  }
+  assert.equal(t.geocodes(), 0);
+  const suite = await resolve('2135 I 70 BUSINESS LOOP STE 6');
+  assert.equal(suite.resolution, undefined);
+  assert.equal(t.intake.savedReviewReason(suite, suite.candidates[0]), 'unit');
+  const other = await resolve('2135 I 70 BUSINESS LOOP', 'TELTECH GROUP CROSSINGS');
+  assert.equal(other.resolution, undefined);
+  assert.deepEqual(Array.from(t.intake.manifestReviewChoices(other), c => c.freightIqStop), [true, false]);
+  const merged = t.intake.mergeManifestStops(suite, other);
+  assert.equal(merged.resolution, undefined);
+  assert.equal(merged.candidates.length, 0);
+  t.setSaved([{ ...pin, address: '2135 I-70BL Suite 7, Grand Junction, CO 81501' }]);
+  const conflict = await resolve('2135 I 70 BUSINESS LOOP STE 6');
+  assert.equal(conflict.resolution, undefined);
+  assert.ok(!t.intake.manifestReviewChoices(conflict).some(c => c.id === pin.id));
+});

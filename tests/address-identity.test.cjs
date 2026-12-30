@@ -39,3 +39,16 @@ test('lookup cleanup splits compact road numbers without damaging numbered stree
   assert.equal(m.cleanLocationSearchQuery('125 21st St, Unit 4'), '125 21st St, Unit 4');
   assert.equal(m.cleanLocationSearchQuery('Company Office, LLC'), 'Company Office, LLC');
 });
+
+test('business loop aliases preserve the highway, direction and unit', () => {
+  const full = '432 E Interstate 25 Business Loop Suite 6';
+  const short = '432 E I-25BL #6';
+  assert.equal(m.sameStreetAddress(short, full), true);
+  assert.equal(m.sameGeocodedStreet(full, short), true);
+  assert.equal(m.normalizeStreet(m.normalizeStreet(full)), m.normalizeStreet(short));
+  for (const street of ['432 E I-25', '432 E I-26BL', '432 E US-25BL', '432 W I-25BL',
+    '432 E I-25 Business Spur', '432 E I-25BL Unit 7', '433 E I-25BL']) {
+    assert.equal(m.sameStreetAddress(street, full, true), false, street);
+    assert.equal(m.sameGeocodedStreet(full, street), false, street);
+  }
+});
