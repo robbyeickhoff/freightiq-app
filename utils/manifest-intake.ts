@@ -176,7 +176,7 @@ export const manifestDeliveryFields = ["name", "street", "city", "state", "posta
 export function canSaveManifestDelivery(saved: ManifestStop, edited: ManifestStop): boolean {
   if (!edited.street.trim() || !edited.city.trim() || !edited.state.trim()) return false;
   if (manifestDeliveryFields.some(field => saved[field].trim() !== edited[field].trim())) return true;
-  return manifestNeedsReview(saved) || (!saved.resolution && manifestChoicesForStop(saved).length === 0);
+  return manifestNeedsReview(saved) || (saved.resolution ? manifestStopNeedsAttention(saved) : manifestChoicesForStop(saved).length === 0);
 }
 
 function manifestHasConfidentAddress(stop: ManifestStop): boolean {
@@ -889,4 +889,45 @@ export function mergeSelectedManifestStops(stops: ManifestStop[], sourceId: stri
     throw new Error("Choose two included deliveries to merge.");
   const merged = mergeManifestStops(source, target);
   return stops.filter(stop => stop.id !== targetId).map(stop => stop.id === sourceId ? merged : stop);
+}
+
+// Review guidance and the final save must agree, including after a saved stop changes.
+export function manifestStopNeedsAttention(stop: ManifestStop): boolean {
+  const resolution = stop.resolution;
+  if (!resolution || manifestNeedsReview(stop)) return true;
+  if (!resolution.freightIqStop) return false;
+  // An old candidate with the same ID must not validate a different delivery.
+  const saved = stop.candidates.find(c => c.freightIqStop && c.id === resolution.id);
+  if (saved && (saved.name !== resolution.name || saved.address !== resolution.address)) return true;
+  return selectManifestMatch(stop, [...stop.candidates, resolution])?.id !== resolution.id;
+}
+
+export function manifestStopStatus(stop: ManifestStop, choices: ManifestCandidate[], pending: boolean): { tone: "muted" | "ready" | "review" | "error"; label: string } {
+  if (stop.excluded) return { tone: "muted", label: "Removed" };
+  if (pending) return { tone: "muted", label: "Looking for a match…" };
+  if (!manifestStopNeedsAttention(stop)) {
+    return { tone: "ready", label: stop.resolution?.freightIqStop ? "✓ Saved FreightIQ stop" : "✓ Address located" };
+  }
+  if (choices.some(c => c.freightIqStop)) return { tone: "review", label: "Confirm saved stop" };
+  if (choices.some(c => manifestStreetTypeDiffers(stop, c))) return { tone: "review", label: "Check street type" };
+  if (choices.length) return { tone: "review", label: "Confirm address" };
+  if (manifestNeedsReview(stop) || stop.resolution) return { tone: "review", label: "Check stop details" };
+  if (stop.issue?.includes("lookup failed")) return { tone: "review", label: "Retry address lookup" };
+  return { tone: "error", label: "Address not found · Edit address" };
+}
+
+export function manifestChoiceReason(stop: ManifestStop, candidate: ManifestCandidate) {
+  const warning = manifestCandidateTownNote(stop, candidate);
+  if (!candidate.freightIqStop) return warning;
+  const { manifest, savedStop, differences } = manifestSavedStopComparison(stop, candidate);
+  const reasons = [];
+  if (differences.name) reasons.push("The business names differ. Only use this stop if it’s the same delivery.");
+  if (differences.unit) {
+    reasons.push(manifest.unit && savedStop.unit
+      ? `Your manifest lists Unit ${manifest.unit}. This stop lists Unit ${savedStop.unit}.`
+      : manifest.unit ? `Your manifest lists Unit ${manifest.unit}. This stop has no unit listed.`
+        : `This stop lists Unit ${savedStop.unit}. Your manifest has no unit listed.`);
+  }
+  if (warning && !(warning === "Verify unit" && differences.unit)) reasons.push(warning);
+  return reasons.join(" ") || "Check the name and address before using this stop.";
 }

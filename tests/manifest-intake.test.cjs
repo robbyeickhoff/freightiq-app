@@ -646,3 +646,34 @@ test('Gold Mountain keeps its own address and name when Tribe shares the pin', (
     {...point,address:'300 Mahoney Dr, Telluride, CO 81435'}]};
   assert.deepEqual(Array.from(m.manifestReviewChoices(mahoney),c=>c.id),['festival','map']);
 });
+
+test('review colors follow actual import eligibility, including stale saved stops and private pins', () => {
+  const stop = m.groupManifestPages([page('p',[shipment()])])[0];
+  const saved = {id:'shop',name:'Acme',address:'120 N Main St, Ouray, CO 81427',
+    lat:38,lng:-107,freightIqStop:true};
+  const matched = {...stop, resolution:saved, candidates:[saved]};
+  const status = (row, pending=false) => m.manifestStopStatus(row, m.manifestReviewChoices(row), pending);
+  assert.equal(status(matched).tone,'ready');
+  assert.equal(status(matched,true).tone,'muted');
+  assert.equal(status({...matched,excluded:true}).tone,'muted');
+  const changed = {...matched,resolution:{...saved,address:'190 Other Rd, Ouray, CO 81427'}};
+  assert.equal(status(changed).tone,'review');
+  assert.equal(m.canSaveManifestDelivery(changed,changed),true);
+  assert.equal(m.canSaveManifestDelivery(matched,matched),false);
+  assert.equal(status({...stop,resolution:{...saved,freightIqStop:false}}).tone,'ready');
+  assert.equal(status(stop).tone,'error');
+  assert.equal(status({...stop,issue:'Location lookup failed.'}).tone,'review');
+  assert.equal(status({...matched,street:''}).tone,'review');
+});
+
+test('guidance explains different businesses and missing units without accepting a match', () => {
+  const stop = m.groupManifestPages([page('p',[shipment({streetAddress:'120 North Main Street Ste 6'})])])[0];
+  const saved = {id:'other',name:'Other tenant',address:'120 N Main St, Ouray, CO 81427',
+    lat:38,lng:-107,freightIqStop:true};
+  const warning = m.manifestChoiceReason(stop,saved);
+  assert.match(warning,/business names differ/);
+  assert.match(warning,/Unit 6/);
+  assert.equal(m.manifestStopNeedsAttention(stop),true);
+  assert.equal(m.selectManifestMatch(stop,[saved]),undefined);
+  assert.equal(stop.resolution,undefined);
+});

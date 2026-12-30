@@ -1,3 +1,4 @@
+import { ManifestProgress } from "@/components/manifest-progress";
 import { traceNavigation } from "@/utils/navigation-trace";
 import { useDisclosureScroll } from "@/hooks/use-disclosure-scroll";
 import { useMapSuspension } from "@/hooks/use-map-suspension";
@@ -442,6 +443,23 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
   );
   const routeComplete = completed.length > 0 && upcoming.length === 0;
   const routeKey = `${route.date}:${route.createdAt}`;
+  const [importSetup, setImportSetup] = useState<{ key: string; summary: string } | null>(null);
+  useEffect(() => {
+    if (!isTab || !routeDetailsFocused || !params.sequenceImport) return;
+    // Consume once. Never launch setup for a changed route or start a paid request here.
+    const version = params.sequenceImport;
+    const added = Number(params.added);
+    const skipped = Number(params.skipped);
+    router.setParams({ sequenceImport: "", added: "", skipped: "" });
+    if (version !== route.updatedAt || !Number.isInteger(added) || added < 1 || !canSuggestOrder || isStale ||
+        route.execution.status === "active" || upcoming.length < 2 || upcoming.length > MAX_SUGGESTION_STOPS) return;
+    setShowRouteList(true);
+    setSequencing(false);
+    sequenceStart.current = null;
+    setImportSetup({ key: routeKey, summary: `${added} ${added === 1 ? "stop" : "stops"} added.` +
+      (skipped ? ` ${skipped} already on your route.` : "") });
+  }, [isTab, routeDetailsFocused, params.sequenceImport, params.added, params.skipped, router,
+    route.updatedAt, canSuggestOrder, isStale, route.execution.status, upcoming.length, routeKey]);
   const routeList = useRef<FlatList<TodayRouteStop>>(null);
   const reveal = useDisclosureScroll((offset, animated) => routeList.current?.scrollToOffset({ offset, animated }));
   const [completedDisclosure, setCompletedDisclosure] = useState<{ key: string; expanded: boolean }>();
@@ -1452,6 +1470,9 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
             <View style={styles.listHeader}>
               {nextStop ? (
                 <>
+                  {!sequencing && appliedSequence?.routeKey === routeKey && appliedSequence.userId === userId &&
+                    sameDeliveryOrder(appliedSequence.ids, upcoming.map(stop => stop.id)) && route.execution.status !== "active" ?
+                    <ManifestProgress step="Ready" /> : null}
                   <View style={styles.sequenceHeading}>
                     {sequencing ? (
                       <Text accessibilityRole="header" style={[styles.sectionTitle, styles.routeSectionTitle, { color: colors.textPrimary }]}>
@@ -1688,6 +1709,13 @@ function AccountRouteScreen({ isTab }: { isTab: boolean }) {
           </ScrollView>
         </View>
       </Modal>
+      {importSetup?.key === routeKey && canSuggestOrder && !isStale && route.execution.status !== "active" &&
+        upcoming.length >= 2 && upcoming.length <= MAX_SUGGESTION_STOPS ? (
+        <TodayRouteSuggestion routeCreatedAt={route.createdAt} stops={upcoming} userId={userId}
+          activeStopId={route.execution.activeStopId} importSummary={importSetup.summary}
+          onDismissImport={() => setImportSetup(null)}
+          onApply={stops => saveSequence(stops, upcoming.map(stop => stop.id))} />
+      ) : null}
       {correctionPrompt && correctionPrompt.userId === userId &&
         correctionPrompt.routeKey === `${route.date}:${route.createdAt}` &&
         sameDeliveryOrder(correctionPrompt.stops.map(stop => stop.id), upcoming.map(stop => stop.id)) ? (

@@ -1,3 +1,5 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { ManifestProgress } from "@/components/manifest-progress";
 import { useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, ScrollView, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -79,7 +81,9 @@ function RouteOrderCard({ label, stops, seconds, meters, note, featured = false,
   return featured ? <AppCard clipContent>{content}</AppCard> : content;
 }
 
-export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreatedAt, onApply }: {
+export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreatedAt, onApply, importSummary, onDismissImport }: {
+  importSummary?: string;
+  onDismissImport?: () => void;
   routeCreatedAt: string;
   stops: TodayRouteStop[];
   activeStopId: string | null;
@@ -88,7 +92,9 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreated
 }) {
   const { colors } = useAppTheme();
   const request = useRef<AbortController | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(importSummary));
+  const [readingStart, setReadingStart] = useState(true);
+  const startPreference = userId ? `freightiq:sequence-start:v1:${userId}` : null;
   const [homeBaseSetup, setHomeBaseSetup] = useState(false);
   const [firstStopId, setFirstStopId] = useState("");
   const [expanded, setExpanded] = useState<"start" | "first" | "finish" | null>(null);
@@ -117,8 +123,8 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreated
   }, [open, suggestion, userId, routeCreatedAt]);
 
   const unchanged = suggestion?.order.every((stop, index) => stop.id === stops[index]?.id);
-  const invalidChoices = routePointCount > MAX_SUGGESTION_STOPS;
-  const choicesDisabled = loading || applying;
+  const invalidChoices = readingStart || routePointCount > MAX_SUGGESTION_STOPS;
+  const choicesDisabled = readingStart || loading || applying;
 
   useEffect(() => {
     return () => {
@@ -131,13 +137,18 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreated
   useEffect(() => {
     if (!open || !userId) return;
     let active = true;
-    void readHomeBaseYard(userId).then(address => {
-      if (active) {
-        setHomeBase(address ?? "");
-      }
-    }).catch(() => {});
+    setReadingStart(true);
+    void Promise.all([
+      readHomeBaseYard(userId).catch(() => null),
+      startPreference ? AsyncStorage.getItem(startPreference).catch(() => null) : null,
+    ]).then(([address, preference]) => {
+      if (!active) return;
+      setHomeBase(address ?? "");
+      setStartAtHomeBase(preference !== "first");
+      setReadingStart(false);
+    });
     return () => { active = false; };
-  }, [open, userId]);
+  }, [open, userId, startPreference]);
 
   function resetSections(next: PreviewSection | null = null) {
     setSection(next);
@@ -161,6 +172,7 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreated
     setPreview(undefined);
     resetSections();
     setOpen(false);
+    onDismissImport?.();
   }
 
   function closeHomeBaseSetup() {
@@ -237,17 +249,18 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreated
   };
   return (
     <>
-      <AppButton size="compact" variant="secondary" style={{ borderColor: colors.accentStrong, borderRadius: 22 }}
+      {!importSummary && <AppButton size="compact" variant="secondary" style={{ borderColor: colors.accentStrong, borderRadius: 22 }}
         onPress={() => {
           reveal.cancel();
           reveal.onOffset(0);
           setOrderOpen(false);
           setExpanded(null);
+          setReadingStart(true);
           setOpen(true);
         }}>
         <AppIcon name="route" size={17} color={colors.accentStrong} />
         <Text style={{ ...text, color: colors.accentStrong, fontWeight: "700" }}>Smart Sequence</Text>
-      </AppButton>
+      </AppButton>}
       <Modal visible={open} animationType="slide" onRequestClose={homeBaseSetup ? closeHomeBaseSetup : close}>
         <SafeAreaProvider>
           <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
@@ -268,6 +281,11 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreated
                 <Text accessibilityRole="header" style={{ ...Typography.screenTitle, color: colors.textPrimary }}>
                   {preview ? "Suggested Order" : "Smart Sequence"}
                 </Text>
+                {importSummary && <ManifestProgress step="Sequence" />}
+                {!preview && importSummary && <Text style={text}>{importSummary}</Text>}
+                {!preview && <Text style={{ ...text, color: colors.textSecondary }}>
+                  Check your starting point and any required first or last delivery. Tap Optimize My Route to preview the order.
+                </Text>}
                 {open && userId ? (
                   <MonthlyUsage userId={userId} feature="sequence" identity={routeCreatedAt}
                     refreshKey={preview ? "preview" : message} />
@@ -449,6 +467,11 @@ export function TodayRouteSuggestion({ stops, activeStopId, userId, routeCreated
                     setApplying(true);
                     try {
                       if (await onApply(suggestion.order)) {
+                        // Remember only the starting mode. Delivery selections belong to this route.
+                        if (startPreference && !activeStopId && homeBase) {
+                          void AsyncStorage.setItem(startPreference, startAtHomeBase ? "home" : "first").catch(() => {});
+                        }
+                        onDismissImport?.();
                         setOpen(false);
                         setPreview(undefined);
                         resetSections();

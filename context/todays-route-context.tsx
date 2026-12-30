@@ -54,7 +54,7 @@ type TodayRouteContextValue = {
   navigateToStop: (stop: RouteStopInput) => Promise<void>;
   arrive: (stopId: string, source?: RouteArrivalSource) => Promise<void>;
   skipActiveStop: () => Promise<void>;
-  addManifest: (stops: RouteStopInput[], expectedUserId: string, draftId: string, replacement?: { expectedUpdatedAt: string }) => Promise<{ added: number; duplicates: number }>;
+  addManifest: (stops: RouteStopInput[], expectedUserId: string, draftId: string, replacement?: { expectedUpdatedAt: string }) => Promise<{ added: number; duplicates: number; updatedAt: string; upcoming: number }>;
   addStop: (stop: RouteStopInput) => Promise<AddRouteStopResult["status"] | "signed_out" | "stale">;
   carryForward: () => Promise<void>;
   clearRoute: (expected?: TodayRoute) => Promise<void>;
@@ -239,7 +239,8 @@ export function TodayRouteProvider({ children }: PropsWithChildren) {
         });
       }
       if (userIdRef.current !== expectedUserId) throw new Error("Route account changed. Please try again.");
-      return { added: result.added, duplicates: result.duplicates };
+      return { added: result.added, duplicates: result.duplicates, updatedAt: result.route.updatedAt,
+        upcoming: result.route.stops.filter(stop => stop.status === "upcoming").length };
     });
   }, [enqueue, persist]);
 
