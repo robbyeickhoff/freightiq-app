@@ -2,6 +2,36 @@
 
 Keep today’s working route intact. Use a separate test import when parked. Record the build number and result for each phone as checks are completed.
 
+## December 30 · Guided manifest review and Smart Sequence
+
+- [x] Local validation passed all 1,050 tests, type checking and lint. New tests cover eligibility and status, business and unit warnings, stale matches, guided advance, import gates, duplicate counts and one-time setup. Inspected sample light and dark phone-width web renders. Native acceptance is pending.
+- [ ] iPhone and Android separately, with System appearance in light and dark and larger text. Have a first-time driver import a multi-page manifest without help. Record where they hesitate. Check progress, ready count and first action without scrolling.
+- [ ] Tap Review Stops. Check the first unresolved row opens, failed saves and cancelled choices stay put, and confirmed or excluded stops advance. Confirm manual expansion exits guidance. Try edit, merge, split, restore and reopening a draft.
+- [ ] Check green saved and address-only stops, highlighted confirmations and red missing addresses. Compare a shared address with different business names, missing or conflicting suites, street type, direction and town. Keep the manifest name with Use Address Only. Check that changing a saved stop cannot silently confirm it.
+- [ ] Missing deliveries, unreadable or partial photos and unfinished reads must block both add actions. Verify each flagged page against the list. Check for all shipments after completion and no unexpected duplicate stops.
+- [ ] Try both add options, append and confirmed replacement. Check stale and active routes, single-stop and over-limit imports. Direct setup opens once for an eligible route. Cancel retains the imported order. Optimization requires a tap and changes require approval. Confirm usage counts and manual ordering still work.
+- [ ] Apply Smart Sequence, then check Ready and start a separate test route. Confirm only the last applied starting mode carries over for the same driver with Home Base. Never carry over first or last delivery choices between routes or drivers.
+
+## December 30 · Delivery Zone and saved Intel sync
+
+- [x] Local database test reproduced the rejected first pin on another driver's visible stop. Retrying the original edit after the change saved the pin and three linked report edits with four receipts and one report. Replay and rollback passed. Existing and partial pins, hidden or removed stops, invalid pins and ineligible accounts stayed protected.
+- [x] Automated iOS and Android queue tests covered existing and new saved edits, restarts, report order, conflicts, retry and discard isolation. All 1,042 tests passed, including four database release safeguards. Type and lint checks passed.
+- [x] Production activated December 30 (eea5888). Verified completed backup and single-change preview. Live function matched GitHub, access grants were unchanged, and all 674 stops, 666 reports and 181 sync receipts matched before and after. 121 versions checked, zero pending. Home Depot’s zone was still empty.
+- [ ] Home Depot recovery on the existing Android app. After activation, recheck that the zone is empty. Leave app data intact. With a connection, tap Retry Sync once and leave FreightIQ open. Confirm all four edits clear and verify the pin, Dock, 53-foot fit, delivery details and approach notes on the server. If blocked, keep all edits and capture the message.
+- [x] Saved edits appearance. Rendered the shared screen with a sample blocked pin in light and dark system modes at phone width. Verified readable pin wording and separate Retry Sync and discard actions. All 1,044 tests passed, including both theme checks. These previews used React Native Web.
+- [ ] On iPhone and Android, select System under Appearance and switch the phone between light and dark while Saved edits is open. Verify the screen follows the change, explicit Light and Dark settings still work, and long edits and buttons remain readable with large text.
+- [ ] iPhone and Android separately on updated apps. Queue a pin and Intel offline, then have another authorized driver set the pin first. Reconnect and confirm only the pin stays paused, the report syncs once and the existing pin remains. Reopen and verify plain pin wording, no coordinates, no unavailable server action and Cancel retains edits. Confirm an empty zone still accepts a first pin.
+
+## December 30 · iPhone 120 and Interstate business loops
+
+- [x] Owner installed TestFlight 1.0.2 (120). Grand Junction import worked after a manual address correction. Smart Sequence ran, the owner adjusted one stop and the draft showed CED → QED → Johnstone Supply. Saving and submitting the rule were not verified.
+- [x] Build 120 field issue · Three combined shipments showed no match for 2135 I 70 Business Loop. Search found TelTech Communications at 2135 I-70BL. Editing the address restored the match. Only one shipment listed Suite 6. A manual merge can independently clear suggestions when suite details differ.
+- [x] Local regression · Reproduced the spelling mismatch before the fix. Shared iOS/Android tests now cover the saved pin, address-only choice, suite review, conflicting suites and separation from the main Interstate. All 1,035 tests passed, zero skipped. TypeScript and targeted lint passed. No live provider test or deployment.
+- [ ] iPhone with fix · Run the checks below on a separate import and record the build. Build 120 predates the fix.
+- [ ] Pixel with fix · Repeat the same checks and record the build.
+
+Before merging, check that TelTech Communications at 2135 I 70 Business Loop Ste 6 offers the saved I-70BL pin without editing and flags the missing suite for review. Confirm TelTech Group Crossings keeps the address-only choice and never silently inherits Communications Intel. Verify different explicit suites and plain I-70 cannot select the loop pin automatically. If manually merging the three shipments, confirm the combined delivery requires review and all three shipment records remain.
+
 ## Apple 119 and Pixel 86
 
 December 29 · Use this pass for the new signed builds. Earlier results below retain their actual build numbers. A Dev pass or simulation does not establish acceptance on 119 or 86. Record device, OS, build, time and outcome. Complete the work route before changing accounts or permissions. Protect unsynced work and offline downloads.
